@@ -80,8 +80,15 @@ public final class CombatTools {
         var list = new StringJoiner(",", "[", "]");
         for (int i = 0; i < Math.min(limit, seen.size()); i++) list.add(describe(seen.get(i), x, y));
         var markers = new StringJoiner(",", "[", "]");
-        for (var t : spawner.getSpawns()) markers.add("[" + t.x + "," + t.y + "]");
+        var spawns = spawner == null ? null : spawner.getSpawns();
+        int markerCount = spawns == null ? 0 : spawns.size;
+        for (int i = 0; i < Math.min(markerCount, WaveForecast.MAX_MARKERS); i++) {
+            var t = spawns.get(i);
+            if (t != null) markers.add("[" + t.x + "," + t.y + "]");
+        }
         return "{\"ok\":true,\"spawn_tiles\":" + markers + ",\"scope\":\"client_visible\",\"wave\":" + state.wave
+            + ",\"spawn_tiles_truncated\":" + (markerCount > WaveForecast.MAX_MARKERS)
+            + ",\"next_wave\":" + WaveForecast.report(spawns)
             + ",\"tick\":" + state.tick + ",\"wave_enemies\":" + state.enemies
             + ",\"visible_units\":" + units + ",\"visible_naval\":" + navalUnits + ",\"matched\":" + seen.size()
             + ",\"truncated\":" + (seen.size() > limit) + ",\"tile_size\":" + tilesize
