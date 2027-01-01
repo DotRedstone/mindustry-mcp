@@ -38,6 +38,7 @@ import static mindustry.Vars.*;
  *   BOT_NAME          Default in-game bot name (default: GeminiBot)
  *   AUTO_CONNECT_HOST Optional server IP/domain to auto-join on boot
  *   AUTO_CONNECT_PORT Optional server port (default: 6567)
+ *   EXTRA_MODS        Optional comma-separated client mod strings (e.g. zoom+:1.0)
  */
 public class MindustryMcpServer implements ApplicationListener {
     private final String bindHost;
@@ -46,6 +47,7 @@ public class MindustryMcpServer implements ApplicationListener {
     private final String defaultBotName;
     private final String autoConnectHost;
     private final int autoConnectPort;
+    private final List<String> defaultExtraMods;
 
     private final CopyOnWriteArrayList<String> chatLog = new CopyOnWriteArrayList<>();
     private final BotDriver driver = new BotDriver();
@@ -54,7 +56,8 @@ public class MindustryMcpServer implements ApplicationListener {
 
     public MindustryMcpServer(
         String bindHost, int mcpPort, String authToken,
-        String defaultBotName, String autoConnectHost, int autoConnectPort
+        String defaultBotName, String autoConnectHost, int autoConnectPort,
+        List<String> defaultExtraMods
     ) {
         this.bindHost = bindHost;
         this.mcpPort = mcpPort;
@@ -62,6 +65,7 @@ public class MindustryMcpServer implements ApplicationListener {
         this.defaultBotName = defaultBotName;
         this.autoConnectHost = autoConnectHost == null ? "" : autoConnectHost.trim();
         this.autoConnectPort = autoConnectPort;
+        this.defaultExtraMods = defaultExtraMods == null ? Collections.emptyList() : new ArrayList<>(defaultExtraMods);
     }
 
     public static void main(String[] args) {
@@ -71,14 +75,25 @@ public class MindustryMcpServer implements ApplicationListener {
         String botName = env("BOT_NAME", "GeminiBot");
         String autoHost = env("AUTO_CONNECT_HOST", args.length > 0 ? args[0] : "");
         int autoPort = Integer.parseInt(env("AUTO_CONNECT_PORT", args.length > 1 ? args[1] : "6567"));
+        List<String> extraMods = parseModCsv(env("EXTRA_MODS", ""));
 
         Vars.platform = new Platform() {};
         Vars.net = new Net(platform.getNet());
 
         new HeadlessApplication(
-            new MindustryMcpServer(bindHost, mcpPort, authToken, botName, autoHost, autoPort),
+            new MindustryMcpServer(bindHost, mcpPort, authToken, botName, autoHost, autoPort, extraMods),
             t -> Log.err("Unhandled headless client exception", t)
         );
+    }
+
+    private static List<String> parseModCsv(String raw) {
+        List<String> list = new ArrayList<>();
+        if (raw == null || raw.isBlank()) return list;
+        for (String part : raw.split(",")) {
+            String t = part.trim();
+            if (!t.isEmpty()) list.add(t);
+        }
+        return list;
     }
 
     private static String env(String key, String def) {
@@ -106,6 +121,7 @@ public class MindustryMcpServer implements ApplicationListener {
         bases.load();
 
         HeadlessStubs.install(chatLog);
+        HeadlessStubs.headlessMods.setExtraMods(defaultExtraMods);
         Vars.player = Player.create();
         Vars.player.name = defaultBotName;
         Vars.player.color.set(Color.valueOf("4285F4"));
@@ -127,13 +143,13 @@ public class MindustryMcpServer implements ApplicationListener {
 
         startMcpHttpServer();
         if (!autoConnectHost.isEmpty()) {
-            connectToServer(autoConnectHost, autoConnectPort, defaultBotName);
+            connectToServer(autoConnectHost, autoConnectPort, defaultBotName, null);
         } else {
             Log.info("[Bot] Standby mode. Call MCP tool 'connect' to join a server.");
         }
     }
 
-    private void connectToServer(String targetHost, int targetPort, String name) {
+    private void connectToServer(String targetHost, int targetPort, String name, List<String> modsOverride) {
         if (net.active()) {
             netClient.disconnectQuietly();
             logic.reset();
@@ -142,8 +158,12 @@ public class MindustryMcpServer implements ApplicationListener {
             Vars.player.name = name.trim();
             Core.settings.put("name", Vars.player.name);
         }
+        if (HeadlessStubs.headlessMods != null) {
+            HeadlessStubs.headlessMods.setExtraMods(modsOverride != null ? modsOverride : defaultExtraMods);
+        }
+        HeadlessStubs.lastUiMessage = "";
         driver.clearMoveTarget();
-        Log.info("[Bot] Connecting to @:@ as @ ...", targetHost, targetPort, Vars.player.name);
+        Log.info("[Bot] Connecting to @:@ as @ (mods=@) ...", targetHost, targetPort, Vars.player.name, Vars.mods.getModStrings());
         netClient.beginConnecting();
         net.connect(targetHost, targetPort, () -> {
             Log.info("[Bot] TCP/UDP socket connected to @:@", targetHost, targetPort);
@@ -155,7 +175,7 @@ public class MindustryMcpServer implements ApplicationListener {
             httpServer = HttpServer.create(new InetSocketAddress(bindHost, mcpPort), 0);
             httpServer.createContext("/mcp", this::handleMcpRequest);
             httpServer.createContext("/health", ex -> {
-                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.0-v160.9\"}");
+                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.1-v160.9\"}");
             });
             httpServer.setExecutor(Executors.newCachedThreadPool());
             httpServer.start();
@@ -216,7 +236,7 @@ public class MindustryMcpServer implements ApplicationListener {
                 String res = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{"
                     + "\"protocolVersion\":\"2025-03-26\","
                     + "\"capabilities\":{\"tools\":{}},"
-                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.0-v160.9\"}"
+                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.1-v160.9\"}"
                     + "}}";
                 sendJson(ex, 200, res);
                 return;
@@ -232,8 +252,8 @@ public class MindustryMcpServer implements ApplicationListener {
             }
             if ("tools/list".equals(method)) {
                 sendJson(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"tools\":["
-                    + toolDef("connect", "Connect headless bot to a Mindustry v160.9 server",
-                        "{\"host\":{\"type\":\"string\"},\"port\":{\"type\":\"integer\"},\"bot_name\":{\"type\":\"string\"}}") + ","
+                    + toolDef("connect", "Connect headless bot to a Mindustry v160.9 server (supports optional client mod strings like ['zoom+:1.0'])",
+                        "{\"host\":{\"type\":\"string\"},\"port\":{\"type\":\"integer\"},\"bot_name\":{\"type\":\"string\"},\"mods\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}") + ","
                     + toolDef("disconnect", "Disconnect from the current Mindustry server", "{}") + ","
                     + toolDef("get_status", "Get connection status, wave, map, unit position, core items, power summary, and build queue size", "{}") + ","
                     + toolDef("find_ores", "Find ore clusters on the map (copper, lead, coal, titanium, thorium, scrap, sand)",
@@ -311,9 +331,29 @@ public class MindustryMcpServer implements ApplicationListener {
         String h = args != null ? args.getString("host", "") : "";
         int p = args != null ? args.getInt("port", 6567) : 6567;
         String bname = args != null ? args.getString("bot_name", defaultBotName) : defaultBotName;
+        List<String> modsOverride = null;
+        if (args != null && args.has("mods")) {
+            JsonValue mv = args.get("mods");
+            modsOverride = new ArrayList<>();
+            if (mv.isArray()) {
+                for (JsonValue item = mv.child; item != null; item = item.next) {
+                    if (item.isString() && !item.asString().isBlank()) modsOverride.add(item.asString().trim());
+                }
+            } else if (mv.isString()) {
+                modsOverride.addAll(parseModCsv(mv.asString()));
+            }
+        }
         if (h.isBlank()) return "{\"ok\":false,\"error\":\"host is required\"}";
-        connectToServer(h.trim(), p, bname);
-        return "{\"ok\":true,\"connecting\":true,\"host\":" + quote(h.trim()) + ",\"port\":" + p + ",\"bot_name\":" + quote(Vars.player.name) + "}";
+        connectToServer(h.trim(), p, bname, modsOverride);
+        StringBuilder modsJson = new StringBuilder("[");
+        Seq<String> activeMods = Vars.mods.getModStrings();
+        for (int i = 0; i < activeMods.size; i++) {
+            if (i > 0) modsJson.append(",");
+            modsJson.append(quote(activeMods.get(i)));
+        }
+        modsJson.append("]");
+        return "{\"ok\":true,\"connecting\":true,\"host\":" + quote(h.trim()) + ",\"port\":" + p
+            + ",\"bot_name\":" + quote(Vars.player.name) + ",\"declared_mods\":" + modsJson + "}";
     }
 
     private String toolDisconnect() {
@@ -379,7 +419,18 @@ public class MindustryMcpServer implements ApplicationListener {
             if (i > start) sb.append(",");
             sb.append(quote(chatLog.get(i)));
         }
-        sb.append("]}");
+        sb.append("]");
+        sb.append(",\"declared_mods\":[");
+        Seq<String> activeMods = Vars.mods.getModStrings();
+        for (int i = 0; i < activeMods.size; i++) {
+            if (i > 0) sb.append(",");
+            sb.append(quote(activeMods.get(i)));
+        }
+        sb.append("]");
+        if (HeadlessStubs.lastUiMessage != null && !HeadlessStubs.lastUiMessage.isEmpty()) {
+            sb.append(",\"last_disconnect_reason\":").append(quote(HeadlessStubs.lastUiMessage));
+        }
+        sb.append("}");
         return sb.toString();
     }
 

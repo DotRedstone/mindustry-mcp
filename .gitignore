@@ -4,3 +4,4 @@ bot-config/
 *.log
 .env
 .DS_Store
+scripts/deploy-repeater.sh

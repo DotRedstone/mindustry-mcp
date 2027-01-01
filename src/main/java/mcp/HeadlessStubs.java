@@ -12,19 +12,23 @@ import mindustry.core.*;
 import mindustry.entities.units.*;
 import mindustry.game.*;
 import mindustry.input.*;
+import mindustry.mod.Mods;
 import mindustry.ui.dialogs.*;
 import mindustry.ui.fragments.*;
 import sun.misc.Unsafe;
 
 import java.lang.reflect.Field;
+import java.util.Collection;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Minimal headless stubs for Vars.ui and Vars.control so Mindustry's native
+ * Minimal headless stubs for Vars.ui, Vars.control, and Vars.mods so Mindustry's native
  * NetClient, Net, and Logic can run in headless client mode without OpenGL/Scene2D.
  */
 public final class HeadlessStubs {
     private static final Unsafe UNSAFE;
+    public static volatile String lastUiMessage = "";
+    public static HeadlessMods headlessMods;
 
     static {
         try {
@@ -66,14 +70,60 @@ public final class HeadlessStubs {
         control.input = input;
         control.sound = allocate(HeadlessSoundControl.class);
         Vars.control = control;
+
+        headlessMods = new HeadlessMods();
+        Vars.mods = headlessMods;
+    }
+
+    public static class HeadlessMods extends Mods {
+        private final CopyOnWriteArrayList<String> extraMods = new CopyOnWriteArrayList<>();
+
+        public void setExtraMods(Collection<String> modsList) {
+            extraMods.clear();
+            if (modsList == null) return;
+            for (String m : modsList) {
+                if (m != null) {
+                    String trimmed = m.trim();
+                    if (!trimmed.isEmpty() && !extraMods.contains(trimmed)) {
+                        extraMods.add(trimmed);
+                    }
+                }
+            }
+        }
+
+        @Override
+        public Seq<String> getModStrings() {
+            Seq<String> out = super.getModStrings();
+            for (String m : extraMods) {
+                if (!out.contains(m)) {
+                    out.add(m);
+                }
+            }
+            return out;
+        }
     }
 
     public static class HeadlessUI extends UI {
-        @Override public void showErrorMessage(String text) { Log.err("[UI Error] @", text); }
-        @Override public void showException(Throwable t) { Log.err("[UI Exception]", t); }
-        @Override public void showException(String text, Throwable exc) { Log.err("[UI Exception] " + text, exc); }
-        @Override public void showText(String titleText, String text) { Log.info("[UI Text] @: @", titleText, text); }
-        @Override public void showText(String titleText, String text, int align) { Log.info("[UI Text] @: @", titleText, text); }
+        @Override public void showErrorMessage(String text) {
+            lastUiMessage = Strings.stripColors(text == null ? "" : text).trim();
+            Log.err("[UI Error] @", text);
+        }
+        @Override public void showException(Throwable t) {
+            lastUiMessage = t == null ? "" : String.valueOf(t);
+            Log.err("[UI Exception]", t);
+        }
+        @Override public void showException(String text, Throwable exc) {
+            lastUiMessage = Strings.stripColors((text == null ? "" : text + ": ") + exc).trim();
+            Log.err("[UI Exception] " + text, exc);
+        }
+        @Override public void showText(String titleText, String text) {
+            lastUiMessage = Strings.stripColors((titleText == null ? "" : titleText + ": ") + (text == null ? "" : text)).trim();
+            Log.info("[UI Text] @: @", titleText, text);
+        }
+        @Override public void showText(String titleText, String text, int align) {
+            lastUiMessage = Strings.stripColors((titleText == null ? "" : titleText + ": ") + (text == null ? "" : text)).trim();
+            Log.info("[UI Text] @: @", titleText, text);
+        }
         @Override public void showInfoText(String titleText, String text) { Log.info("[UI InfoText] @: @", titleText, text); }
         @Override public void showSmall(String titleText, String text) { Log.info("[UI Small] @: @", titleText, text); }
         @Override public void showInfo(String info) { Log.info("[UI Info] @", info); }
