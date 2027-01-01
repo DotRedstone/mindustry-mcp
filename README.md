@@ -104,7 +104,9 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 | 只排工厂 | [`plan_factory_array`](docs/factory-array.md) 指定首排外侧原料入口、产品、台数和带型 | 逐排接通原料、成品和所需电力，保留门背面的空格 |
 | 整片矿区出货 | [`plan_production`](docs/planner.md#整片直采) 指定原矿并省略每秒产量 | 复核分线和剩余矿格 |
 
-例如预览三台共线硅厂，传入 `{"x":8,"y":8,"product":"silicon","count":3,"belt":"titanium-conveyor"}`。沿 `groups` 中每排端口的 `extension` 延伸。满载每秒需 9 沙和 4.5 煤。缺沙时先检查末台，前两台运转正常也可能掩盖末台停工。
+要从矿区供应四台满载硅厂，可用 `plan_production` 预览 `{"x":14,"y":16,"radius":14,"product":"silicon","target_per_sec":6}`。将中心和半径调到能覆盖相对的煤区、沙区和中间空地。规划器先尝试[整组预留进出料通道](docs/group-planning.md)，建成后需要外接电力。
+
+只预览三台共线硅厂时，向 `plan_factory_array` 传入 `{"x":8,"y":8,"product":"silicon","count":3,"belt":"titanium-conveyor"}`。沿 `groups` 中每排端口的 `extension` 延伸。满载每秒需 9 沙和 4.5 煤。缺沙时先检查末台，前两台运转正常也可能掩盖末台停工。
 
 ### 从目标产量到现场验收
 
