@@ -74,24 +74,25 @@ public final class PowerLink {
         return p;
     }
 
-    // 储能建筑的 status 表示充电比例，纯节点的 status 也不能代表负载满足率。
-    private static Jval report(Building b) {
+    private static PowerReading read(Building b) {
+        var reading = new PowerReading();
+        for (var member : b.power.graph.all) reading.add(member);
+        return reading;
+    }
+
+    private static Jval report(Building b, PowerReading reading) {
         var graph = b.power.graph;
-        float production = graph.getPowerProduced(), demand = graph.getPowerNeeded(), stored = graph.getBatteryStored();
-        boolean consumer = b.block.consPower != null && !b.block.consPower.buffered;
-        String supply = production <= 0 ? (stored > 0 ? "battery_only" : "no_generation")
-            : production < demand ? "deficit" : "generation_available";
-        String delivery = !consumer ? "not_measured" : b.power.status <= 0 ? "unpowered"
-            : b.power.status < 0.999f ? "low_supply" : "full";
-        return port(b).put("graph_id", graph.getID()).put("members", graph.all.size)
-            .put("enabled", b.enabled).put("status", b.power.status).put("delivery", delivery)
-            .put("produced", production).put("needed", demand).put("stored", stored).put("supply", supply);
+        // 保留旧接口的时间步电量。零帧长时的供需判断使用与分网审计一致的每秒速率。
+        return reading.appendTo(port(b).put("graph_id", graph.getID()).put("members", graph.all.size)
+            .put("enabled", b.enabled).put("status", b.power.status).put("delivery", PowerReading.delivery(b))
+            .put("produced", graph.getPowerProduced()).put("needed", graph.getPowerNeeded()));
     }
 
     private static void diagnose(Building source, Building target, Jval result) {
-        var from = report(source);
-        var to = report(target);
         boolean same = source.power.graph == target.power.graph;
+        var reading = read(source);
+        var from = report(source, reading);
+        var to = report(target, same ? reading : read(target));
         var audit = new Audit();
         var left = audit.walk(source);
         boolean connected = same && left.contains(target);

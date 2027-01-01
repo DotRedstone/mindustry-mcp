@@ -28,6 +28,7 @@ import mcp.logistics.SupplyTest;
 import mcp.mining.DrillPackingTest;
 import mcp.mining.MiningTest;
 import mcp.mining.OreAuditTest;
+import mcp.power.PowerAuditTest;
 import mcp.power.PowerLinkTest;
 import mcp.production.CapacityAnalysisTest;
 import mcp.production.FactoryArrayTest;
@@ -106,6 +107,7 @@ public final class RegressionSuite implements ApplicationListener {
             NavalContactTest::run,
             WaveForecastTest::run,
             PowerLinkTest::run,
+            PowerAuditTest::run,
             CoastSurveyTest::run,
             TurretCoverageTest::run,
             CoastalDefenseTest::run,

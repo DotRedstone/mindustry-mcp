@@ -1,6 +1,7 @@
 package mcp;
 
 import mcp.construction.ConstructionTask;
+import mcp.power.PowerAudit;
 
 import arc.*;
 import arc.backend.headless.*;
@@ -16,7 +17,6 @@ import mindustry.gen.*;
 import mindustry.net.Net;
 import mindustry.type.*;
 import mindustry.ui.*;
-import mindustry.world.blocks.power.*;
 import mindustry.world.blocks.storage.CoreBlock.*;
 
 import java.io.*;
@@ -380,19 +380,7 @@ public class MindustryMcpServer implements ApplicationListener {
             sb.append("}}");
         }
 
-        float produced = 0f, needed = 0f;
-        int graphs = 0;
-        ObjectSet<PowerGraph> seen = new ObjectSet<>();
-        for (Building b : Groups.build) {
-            if (b.team == player.team() && b.power != null && b.power.graph != null && seen.add(b.power.graph)) {
-                graphs++;
-                produced += b.power.graph.getPowerProduced() * 60f;
-                needed += b.power.graph.getPowerNeeded() * 60f;
-            }
-        }
-        sb.append(",\"power\":{\"grids\":").append(graphs)
-          .append(",\"produced_per_sec\":").append(Math.round(produced))
-          .append(",\"needed_per_sec\":").append(Math.round(needed)).append("}");
+        sb.append(",\"power\":").append(PowerAudit.status());
         sb.append(",\"players\":[");
         boolean firstPlayer = true;
         for (Player pl : Groups.player) {

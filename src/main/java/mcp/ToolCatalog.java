@@ -12,6 +12,7 @@ import mcp.defense.GroundFunnel;
 import mcp.logistics.ConveyorRouter;
 import mcp.logistics.FlowAnalysis;
 import mcp.mining.DrillPacking;
+import mcp.power.PowerAudit;
 import mcp.power.PowerLink;
 import mcp.production.CapacityAnalysis;
 import mcp.production.FactoryArray;
@@ -57,6 +58,12 @@ final class ToolCatalog {
     }
 
     private static void power(ToolRegistry.Builder tools) {
+        tools.add("audit_power", PowerAudit::audit,
+            "Read-only. Audit friendly grids, production and demand per game second, storage and affected loads. Inspect critical_affected, requesting and truncated. Verify routes with plan_power_link.",
+            """
+            {"limit":{"type":"integer","minimum":1,"maximum":32,"default":12},
+             "load_limit":{"type":"integer","minimum":1,"maximum":8,"default":4}}
+            """);
         tools.add("plan_power_link", PowerLink::plan,
             "Read-only. Diagnose a friendly generator, battery or power node (from_x,from_y) to a consumer (x,y). Check connected and target.delivery. Preview relay plans, check steps for manual links, then recheck under load.",
             """
@@ -202,7 +209,7 @@ final class ToolCatalog {
 
     private static void construction(ToolRegistry.Builder tools) {
         tools.add("plan_repairs", RepairPlanner::plan,
-            "Preview missing friendly defenses and broken supply lines from visible team rebuild records. Optionally supply previously completed plans. Defaults to the unit position. Validate returned plans before executing. Never queues or removes anything.",
+            "Preview missing friendly defenses and broken supply lines from visible team rebuild records. Optionally supply previously completed plans. Defaults to the unit position. Check skipped[].detail and power_nodes for historical links. Validate plans and verify power under load after construction. Preview only.",
             """
             {"x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":0,"maximum":128,"default":32},

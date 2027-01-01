@@ -98,6 +98,13 @@ def verify(port, token):
     check(not status["connected"] and not status["duty"]["enabled"], "standby")
     check(not schemas["get_enemies"].get("required"), "enemy forecast needs no arguments")
     check(not call("get_enemies", {})["ok"], "enemy query without game")
+    audit = schemas["audit_power"]
+    check(not audit.get("required") and set(audit["properties"]) == {"limit", "load_limit"}, audit)
+    for key, maximum, default in (("limit", 32, 12), ("load_limit", 8, 4)):
+        prop = audit["properties"][key]
+        check(prop["minimum"] == 1 and prop["maximum"] == maximum and prop["default"] == default, prop)
+    check(not call("audit_power", {})["ok"], "power audit without game")
+    check(status["power"] == {"grids": 0, "produced_per_sec": 0, "needed_per_sec": 0}, status["power"])
     power = schemas["plan_power_link"]
     coords = {"from_x": 2, "from_y": 5, "x": 20, "y": 28}
     check(set(power["required"]) == coords.keys() == power["properties"].keys(), power)
