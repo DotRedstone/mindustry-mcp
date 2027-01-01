@@ -86,6 +86,15 @@ def verify(port, token):
     check(set(coast["required"]) == {"x", "y"} and coast["properties"]["max_turrets"]["maximum"] == 12, coast)
     check(coast["properties"]["action"]["enum"] == ["plan", "audit"], coast)
     check(coast["properties"]["use_routes"]["default"] is True, coast)
+    ground = schemas["plan_ground_defense"]
+    props = ground["properties"]
+    check(not ground.get("required") and {"x", "y"} <= props.keys(), ground)
+    check(props["action"]["enum"] == ["plan", "audit"] and props["radius"]["default"] == 32, ground)
+    check(props["max_turrets"]["maximum"] == 12 and props["dry_run"]["default"] is True, ground)
+    for args in ({"action": "audit"}, {"dry_run": False}):
+        offline = call("plan_ground_defense", args)
+        check(not offline["ok"] and offline["error"] == "not in game" and offline["dry_run"]
+              and offline["queued"] == 0 and offline["plans"] == [] and offline["supply_items"] == [], offline)
     routes = schemas["predict_enemy_routes"]["properties"]
     check(routes["domain"]["enum"] == ["naval", "ground"] and "from_x" in routes and "to_y" in routes, routes)
     check(not call("predict_enemy_routes", {})["ok"], "route query without game")

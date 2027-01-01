@@ -5,6 +5,7 @@ import mcp.construction.BuildTools;
 import mcp.construction.ConstructionTask;
 import mcp.defense.CoastalDefense;
 import mcp.defense.EnemyRoutes;
+import mcp.defense.GroundDefense;
 import mcp.logistics.ConveyorRouter;
 import mcp.logistics.FlowAnalysis;
 import mcp.mining.DrillPacking;
@@ -24,7 +25,7 @@ final class ToolCatalog {
         combat(tools);
         AutonomyTools.register(tools, driver);
         world(tools);
-        coast(tools);
+        defense(tools);
         logistics(tools);
         production(tools);
         mining(tools);
@@ -58,13 +59,22 @@ final class ToolCatalog {
             "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"include_items\":{\"type\":\"boolean\"}}");
     }
 
-    private static void coast(ToolRegistry.Builder tools) {
+    private static void defense(ToolRegistry.Builder tools) {
         tools.add("predict_enemy_routes", EnemyRoutes::predict,
             "Trace static wave-team ground or naval flow from visible units and hypothetical spawn offsets. Optional coordinate pairs override start or destination. No aircraft, crowd avoidance or live damage simulation.",
             """
             {"domain":{"type":"string","enum":["naval","ground"],"default":"naval"},
              "from_x":{"type":"integer"},"from_y":{"type":"integer"},
              "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
+            """);
+        tools.add("plan_ground_defense", GroundDefense::plan,
+            "Audit ready fire along predicted ground routes near the core and transport lines. Optional x,y pair defaults to the team's best core. Preview only. Validate and execute plans separately, deliver the suggested ammo after construction and audit again. Coverage does not guarantee kills.",
+            """
+            {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
+             "x":{"type":"integer"},"y":{"type":"integer"},
+             "radius":{"type":"integer","minimum":6,"maximum":40,"default":32},
+             "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6},
+             "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """);
         tools.add("plan_coastal_defense", CoastalDefense::plan,
             "Prioritize projected naval routes, inspect first covered tiles and audit the coast before building. Compare ready naval and air coverage over water with gaps. Plan guns, seaward walls and initial ammo deliveries outside known drop zones. Preview only. Load each turret after building and audit again.",

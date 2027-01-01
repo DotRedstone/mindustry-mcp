@@ -12,6 +12,7 @@ import mcp.construction.SalvageTest;
 import mcp.defense.CoastalDefenseTest;
 import mcp.defense.EnemyFlowTest;
 import mcp.defense.EnemyRoutesTest;
+import mcp.defense.GroundDefenseTest;
 import mcp.defense.PathSnapshotTest;
 import mcp.defense.TurretCoverageTest;
 import mcp.logistics.BridgeRouteTest;
@@ -88,6 +89,7 @@ public final class RegressionSuite implements ApplicationListener {
             PathSnapshotTest::run,
             EnemyFlowTest::run,
             EnemyRoutesTest::run,
+            GroundDefenseTest::run,
             CombatTacticsTest::run,
             AutoRetreatTest::run,
             MiningTest::run,
