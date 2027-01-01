@@ -180,7 +180,7 @@ public class MindustryMcpServer implements ApplicationListener {
             httpServer = HttpServer.create(new InetSocketAddress(bindHost, mcpPort), 0);
             httpServer.createContext("/mcp", this::handleMcpRequest);
             httpServer.createContext("/health", ex -> {
-                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.6-dev-v160.9\"}");
+                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.7-dev-v160.9\"}");
             });
             httpServer.setExecutor(Executors.newCachedThreadPool());
             httpServer.start();
@@ -242,7 +242,7 @@ public class MindustryMcpServer implements ApplicationListener {
                 String res = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{"
                     + "\"protocolVersion\":\"2025-03-26\","
                     + "\"capabilities\":{\"tools\":{}},"
-                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.6-dev-v160.9\"}"
+                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.7-dev-v160.9\"}"
                     + "}}";
                 sendJson(ex, 200, res);
                 return;
@@ -284,7 +284,7 @@ public class MindustryMcpServer implements ApplicationListener {
                                    "additionalProperties":{"type":"number","minimum":0}},
                          "power_available_per_sec":{"type":"number","minimum":0}}
                         """, "product", "target_per_sec") + ","
-                    + toolDef("audit_production", "Audit live efficiency, power status, missing inputs, blocked outputs, and core leaks for all player buildings", "{}") + ","
+                    + toolDef("audit_production", "Check ore_patches for underdeveloped mines even when drills run at 100%. Audit efficiency, power, missing inputs, blocked outputs and core leaks.", "{}") + ","
                     + toolDef("sample_production", "Observe drills and crafters over game ticks. Start requires x,y. Default status reads the current window. Samples reflect activity and stock, not measured throughput.",
                         """
                         {"action":{"type":"string","enum":["start","status","stop"]},
@@ -293,16 +293,23 @@ public class MindustryMcpServer implements ApplicationListener {
                          "window_ticks":{"type":"integer","minimum":60,"maximum":10800,"default":1800},
                          "limit":{"type":"integer","minimum":1,"maximum":32,"default":16}}
                         """) + ","
-                    + toolDef("plan_production", "Preview a new production line from ore to a friendly core, storage or consuming factory. Review power and delivery requirements before building.",
+                    + toolDef("plan_production", "For ore extraction without an explicit rate, omit target_per_sec to cover the field with drills and dedicated capacity-limited lines to core/storage. Review uncovered tiles, lanes and allow_merge. For a specified rate use copper, lead or a crafted product. Preview only.",
                         """
-                        {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead"]},
-                         "target_per_sec":{"type":"number","exclusiveMinimum":0,"maximum":24},
+                        {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead","coal","titanium","thorium","scrap","sand"]},
+                         "target_per_sec":{"type":"number","exclusiveMinimum":0,"maximum":24,"description":"Required for crafted products. Omit to expand ore production."},
+                         "drill":{"type":"string","enum":["mechanical-drill","pneumatic-drill","laser-drill"],"description":"Ore field only."},
+                         "max_drills":{"type":"integer","minimum":1,"maximum":24,"default":24,"description":"Ore field only."},
                          "x":{"type":"integer"},"y":{"type":"integer"},
                          "radius":{"type":"integer","minimum":1,"maximum":40,"default":18},
                          "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
-                        """, "x", "y", "product", "target_per_sec") + ","
-                    + toolDef("pack_drills", "Phase-aligned max-coverage drill packing solver with exit-tile guarantee, ore coverage %, and estimated items/sec",
-                        "{\"item\":{\"type\":\"string\"},\"drill\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"max_drills\":{\"type\":\"integer\"},\"require_exit\":{\"type\":\"boolean\"},\"avoid_core\":{\"type\":\"boolean\"},\"auto_build\":{\"type\":\"boolean\"}}") + ","
+                        """, "x", "y", "product") + ","
+                    + toolDef("pack_drills", "Pack drill sites, including edge tiles. Check uncovered_ore_tiles and limit_reached. Does not build belts. Prefer plan_production without target_per_sec for routed field extraction.",
+                        """
+                        {"item":{"type":"string"},"drill":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"},
+                         "radius":{"type":"integer","minimum":0,"maximum":35,"default":18},
+                         "max_drills":{"type":"integer","minimum":0,"default":12},"require_exit":{"type":"boolean","default":true},
+                         "avoid_core":{"type":"boolean"},"auto_build":{"type":"boolean","default":false},"dry_run":{"type":"boolean"}}
+                        """) + ","
                     + toolDef("queue_build", "Validate and queue one plan. Specify either bridge_to (absolute tile) or config_item when applicable.",
                         SINGLE_PROPS, "x", "y", "block") + ","
                     + toolDef("batch_build", "Check placement, cost and belt inputs before queuing. Use allow_merge only for intentional merges. Each plan accepts either bridge_to or config_item.",

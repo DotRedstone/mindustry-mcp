@@ -172,6 +172,12 @@ public final class ConveyorRouterTest implements ApplicationListener {
         reset();
         ProductionPlannerTest.run();
         reset();
+        OreFieldTest.run();
+        reset();
+        OreAuditTest.run();
+        reset();
+        DrillPackingTest.run();
+        reset();
         ProductionSamplerTest.run();
         reset();
         ConstructionTaskTest.run();

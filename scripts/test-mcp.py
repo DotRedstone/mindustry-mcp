@@ -82,6 +82,12 @@ def verify(port, token):
                  "analyze_logistics", "trace_item_flow"):
         result = call(name, {})
         check(result.get("ok") is False and result.get("queued", 0) == 0, (name, result))
+    field = schemas["plan_production"]
+    check(set(field["required"]) == {"product", "x", "y"}, field)
+    check("coal" in field["properties"]["product"]["enum"] and field["properties"]["max_drills"]["default"] == 24, field)
+    check("dry_run" in schemas["pack_drills"]["properties"], "packing preview")
+    check(not call("pack_drills", {"auto_build": True, "dry_run": True})["ok"], "packing while disconnected")
+    check(call("audit_production", {})["ore_patches"] == [], "no ore patches in standby")
     capacity = schemas["analyze_capacity"]
     check(set(capacity["required"]) == {"product", "target_per_sec"}, capacity)
     check(capacity["properties"]["product"]["type"] == "string"

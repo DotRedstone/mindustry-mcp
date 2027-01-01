@@ -65,17 +65,27 @@ final class PlannerLayout {
     }
 
     boolean connect(BuildPlan source, BuildPlan sink) {
+        return connect(source, sink, null);
+    }
+
+    // 只有整片同矿直采可将本批专线当作收料端。普通配方仍逐台隔离。
+    boolean connect(BuildPlan source, BuildPlan sink, OreField field) {
         checkTime();
         var footprint = source.tile().getLinkedTilesAs(source.block, new Seq<>());
-        boolean direct = false;
+        BuildPlan direct = null;
         for (Tile t : footprint) {
             if (!free(t)) return false;
             for (int d = 0; d < 4; d++) {
                 Tile n = t.nearby(d);
                 if (n == null) continue;
                 BuildPlan other = occupied.get(n);
-                if (other == sink) direct = true;
-                else if (other != null) {
+                if (other == sink) {
+                    if (direct != null && direct != sink) return false;
+                    direct = sink;
+                } else if (field != null && other != null && other.block instanceof Conveyor) {
+                    if (!field.accepts(other) || (direct != null && !field.sameLane(direct, other))) return false;
+                    direct = other;
+                } else if (other != null) {
                     if (!(source.block instanceof Drill && other.block instanceof Drill)) return false;
                 } else if (external(n)) return false;
             }
@@ -83,14 +93,18 @@ final class PlannerLayout {
         if (!Build.validPlace(source.block, player.team(), source.x, source.y, 0)) return false;
         int mark = plans.size();
         add(source);
-        if (direct || route(source, sink, footprint)) return true;
+        if (direct == null) direct = route(source, sink, footprint, field);
+        if (direct != null) {
+            if (field != null) field.attach(direct, mark);
+            return true;
+        }
         undo(mark);
         return false;
     }
 
     private record Step(Tile tile, Step prev, int length, int distance) {}
 
-    private boolean route(BuildPlan source, BuildPlan sink, Seq<Tile> footprint) {
+    private BuildPlan route(BuildPlan source, BuildPlan sink, Seq<Tile> footprint, OreField field) {
         if (--routes < 0) throw new NoPlan("route attempt limit");
         var open = new PriorityQueue<>(Comparator.comparingInt((Step s) -> s.length + s.distance)
             .thenComparingInt(Step::distance).thenComparingInt(s -> s.tile.pos()));
@@ -109,7 +123,7 @@ final class PlannerLayout {
                 Tile n = s.tile.nearby(d);
                 if (n == null) continue;
                 BuildPlan other = occupied.get(n);
-                if (other == sink) end = d;
+                if (other == sink || (field != null && other != null && field.accepts(other))) end = d;
                 else if (other == source && s.prev == null) continue;
                 else if (other != null ? !(other.block instanceof Conveyor) : external(n)) {
                     safe = false;
@@ -119,17 +133,18 @@ final class PlannerLayout {
             if (!safe) continue;
             // 仅末格接触收料机，且带头必须指入机器，使其不能把产物反送至原料带。
             if (end >= 0) {
+                BuildPlan receiver = occupied.get(s.tile.nearby(end));
                 for (Step p = s; p != null; p = p.prev) {
                     add(new BuildPlan(p.tile.x, p.tile.y, end, Blocks.conveyor));
                     if (p.prev != null) end = p.prev.tile.relativeTo(p.tile);
                 }
-                return true;
+                return receiver;
             }
             if (s.length < MAX_LENGTH) {
                 for (int d = 0; d < 4; d++) offer(s.tile.nearby(d), s, sink, seen, open);
             }
         }
-        return false;
+        return null;
     }
 
     private void offer(Tile t, Step prev, BuildPlan sink, Set<Tile> seen, Queue<Step> open) {

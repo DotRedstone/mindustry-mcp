@@ -17,12 +17,13 @@ import java.util.*;
 import static mcp.JsonText.quote;
 import static mindustry.Vars.*;
 
-/** 只读规划原版 Serpulo 的单步产线。每台机器独占一组供料钻头和出料路径。 */
+/** 只读规划原版 Serpulo 的单步产线。按产量配料，或以矿区覆盖为目标规划同矿共线。 */
 public final class ProductionPlanner {
     private record Feed(Item item, PlannerSites.Mine mine, BuildPlan sink) {}
     private record Machine(BuildPlan plan, double target, double capacity) {}
 
     private final PlannerLayout layout;
+    private final OreField field;
     private final PlannerSites sites;
     private final CapacityAnalysis.Recipe recipe;
     private final GenericCrafter factory;
@@ -55,23 +56,29 @@ public final class ProductionPlanner {
         int x = integer(args, "x"), y = integer(args, "y");
         int radius = args.has("radius") ? integer(args, "radius") : 18;
         if (world.tile(x, y) == null || radius < 1 || radius > 40) throw new PlannerLayout.NoPlan("invalid center or radius (1-40)");
+        String name = args.get("product") != null && args.get("product").isString() ? args.getString("product") : "";
+        product = content.item(name);
+        boolean whole = !args.has("target_per_sec") && Set.of("copper", "lead", "coal", "titanium", "thorium", "scrap", "sand").contains(name);
+        if (!whole && (args.has("max_drills") || args.has("drill"))) {
+            throw new PlannerLayout.NoPlan("drill and max_drills require ore field mode without target_per_sec");
+        }
         JsonValue rate = args.get("target_per_sec");
-        if (rate == null || !rate.isNumber() || !Double.isFinite(rate.asDouble()) || rate.asDouble() <= 0 || rate.asDouble() > 24) {
+        if (!whole && (rate == null || !rate.isNumber() || !Double.isFinite(rate.asDouble()) || rate.asDouble() <= 0 || rate.asDouble() > 24)) {
             throw new PlannerLayout.NoPlan("target_per_sec must be in (0,24]");
         }
-        target = rate.asDouble();
-        String name = args.get("product") != null && args.get("product").isString() ? args.getString("product") : "";
-        recipe = CapacityAnalysis.recipe(name);
-        product = content.item(name);
-        factory = recipe.oreTiles() > 0 ? null : (GenericCrafter) content.block(recipe.block());
+        target = whole ? 0 : rate.asDouble();
+        recipe = whole ? null : CapacityAnalysis.recipe(name);
+        factory = whole || recipe.oreTiles() > 0 ? null : (GenericCrafter) content.block(recipe.block());
         count = factory == null ? 1 : recipe.factoriesFor(target);
         if (count > 6) throw new PlannerLayout.NoPlan("factory count limit");
         if (!Double.isFinite(beltRate) || beltRate <= 0 || factory != null && target / count > beltRate) {
             throw new PlannerLayout.NoPlan("insufficient output belt bandwidth");
         }
-        if (factory == null) needs.put(product, target);
-        else recipe.inputsPerSec().forEach((item, amount) ->
-            needs.put(content.item(item), target * (amount / recipe.outputPerSec())));
+        if (!whole) {
+            if (factory == null) needs.put(product, target);
+            else recipe.inputsPerSec().forEach((item, amount) ->
+                needs.put(content.item(item), target * (amount / recipe.outputPerSec())));
+        }
 
         var core = player.bestCore();
         if (core != null && world.build(core.tileX(), core.tileY()) != core) {
@@ -88,10 +95,16 @@ public final class ProductionPlanner {
         }
         if (receiver.items.get(product) >= receiver.getMaximumAccepted(product)) throw new PlannerLayout.NoPlan("destination full");
         layout = new PlannerLayout(receiver);
-        sites = new PlannerSites(layout, x, y, radius, needs.keySet(), factory);
+        if (whole && !(receiver.block instanceof StorageBlock)) throw new PlannerLayout.NoPlan("ore field requires core or storage");
+        field = whole ? new OreField(layout, product, args, beltRate, x, y, radius) : null;
+        sites = whole ? null : new PlannerSites(layout, x, y, radius, needs.keySet(), factory);
     }
 
     private String solve() {
+        if (field != null) {
+            for (var mine : field.solve()) feeds.add(new Feed(product, mine, layout.destination));
+            return report();
+        }
         if (factory == null) {
             if (supply(layout.destination) < target) return error("insufficient isolated supply for " + product.name);
         } else {
@@ -148,14 +161,15 @@ public final class ProductionPlanner {
 
     private String report() {
         StringJoiner plans = new StringJoiner(",", "[", "]");
-        double power = recipe.powerPerSec() * machines.size();
+        double power = field != null ? 0 : recipe.powerPerSec() * machines.size();
         for (BuildPlan p : layout.plans) {
             plans.add("{\"block\":" + quote(p.block.name) + ",\"x\":" + p.x + ",\"y\":" + p.y + ",\"rotation\":" + p.rotation + "}");
             if (p.block != factory && p.block.consPower != null) power += 60f * p.block.consPower.usage;
         }
         // 与 batch_build 共享最终放置、相邻带、资源倍率和库存语义。永不转发调用者的执行参数。
         JsonReader reader = new JsonReader();
-        JsonValue preview = reader.parse(BuildTools.previewLayout(reader.parse("{\"plans\":" + plans + "}")));
+        boolean merge = field != null && field.requiresMerge();
+        JsonValue preview = reader.parse(BuildTools.previewLayout(reader.parse("{\"allow_merge\":" + merge + ",\"plans\":" + plans + "}")));
         JsonValue missing = preview.get("missing_cost");
         if (missing == null) return error(preview.getString("error", "batch validation failed"));
         if (!preview.getBoolean("ok") && (missing.size == 0 || preview.get("errors").size != 1)) {
@@ -170,6 +184,7 @@ public final class ProductionPlanner {
             supply.merge(f.item, Math.min(m.rate(), beltRate), Double::sum);
             drills.add("{\"block\":" + quote(m.drill().name) + ",\"x\":" + m.tile().x + ",\"y\":" + m.tile().y
                 + ",\"item\":" + quote(f.item.name) + ",\"ore_tiles\":" + m.count() + ",\"items_per_sec\":" + m.rate()
+                + (field == null ? "" : ",\"lane\":" + field.lane(m.tile()))
                 + ",\"to_x\":" + f.sink.x + ",\"to_y\":" + f.sink.y + "}");
         }
         for (Machine m : machines) {
@@ -178,12 +193,14 @@ public final class ProductionPlanner {
         }
         double estimate = factory == null ? supply.get(product) : machines.stream().mapToDouble(Machine::capacity).sum();
         Map<Item, Double> full = new LinkedHashMap<>();
-        recipe.inputsPerSec().forEach((item, rate) -> full.put(content.item(item), rate * count));
+        if (field == null) recipe.inputsPerSec().forEach((item, rate) -> full.put(content.item(item), rate * count));
         boolean externalSink = layout.destination.block instanceof GenericCrafter;
         return "{\"ok\":" + ready + ",\"dry_run\":true,\"queued\":0,\"batch_ready\":" + ready
             + ",\"model\":\"steady_state_upper_bound\",\"requires_downstream_check\":" + externalSink
             + ",\"executable\":" + (ready && power == 0 && !externalSink) + ",\"product\":" + quote(product.name)
-            + ",\"target_per_sec\":" + target + ",\"estimated_per_sec\":" + estimate
+            + ",\"allow_merge\":" + merge
+            + (field == null ? ",\"target_per_sec\":" + target : field.report())
+            + ",\"estimated_per_sec\":" + estimate
             + ",\"to_x\":" + layout.destination.x + ",\"to_y\":" + layout.destination.y
             + ",\"belt_per_sec\":" + beltRate + ",\"inputs_per_sec\":" + rates(full)
             + ",\"target_inputs_per_sec\":" + rates(needs) + ",\"supply_per_sec\":" + rates(supply)

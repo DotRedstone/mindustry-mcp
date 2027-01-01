@@ -3,7 +3,6 @@ package mcp;
 import arc.struct.*;
 import arc.util.serialization.*;
 import mindustry.content.*;
-import mindustry.entities.units.*;
 import mindustry.gen.*;
 import mindustry.type.*;
 import mindustry.world.*;
@@ -129,6 +128,7 @@ public final class ProductionTools {
         StringBuilder crafters = new StringBuilder("[");
         StringBuilder gens = new StringBuilder("[");
         List<String> warnings = new ArrayList<>();
+        OreAudit patches = new OreAudit();
         boolean fd = true, fc = true, fg = true;
 
         for (Building b : Groups.build) {
@@ -140,6 +140,7 @@ public final class ProductionTools {
                 warnings.add("belt(" + b.tileX() + "," + b.tileY() + ") has no receiver at " + destination);
             }
             if (b instanceof DrillBuild db) {
+                patches.add(db);
                 Drill d = (Drill) db.block;
                 String oreName = db.dominantItem != null ? db.dominantItem.name : "none";
                 float estRate = db.dominantItem != null ? (60f / d.getDrillTime(db.dominantItem)) * db.dominantItems : 0f;
@@ -208,206 +209,13 @@ public final class ProductionTools {
         crafters.append("]");
         gens.append("]");
 
-        return "{\"drills\":" + drills + ",\"crafters\":" + crafters + ",\"generators\":" + gens + ",\"warnings\":" + strArray(warnings) + "}";
+        String orePatches = patches.report(warnings);
+        return "{\"drills\":" + drills + ",\"crafters\":" + crafters + ",\"generators\":" + gens
+            + ",\"ore_patches\":" + orePatches + ",\"warnings\":" + strArray(warnings) + "}";
     }
 
     public static String packDrills(JsonValue args) {
-        String itemName = args.getString("item", "copper");
-        String drillName = args.getString("drill", "mechanical-drill");
-        int maxDrills = args.getInt("max_drills", 12);
-        boolean avoidCore = args.getBoolean("avoid_core", "coal".equalsIgnoreCase(itemName) || "sand".equalsIgnoreCase(itemName));
-        boolean requireExit = args.getBoolean("require_exit", true);
-        boolean autoBuild = args.getBoolean("auto_build", false);
-
-        Item target = content.items().find(i -> i.name.equalsIgnoreCase(itemName));
-        Block b = content.blocks().find(bl -> bl.name.equalsIgnoreCase(drillName));
-        if (target == null || !(b instanceof Drill drill)) {
-            return "{\"ok\":false,\"error\":\"invalid item or drill block\"}";
-        }
-
-        CoreBuild core = player.bestCore();
-        int cx = args.has("x") ? args.getInt("x") : (core != null ? core.tileX() : world.width() / 2);
-        int cy = args.has("y") ? args.getInt("y") : (core != null ? core.tileY() : world.height() / 2);
-        int radius = Math.min(args.getInt("radius", 18), 35);
-
-        int s = drill.size;
-        int offset = -(s - 1) / 2;
-        int minX = Math.max(0, cx - radius), maxX = Math.min(world.width() - 1, cx + radius);
-        int minY = Math.max(0, cy - radius), maxY = Math.min(world.height() - 1, cy + radius);
-
-        int patchOreTiles = 0;
-        for (int x = minX; x <= maxX; x++) {
-            for (int y = minY; y <= maxY; y++) {
-                Tile t = world.tile(x, y);
-                if (t != null && t.drop() == target && t.block() == Blocks.air) patchOreTiles++;
-            }
-        }
-
-        // Collect all valid candidate drill placements
-        List<int[]> allCandidates = new ArrayList<>(); // [x, y, oreTiles, dist2]
-        for (int x = minX; x <= maxX; x++) {
-            for (int y = minY; y <= maxY; y++) {
-                if (!Build.validPlace(drill, player.team(), x, y, 0)) continue;
-                int oreCnt = 0;
-                boolean touchesCore = false;
-                for (int dx = 0; dx < s; dx++) {
-                    for (int dy = 0; dy < s; dy++) {
-                        Tile t = world.tile(x + offset + dx, y + offset + dy);
-                        if (t != null && t.drop() == target) oreCnt++;
-                        if (avoidCore && tileAdjacentToCore(x + offset + dx, y + offset + dy)) touchesCore = true;
-                    }
-                }
-                if (oreCnt >= 1 && !touchesCore) {
-                    int dist2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
-                    allCandidates.add(new int[]{x, y, oreCnt, dist2});
-                }
-            }
-        }
-        allCandidates.sort((a, c) -> a[2] != c[2] ? Integer.compare(c[2], a[2]) : Integer.compare(a[3], c[3]));
-
-        // Evaluate all s*s grid phase alignments + greedy edge-fill to maximize covered ore tiles
-        List<int[]> bestChosen = Collections.emptyList();
-        Set<Long> bestUsed = Collections.emptySet();
-        int bestCovered = -1;
-
-        for (int ox = 0; ox < s; ox++) {
-            for (int oy = 0; oy < s; oy++) {
-                Set<Long> used = new HashSet<>();
-                List<int[]> chosen = new ArrayList<>();
-                int covered = 0;
-                // Pass 1: phase-aligned candidates (oreCnt >= 2 first, then 1)
-                for (int pass = 0; pass < 2; pass++) {
-                    for (int[] cand : allCandidates) {
-                        if (chosen.size() >= maxDrills) break;
-                        boolean aligned = (Math.floorMod(cand[0], s) == ox && Math.floorMod(cand[1], s) == oy);
-                        if (pass == 0 && (!aligned || cand[2] < 2)) continue;
-                        if (pass == 1 && cand[2] < 2) continue;
-                        if (tryAddDrill(cand, s, offset, used, chosen, requireExit)) {
-                            covered += cand[2];
-                        }
-                    }
-                }
-                if (covered > bestCovered || (covered == bestCovered && chosen.size() < bestChosen.size())) {
-                    bestCovered = covered;
-                    bestChosen = chosen;
-                    bestUsed = used;
-                }
-            }
-        }
-
-        float ratePerTile = 60f / drill.getDrillTime(target);
-        float totalRate = 0f;
-        int coveredInPatch = 0;
-        List<BuildPlan> plans = new ArrayList<>();
-        for (int[] c : bestChosen) {
-            totalRate += c[2] * ratePerTile;
-            // 钻头可跨越查询边界。产率按整台计算，覆盖率只统计边界内的空矿格。
-            for (int x = Math.max(minX, c[0] + offset); x <= Math.min(maxX, c[0] + offset + s - 1); x++) {
-                for (int y = Math.max(minY, c[1] + offset); y <= Math.min(maxY, c[1] + offset + s - 1); y++) {
-                    Tile t = world.tile(x, y);
-                    if (t.drop() == target && t.block() == Blocks.air) coveredInPatch++;
-                }
-            }
-            if (autoBuild) plans.add(new BuildPlan(c[0], c[1], 0, drill));
-        }
-        if (autoBuild) {
-            if (!state.isGame() || player.dead() || !player.unit().canBuild()) {
-                return "{\"ok\":false,\"error\":\"no active builder\"}";
-            }
-            var errors = BuildSafety.check(plans, false);
-            if (!errors.isEmpty()) return "{\"ok\":false,\"errors\":" + strArray(errors) + "}";
-            for (BuildPlan plan : plans) player.unit().addBuild(plan);
-        }
-
-        float coveragePct = patchOreTiles > 0 ? round2(100f * coveredInPatch / patchOreTiles) : 0f;
-        StringBuilder sb = new StringBuilder("{\"ok\":true,\"item\":").append(quote(target.name))
-            .append(",\"drill\":").append(quote(drill.name))
-            .append(",\"count\":").append(bestChosen.size())
-            .append(",\"patch_ore_tiles\":").append(patchOreTiles)
-            .append(",\"covered_ore_tiles\":").append(coveredInPatch)
-            .append(",\"coverage_pct\":").append(coveragePct)
-            .append(",\"total_est_items_per_sec\":").append(round2(totalRate))
-            .append(",\"auto_built\":").append(!plans.isEmpty())
-            .append(",\"queued\":").append(plans.size())
-            .append(",\"placements\":[");
-        for (int i = 0; i < bestChosen.size(); i++) {
-            int[] c = bestChosen.get(i);
-            if (i > 0) sb.append(",");
-            List<int[]> exits = findDrillExitTiles(c[0], c[1], s, offset, bestUsed);
-            sb.append("{\"x\":").append(c[0]).append(",\"y\":").append(c[1])
-              .append(",\"ore_tiles\":").append(c[2])
-              .append(",\"est_items_per_sec\":").append(round2(c[2] * ratePerTile))
-              .append(",\"exit_tiles\":[");
-            int lim = Math.min(exits.size(), 4);
-            for (int j = 0; j < lim; j++) {
-                if (j > 0) sb.append(",");
-                sb.append("[").append(exits.get(j)[0]).append(",").append(exits.get(j)[1]).append("]");
-            }
-            sb.append("]}");
-        }
-        sb.append("]}");
-        return sb.toString();
-    }
-
-    private static boolean tryAddDrill(int[] cand, int s, int offset, Set<Long> used, List<int[]> chosen, boolean requireExit) {
-        int x = cand[0], y = cand[1];
-        for (int dx = 0; dx < s; dx++) {
-            for (int dy = 0; dy < s; dy++) {
-                long key = tileKey(x + offset + dx, y + offset + dy);
-                if (used.contains(key)) return false;
-            }
-        }
-        List<Long> addedKeys = new ArrayList<>(s * s);
-        for (int dx = 0; dx < s; dx++) {
-            for (int dy = 0; dy < s; dy++) {
-                long key = tileKey(x + offset + dx, y + offset + dy);
-                used.add(key);
-                addedKeys.add(key);
-            }
-        }
-        if (requireExit) {
-            boolean allHaveExit = !findDrillExitTiles(x, y, s, offset, used).isEmpty();
-            if (allHaveExit) {
-                for (int[] prev : chosen) {
-                    if (findDrillExitTiles(prev[0], prev[1], s, offset, used).isEmpty()) {
-                        allHaveExit = false;
-                        break;
-                    }
-                }
-            }
-            if (!allHaveExit) {
-                used.removeAll(addedKeys);
-                return false;
-            }
-        }
-        chosen.add(cand);
-        return true;
-    }
-
-    private static List<int[]> findDrillExitTiles(int x, int y, int s, int offset, Set<Long> used) {
-        List<int[]> exits = new ArrayList<>();
-        Set<Long> seen = new HashSet<>();
-        int minX = x + offset, maxX = x + offset + s - 1;
-        int minY = y + offset, maxY = y + offset + s - 1;
-        int[] dxs = {1, -1, 0, 0}, dys = {0, 0, 1, -1};
-        for (int tx = minX; tx <= maxX; tx++) {
-            for (int ty = minY; ty <= maxY; ty++) {
-                for (int d = 0; d < 4; d++) {
-                    int nx = tx + dxs[d], ny = ty + dys[d];
-                    if (nx >= minX && nx <= maxX && ny >= minY && ny <= maxY) continue;
-                    long k = tileKey(nx, ny);
-                    if (!seen.add(k) || used.contains(k)) continue;
-                    if (Build.validPlace(Blocks.conveyor, player.team(), nx, ny, 0)) {
-                        exits.add(new int[]{nx, ny});
-                    }
-                }
-            }
-        }
-        return exits;
-    }
-
-    private static long tileKey(int x, int y) {
-        return (((long) x) << 32) | (y & 0xFFFFFFFFL);
+        return DrillPacking.pack(args);
     }
 
     private static boolean isAdjacentToCore(Building b) {

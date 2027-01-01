@@ -70,38 +70,17 @@ final class PlannerSites {
         sites.sort(Comparator.comparingInt(Site::score));
     }
 
-    // v160.9 Drill.countOre 依次比较普通矿优先、格数、物品 ID，取最大者。
-    private final Item[] items = new Item[9];
-    private final int[] counts = new int[9];
-
     private void scan(Drill drill, int x, int y) {
-        int kinds = 0;
         for (int dx = 0; dx < drill.size; dx++) {
             for (int dy = 0; dy < drill.size; dy++) {
-                Tile t = world.tile(x + dx, y + dy);
-                if (!layout.free(t)) return;
-                if (!drill.canMine(t)) continue;
-                Item item = drill.getDrop(t);
-                int k = 0;
-                while (k < kinds && items[k] != item) k++;
-                if (k == kinds) {
-                    items[k] = item;
-                    counts[k] = 0;
-                    kinds++;
-                }
-                counts[k]++;
+                if (!layout.free(world.tile(x + dx, y + dy))) return;
             }
         }
-        if (kinds == 0) return;
-        int best = 0;
-        for (int k = 1; k < kinds; k++) {
-            if (items[k].lowPriority != items[best].lowPriority ? !items[k].lowPriority
-                : counts[k] != counts[best] ? counts[k] > counts[best] : items[k].id > items[best].id) best = k;
-        }
-        Item item = items[best];
-        if (!mines.containsKey(item)) return;
         Tile anchor = world.tile(x - drill.sizeOffset, y - drill.sizeOffset);
-        mines.get(item).add(new Mine(drill, anchor, counts[best], counts[best] * CapacityAnalysis.drillPerTile(drill, item)));
+        var ore = DrillOre.scan(drill, anchor);
+        if (ore == null || !mines.containsKey(ore.item())) return;
+        mines.get(ore.item()).add(new Mine(drill, anchor, ore.tiles(),
+            ore.tiles() * CapacityAnalysis.drillPerTile(drill, ore.item())));
     }
 
     List<Tile> factories() {
