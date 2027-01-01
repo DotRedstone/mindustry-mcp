@@ -48,6 +48,15 @@ def verify(port, token):
     def analyze(arguments):
         return call("analyze_capacity", arguments)
 
+    with closing(http.client.HTTPConnection(HOST, port, timeout=12)) as conn:
+        conn.request("GET", "/health")
+        response = conn.getresponse()
+        check(response.status == 200, "health")
+        health = json.loads(response.read())
+    server = rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                                "clientInfo": {"name": "offline-test", "version": "1"}})["serverInfo"]
+    check(health["ok"] and health["version"] and health["version"] == server["version"], (health, server))
+    print("MCP version", server["version"])
     tools = rpc("tools/list", {})["tools"]
     schemas = {}
     for tool in tools:

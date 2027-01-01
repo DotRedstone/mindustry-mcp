@@ -41,6 +41,7 @@ import static mcp.JsonText.quote;
  *   EXTRA_MODS        Optional comma-separated client mod strings (e.g. zoom+:1.0)
  */
 public class MindustryMcpServer implements ApplicationListener {
+    private static final String VERSION = "0.2.10-dev-v160.9";
     private final String bindHost;
     private final int mcpPort;
     private final String authToken;
@@ -184,7 +185,7 @@ public class MindustryMcpServer implements ApplicationListener {
             httpServer = HttpServer.create(new InetSocketAddress(bindHost, mcpPort), 0);
             httpServer.createContext("/mcp", this::handleMcpRequest);
             httpServer.createContext("/health", ex -> {
-                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.9-dev-v160.9\"}");
+                sendJson(ex, 200, "{\"ok\":true,\"version\":" + quote(VERSION) + "}");
             });
             httpServer.setExecutor(Executors.newCachedThreadPool());
             httpServer.start();
@@ -246,7 +247,7 @@ public class MindustryMcpServer implements ApplicationListener {
                 String res = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{"
                     + "\"protocolVersion\":\"2025-03-26\","
                     + "\"capabilities\":{\"tools\":{}},"
-                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.9-dev-v160.9\"}"
+                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":" + quote(VERSION) + "}"
                     + "}}";
                 sendJson(ex, 200, res);
                 return;
