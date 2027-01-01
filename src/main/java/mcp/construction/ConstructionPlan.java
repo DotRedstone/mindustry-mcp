@@ -39,6 +39,7 @@ final class ConstructionPlan {
     final Team team;
     final Tile receiver;
     private final List<Site> footprint = new ArrayList<>();
+    private Site unfinished;
     BuildPlan queued;
     boolean verified;
     int retries;
@@ -109,12 +110,22 @@ final class ConstructionPlan {
         return placed() && configurationIssue() == null;
     }
 
+    // 已验收目标和已观察到的施工现场不能因换机退回到空地重建。
+    void checkpoint() {
+        if (built()) verified = true;
+        else if (unfinished == null && tile.build instanceof ConstructBuild && conflict() == null) {
+            unfinished = new Site(tile);
+        }
+    }
+
     String conflict() {
         if (placed()) return configurationIssue();
         if (configSince != -1) return "building changed during configuration sync";
         if (verified) return "previously verified building changed";
+        if (unfinished != null && !unfinished.unchanged()) return "construction site changed";
         if (tile.build instanceof ConstructBuild c) {
-            if (!aligned() || c.current != goal.block || !c.wasConstructing || c.activeDeconstruct) {
+            if (!aligned() || c.current != goal.block || !c.wasConstructing || c.activeDeconstruct
+                || c.lastConfig != null && !c.lastConfig.equals(goal.config)) {
                 return "conflicting construction";
             }
             return null;
