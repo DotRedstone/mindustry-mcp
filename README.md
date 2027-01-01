@@ -65,7 +65,7 @@ mcp.yourdomain.com {
 }
 ```
 
-## 已内置 MCP 工具（32 个）
+## 已内置 MCP 工具（33 个）
 
 | 分类 | 工具名 | 作用 |
 | :--- | :--- | :--- |
@@ -76,6 +76,7 @@ mcp.yourdomain.com {
 | 规划与验收 | `plan_production` / `sample_production` | [从矿区规划产线](docs/planner.md)、[持续观察工厂与钻头](docs/sampling.md) |
 | 建造与移动 | `queue_build` / `batch_build` / `queue_deconstruct` / `route_conveyor` / `move_to` | 单格/批量原子校验建造、拆除、自动寻路拉传送带、平滑飞行 |
 | 分段施工 | `validate_plan` / `execute_plan` / `inspect_task` / `cancel_task` | [预览、分批建造、现场复核与续建](docs/construction.md) |
+| 海岸防线 | `plan_coastal_defense` | [审计对舰和对空覆盖、预览阵地与首批补给](docs/coastal-defense.md) |
 | 自主调度与防守 | `control_autonomy` / `get_enemies` / `set_guard` / `set_patrol` / `set_auto_target` / `set_auto_retreat` | 暂停、恢复、停止、敌情、驻守、巡逻、追击与撤退 |
 | 自主后勤 | `set_auto_mine` / `supply_items` / `salvage_ruins` | 单位采矿、定点运输与中立遗迹回收 |
 | 互动 | `send_chat` | 游戏内公屏发言 |
@@ -122,6 +123,10 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 - `queue_build` 和 `batch_build` 接受 `rotation` 或 `rot`，0、1、2、3 分别表示东、北、西、南。两字段同时出现时必须一致。多条带向同一条带输入默认拒绝，有意合流时在工具参数顶层传 `allow_merge: true`。对顶和当前单位队列占地冲突始终拒绝。批量建造在核心库存不足时返回 `missing_cost`，整批不入队。
 - 校验使用调用时的地图与当前单位队列。手工铺带只检查直接相邻的带子，无法推断桥接网络中传送的物品，也不能锁定其他玩家的计划。`queued` 表示已入队，施工完成后用 `inspect_region` 回读。
 
+## 海岸防线
+
+用 `inspect_region` 的 `terrain` 查看深浅水，结合 `get_enemies` 的可见舰艇与刷怪标记选择防区。先用 `plan_coastal_defense` 的 `action: "audit"` 查当前射程和缺弹缺电，再用 `action: "plan"` 预览岸炮、挡墙和补给口。建成后仍需装弹并复核，见[海岸防线规划与验收](docs/coastal-defense.md)。
+
 ## 自主行为
 
 所有模式默认关闭。用 `get_status` 查看 `autonomy` 的当前模式和上次切换、`driver_action` 以及各模块的详细状态。只需下达一次命令，客户端在主线程持续执行。换图、断线或换队时清空自主设置。同局重生会保留驻守、巡逻、索敌、撤退和采矿配置，原单位的运输和回收任务终止。
@@ -131,7 +136,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 | 工具 | 用法 |
 | --- | --- |
 | `control_autonomy` | `action` 默认为 `status`。`pause` 暂停并保留设置，`resume` 解除暂停，`stop` 清空自主任务并保留暂停开关、手动移动和建造队列。 |
-| `get_enemies` | 按距离返回客户端可见的敌人格坐标、世界坐标、阵营、血量与空地类型。可选中心格 `x,y`、半径 `radius`、`limit`（1–100）、`include_buildings`。`spawn_tiles` 为刷怪标记，服务端 `wave_enemies` 和本机 `visible_units` 的统计范围不同。 |
+| `get_enemies` | 按距离返回客户端可见的敌人格坐标、世界坐标、阵营、血量与目标类型。`domain` 区分舰艇、空军和地面单位，并给出武器射程和可攻击目标。`visible_naval` 与 `visible_units` 均为区域过滤前计数。可选中心格 `x,y`、半径 `radius`、`limit`（1–100）、`include_buildings`。`spawn_tiles` 为刷怪标记，服务端 `wave_enemies` 和本机 `visible_units` 的统计范围不同。 |
 | `set_guard` / `set_patrol` | [驻守与巡逻](docs/guard-patrol.md)共用一条路线。指定守点或 2–16 个巡逻点，切换时替换上一条路线。单独配置索敌和开火。 |
 | `set_auto_target` | [索敌与追击](docs/combat-tactics.md)默认只瞄准。`fire` 和 `chase` 分别授权开火和飞行追击，`standoff` 调整期望射距。 |
 | `set_auto_retreat` | [低血撤退](docs/retreat.md)默认在血量降至 30% 时撤离，达到 80% 后恢复。没有合适维修设施时在核心附近等待，核心本身不提供治疗。 |
