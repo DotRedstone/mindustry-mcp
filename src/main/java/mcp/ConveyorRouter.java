@@ -9,6 +9,7 @@ import mindustry.world.Block;
 import mindustry.world.Build;
 import mindustry.world.Tile;
 import mindustry.world.blocks.distribution.Conveyor;
+import mindustry.world.blocks.distribution.ItemBridge;
 
 import java.util.*;
 
@@ -16,16 +17,17 @@ import static mindustry.Vars.*;
 
 /** 仅在游戏主线程内使用。起点可取料，终点可投料，途中不允许接收其他线路的物品。 */
 final class ConveyorRouter {
-    private record Step(Tile tile, int cost, int dir, Step prev) {}
+    private record Step(Tile tile, int cost, int dir, Step prev, boolean crossed, BridgeRoute bridge) {}
 
     private final Tile start, target;
-    private final boolean allowJunctions;
+    private final boolean allowJunctions, allowBridges;
     private final Map<Tile, BuildPlan> pending;
 
-    private ConveyorRouter(Tile start, Tile target, boolean allowJunctions, Unit unit) {
+    private ConveyorRouter(Tile start, Tile target, boolean allowJunctions, boolean allowBridges, Unit unit) {
         this.start = start;
         this.target = target;
         this.allowJunctions = allowJunctions;
+        this.allowBridges = allowBridges;
         pending = BuildSafety.reservations(unit);
     }
 
@@ -38,7 +40,8 @@ final class ConveyorRouter {
         Tile target = world.tile(args.getInt("to_x"), args.getInt("to_y"));
         if (start == null || target == null) return error("coordinates out of bounds");
         if (start == target) return error("start and target must differ");
-        var router = new ConveyorRouter(start, target, args.getBoolean("allow_junctions", true), player.unit());
+        var router = new ConveyorRouter(start, target, args.getBoolean("allow_junctions", true),
+            args.getBoolean("allow_bridges", false), player.unit());
         return router.plan(args.getBoolean("dry_run", false));
     }
 
@@ -68,8 +71,12 @@ final class ConveyorRouter {
         if (target.build == null) plans.add(new BuildPlan(target.x, target.y, goal.dir, Blocks.conveyor));
         for (Step s = goal; s.prev != null; s = s.prev) {
             Tile from = s.prev.tile;
-            for (Tile t = s.tile.nearby((s.dir + 2) % 4); t != from; t = t.nearby((s.dir + 2) % 4)) {
-                plans.add(new BuildPlan(t.x, t.y, 0, Blocks.junction));
+            if (s.bridge != s.prev.bridge) {
+                s.bridge.appendReversed(plans);
+            } else {
+                for (Tile t = s.tile.nearby((s.dir + 2) % 4); t != from; t = t.nearby((s.dir + 2) % 4)) {
+                    plans.add(new BuildPlan(t.x, t.y, 0, Blocks.junction));
+                }
             }
             if (from.build == null) plans.add(new BuildPlan(from.x, from.y, s.dir, Blocks.conveyor));
         }
@@ -86,6 +93,11 @@ final class ConveyorRouter {
 
         var conflicts = BuildSafety.check(plans, false);
         if (!conflicts.isEmpty()) return error(conflicts.get(0));
+        if (goal.bridge != null) {
+            if (target.block() instanceof ItemBridge) return error("cannot extend an existing bridge");
+            if (!goal.bridge.clearOfRoute(used)) return error("bridge touches another route segment");
+            if (!BridgeRoute.affordable(plans)) return error("insufficient core resources");
+        }
 
         if (!dryRun) {
             // 先替换交叉点，再从末端向取料口铺带，减少施工期间混料。
@@ -97,37 +109,47 @@ final class ConveyorRouter {
         }
         StringJoiner preview = new StringJoiner(",", "[", "]");
         for (BuildPlan p : plans) {
-            preview.add("{\"x\":" + p.x + ",\"y\":" + p.y + ",\"block\":\"" + p.block.name + "\",\"rotation\":" + p.rotation + "}");
+            preview.add("{\"x\":" + p.x + ",\"y\":" + p.y + ",\"block\":\"" + p.block.name
+                + "\",\"rotation\":" + p.rotation + BridgeRoute.configJson(p) + "}");
         }
         return "{\"ok\":true,\"dry_run\":" + dryRun + ",\"queued\":" + (dryRun ? 0 : plans.size())
             + ",\"length\":" + plans.size() + ",\"junctions\":" + junctions
+            + (allowBridges ? ",\"bridges\":" + (goal.bridge == null ? 0 : 1) : "")
             + ",\"start\":[" + start.x + "," + start.y + "],\"end\":[" + target.x + "," + target.y + "],\"plans\":" + preview + "}";
     }
 
     private Step search() {
         int[] best = new int[world.width() * world.height()];
         Arrays.fill(best, Integer.MAX_VALUE);
+        // 两层共用访问上限，过桥后不能再次架桥或替换既有线路。
+        int[] bridged = allowBridges ? best.clone() : null;
         var queue = new PriorityQueue<>(Comparator.comparingInt(Step::cost).thenComparingInt(s -> s.tile.pos()));
-        queue.add(new Step(start, 0, -1, null));
+        queue.add(new Step(start, 0, -1, null, false, null));
         best[start.array()] = 0;
         int visited = 0;
         while (!queue.isEmpty() && visited < 80000) {
             Step cur = queue.remove();
-            if (cur.cost != best[cur.tile.array()]) continue;
+            int[] costs = cur.bridge == null ? best : bridged;
+            if (cur.cost != costs[cur.tile.array()]) continue;
             if (destination(cur.tile)) return cur;
             visited++;
             for (int dir = 0; dir < 4; dir++) {
                 if (cur.tile == start && start.build != null && dir != start.build.rotation) continue;
+                int turn = cur.dir != -1 && dir != cur.dir ? 1 : 0;
+                if (allowBridges && cur.bridge == null && !cur.crossed) {
+                    offerBridges(cur, dir, turn, bridged, queue);
+                }
                 Tile next = cur.tile.nearby(dir);
                 int crossings = 0;
                 while (next != null && next.build != null && !destination(next)
-                    && allowJunctions && crossings < 2 && cur.tile.build == null && straightCrossing(next, dir)) {
+                    && allowJunctions && cur.bridge == null && crossings < 2 && cur.tile.build == null && straightCrossing(next, dir)) {
                     next = next.nearby(dir);
                     crossings++;
                 }
                 if (next == null || pending.containsKey(next)) continue;
-                int cost = cur.cost + 1 + 25 * crossings + (cur.dir != -1 && dir != cur.dir ? 1 : 0);
-                if (cost >= best[next.array()]) continue;
+                int cost = cur.cost + 1 + 25 * crossings + turn;
+                if (cost >= costs[next.array()]) continue;
+                if (cur.bridge != null && (next == start || cur.bridge.reserved(next))) continue;
                 if (next.build != null) {
                     if (!destination(next)) continue;
                     if (next.block() == Blocks.junction) {
@@ -136,19 +158,43 @@ final class ConveyorRouter {
                             || pending.containsKey(out) || !out.block().hasItems) continue;
                     }
                     if (next.block() instanceof Conveyor && next.build.rotation == (dir + 2) % 4) continue;
-                } else {
-                    if (!Build.validPlace(Blocks.conveyor, player.team(), next.x, next.y, dir) || !isolated(next)) continue;
-                    // 空终点不自动接入旁边的核心或其他线路。
-                    if (next == target) {
-                        Tile out = next.nearby(dir);
-                        if (out != null && (out.build != null || pending.containsKey(out))) continue;
-                    }
-                }
-                best[next.array()] = cost;
-                queue.add(new Step(next, cost, dir, cur));
+                } else if (!freeBelt(next, dir)) continue;
+                costs[next.array()] = cost;
+                queue.add(new Step(next, cost, dir, cur, cur.crossed || crossings > 0, cur.bridge));
             }
         }
         return null;
+    }
+
+    private boolean freeBelt(Tile next, int dir) {
+        if (!Build.validPlace(Blocks.conveyor, player.team(), next.x, next.y, dir) || !isolated(next)) return false;
+        // 空终点不自动接入旁边的核心或其他线路。
+        if (next != target) return true;
+        Tile out = next.nearby(dir);
+        return out == null || (out.build == null && !pending.containsKey(out));
+    }
+
+    private void offerBridges(Step cur, int dir, int turn, int[] costs, Queue<Step> queue) {
+        Tile sender = cur.tile.nearby(dir);
+        if (sender == null || sender == start || sender == target
+            || sender.block() != Blocks.air || pending.containsKey(sender)) return;
+        Tile receiver = sender.nearby(dir);
+        boolean blocked = false;
+        for (int distance = 2; distance <= BridgeRoute.range() && receiver != null; distance++) {
+            blocked |= receiver.block() != Blocks.air || pending.containsKey(receiver)
+                || receiver.floor().isDeep() || !receiver.floor().placeableOn;
+            receiver = receiver.nearby(dir);
+            if (!blocked || receiver == null || receiver == start || receiver == target || receiver.block() != Blocks.air) continue;
+            Tile out = receiver.nearby(dir);
+            if (out == null || out == start || out.block() != Blocks.air || pending.containsKey(out)) continue;
+            // 按实际跨度计步并加固定代价，短绕行优先于架桥。
+            int cost = cur.cost + turn + distance + 2 + 12;
+            if (cost >= costs[out.array()] || !freeBelt(out, dir)) continue;
+            var bridge = new BridgeRoute(sender, receiver, dir);
+            if (!bridge.canPlace(pending)) continue;
+            costs[out.array()] = cost;
+            queue.add(new Step(out, cost, dir, cur, false, bridge));
+        }
     }
 
     private boolean destination(Tile t) {
