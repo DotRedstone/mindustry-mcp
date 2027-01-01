@@ -1,0 +1,199 @@
+package mcp;
+
+import arc.util.Time;
+import arc.util.serialization.JsonReader;
+import arc.util.serialization.JsonValue;
+import mindustry.content.Blocks;
+import mindustry.content.Items;
+import mindustry.content.UnitTypes;
+import mindustry.entities.units.BuildPlan;
+import mindustry.game.Team;
+import mindustry.world.blocks.ConstructBlock.ConstructBuild;
+
+import static mindustry.Vars.*;
+
+/** 复用 ConveyorRouterTest 初始化的原版环境，在空地图上驱动原版建造逻辑。 */
+final class ConstructionTaskTest {
+    private static final String line = "{batch_size:2,plans:[{block:conveyor,x:10,y:10,rot:1},"
+        + "{block:conveyor,x:10,y:11,rotation:1},{block:conveyor,x:10,y:12,rot:1}]}";
+    private static final String single = "{plans:[{block:conveyor,x:15,y:10,rot:1}]}";
+
+    private static JsonValue parse(String json) {
+        return new JsonReader().parse(json);
+    }
+
+    private static JsonValue start(String json) {
+        return parse(ConstructionTask.execute(parse(json)));
+    }
+
+    private static JsonValue status(String expected) {
+        JsonValue report = parse(ConstructionTask.inspect(null));
+        check(report.getString("state").equals(expected), report.toString());
+        return report;
+    }
+
+    private static void buildFrame() {
+        Time.delta = 1f;
+        ConstructionTask.tick();
+        player.unit().updateBuildLogic();
+    }
+
+    static void run() {
+        var unit = player.unit();
+        unit.set(12 * tilesize, 12 * tilesize);
+        world.tile(5, 5).setBlock(Blocks.coreShard, unit.team, 0);
+        var core = player.bestCore();
+        core.items.clear();
+        check(parse(ConstructionTask.validate(parse(line))).get("missing_cost").has("copper"), "missing resources");
+        core.items.add(Items.copper, 1000);
+        var input = parse(line);
+        check(parse(ConstructionTask.validate(input)).getInt("valid_count") == 3, "preview");
+        check(input.get("plans").size == 3 && start("{dry_run:true,plans:[{block:conveyor,x:10,y:10}]}").getBoolean("ok"), "dry run");
+        for (String invalid : new String[]{
+            "{plans:[]}", "{batch_size:0,plans:[{block:conveyor,x:10,y:10}]}",
+            "{plans:[{block:conveyor,x:10,y:10,rot:1,rotation:2}]}",
+            "{plans:[{block:conveyor,x:10.5,y:10}]}",
+            "{batch_size:1,plans:[{block:conveyor,x:10,y:10},{block:conveyor,x:11,y:10,rot:2}]}",
+            "{batch_size:1,plans:[{block:conveyor,x:10,y:10},{block:conveyor,x:10,y:10}]}",
+            "{batch_size:1,plans:[{block:conveyor,x:10,y:10},{block:titanium-conveyor,x:11,y:10}]}"
+        }) check(!start(invalid).getBoolean("ok"), invalid);
+        check(unit.plans.isEmpty(), "preview or failure queued work");
+        status("idle");
+
+        core.items.add(Items.lead, 100);
+        core.items.add(Items.graphite, 100);
+        var configured = start("{plans:[{block:sorter,x:21,y:10,config_item:copper},"
+            + "{block:bridge-conveyor,x:22,y:10,bridge_to:[25,10]}]}");
+        check(configured.getBoolean("ok") && unit.plans.first().config == Items.copper
+            && new arc.math.geom.Point2(3, 0).equals(unit.plans.last().config), configured.toString());
+        ConstructionTask.cancel(null);
+        var started = start(line);
+        check(started.getInt("queued") == 2 && unit.plans.size == 2, started.toString());
+        check(!start(single).getBoolean("ok") && unit.plans.size == 2, "second task");
+        check(parse(ConstructionTask.validate(parse(single))).getBoolean("ok")
+            && status("running").getLong("task_id") == started.getLong("task_id"), "preview preserved active task");
+        boolean secondBatch = false;
+        for (int i = 0; i < 300; i++) {
+            buildFrame();
+            if (!unit.plans.isEmpty() && unit.plans.first().y == 12) {
+                secondBatch = true;
+                check(world.build(10, 10).rotation == 1 && world.build(10, 11).rotation == 1, "premature second batch");
+            }
+        }
+        check(secondBatch && status("completed").getInt("completed") == 3 && unit.plans.isEmpty(), "batch completion");
+        check(start(line).getInt("queued") == 0, "idempotent replay");
+        world.tile(10, 11).setAir();
+        check(parse(ConstructionTask.validate(parse(line))).get("total_cost").getInt("copper") == 1, "charge only missing");
+        check(start(line).getInt("queued") == 1 && unit.plans.first().y == 11, "resume missing target");
+        for (int i = 0; i < 100; i++) buildFrame();
+        status("completed");
+
+        String split = "{batch_size:1,plans:[{block:conveyor,x:18,y:10},{block:conveyor,x:19,y:10}]}";
+        check(start(split).getInt("queued") == 1, "first batch");
+        var reserved = new BuildPlan(19, 10, 0, Blocks.copperWall);
+        unit.addBuild(reserved);
+        world.tile(18, 10).setBlock(Blocks.conveyor, unit.team, 0);
+        ConstructionTask.tick();
+        check(status("blocked").getString("reason").contains("overlaps") && unit.plans.first() == reserved, "late reservation");
+        unit.plans.remove(reserved, true);
+        world.tile(18, 10).setAir();
+        start(split);
+        core.items.clear();
+        world.tile(18, 10).setBlock(Blocks.conveyor, unit.team, 0);
+        ConstructionTask.tick();
+        check(status("blocked").get("failure").get("missing_cost").has("copper") && unit.plans.isEmpty(), "late shortage");
+        core.items.add(Items.copper, 1000);
+        check(start(split).getInt("queued") == 1, "resume after shortage");
+        world.tile(18, 10).setAir();
+        world.tile(19, 10).setBlock(Blocks.conveyor, unit.team, 0);
+        ConstructionTask.tick();
+        check(status("blocked").getInt("remaining") == 1, "recheck previously verified targets");
+
+        var manual = new BuildPlan(20, 20, 0, Blocks.copperWall);
+        unit.addBuild(manual);
+        check(start(single).getInt("queued") == 1, "unrelated manual queue");
+        check(!parse(ConstructionTask.cancel(parse("{task_id:-1}"))).getBoolean("ok") && unit.plans.size == 2, "stale cancel");
+        ConstructionTask.cancel(null);
+        check(unit.plans.size == 1 && unit.plans.first() == manual, "preserve manual queue");
+        unit.plans.remove(manual, true);
+        String wall = "{plans:[{block:copper-wall-large,x:15,y:10}]}";
+        start(wall);
+        for (int i = 0; i < 50 && !(world.build(15, 10) instanceof ConstructBuild); i++) buildFrame();
+        check(world.build(15, 10) instanceof ConstructBuild, ConstructionTask.inspect(null));
+        ConstructionTask.cancel(null);
+        check(unit.plans.isEmpty() && world.build(15, 10) instanceof ConstructBuild, "cancel left construction intact");
+        var resumed = start(wall);
+        check(resumed.getBoolean("ok"), resumed.toString());
+        for (int i = 0; i < 600; i++) buildFrame();
+        status("completed");
+
+        world.tile(15, 10).setAir();
+        start(single);
+        world.tile(15, 10).setBlock(Blocks.conveyor, unit.team, 2);
+        ConstructionTask.tick();
+        check(status("blocked").getInt("completed") == 0 && unit.plans.isEmpty(), "wrong rotation");
+        world.tile(15, 10).setAir();
+        start(single);
+        world.tile(15, 10).setBlock(Blocks.conveyor, Team.crux, 1);
+        ConstructionTask.tick();
+        check(status("blocked").getInt("completed") == 0, "enemy building");
+        world.tile(15, 10).setAir();
+        start(single);
+        world.tile(15, 10).setBlock(Blocks.router, unit.team, 0);
+        ConstructionTask.tick();
+        check(status("blocked").getInt("completed") == 0, "different block");
+        world.tile(15, 10).setAir();
+
+        start(single);
+        long now = System.nanoTime() / 1_000_000;
+        for (int i = 0; i < 3; i++) {
+            unit.plans.removeFirst();
+            ConstructionTask.tick(now);
+            check(unit.plans.isEmpty(), "sync grace");
+            now += 1100;
+            ConstructionTask.tick(now);
+        }
+        check(status("blocked").getInt("retries") == 2 && unit.plans.isEmpty(), "bounded retries");
+        start(single);
+        ConstructionTask.tick(now + 61_000);
+        status("timed_out");
+        check(unit.plans.isEmpty(), "timeout cleanup");
+
+        start(single);
+        var replacement = new BuildPlan(15, 10, 1, Blocks.conveyor);
+        unit.addBuild(replacement);
+        ConstructionTask.tick(now);
+        ConstructionTask.tick(now + 1100);
+        check(status("blocked").getInt("queued") == 0 && unit.plans.first() == replacement, "manual replacement");
+        unit.plans.remove(replacement, true);
+        start(single);
+        player.unit(UnitTypes.alpha.create(unit.team));
+        player.unit().add();
+        player.unit().addBuild(replacement);
+        unit.addBuild(manual);
+        ConstructionTask.tick();
+        status("invalidated");
+        check(unit.plans.size == 1 && unit.plans.first() == manual && player.unit().plans.first() == replacement, "respawn");
+        player.unit().plans.remove(replacement, true);
+        start(single);
+        player.unit().addBuild(manual);
+        ConstructionTask.reset();
+        status("idle");
+        check(player.unit().plans.size == 1 && player.unit().plans.first() == manual, "reset");
+        player.unit().plans.remove(manual, true);
+        unit.remove();
+        check(start(single).getInt("queued") == 1, "before map change");
+        world.loadGenerator(32, 32, tiles -> {
+            tiles.fill();
+            for (var tile : tiles) tile.setFloor(Blocks.stone.asFloor());
+        });
+        ConstructionTask.tick();
+        status("idle");
+        check(player.unit().plans.isEmpty(), "map change");
+        System.out.println("ConstructionTaskTest OK");
+    }
+
+    private static void check(boolean ok, String reason) {
+        if (!ok) throw new AssertionError(reason);
+    }
+}
