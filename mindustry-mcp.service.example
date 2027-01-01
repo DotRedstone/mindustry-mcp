@@ -1,0 +1,18 @@
+[Unit]
+Description=Mindustry Headless Client & Streamable HTTP MCP Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/mindustry-mcp
+Environment=MCP_HOST=127.0.0.1
+Environment=MCP_PORT=8765
+Environment=MCP_TOKEN=change-me-to-a-strong-secret
+Environment=BOT_NAME=GeminiBot
+ExecStart=/opt/mindustry-mcp/scripts/run.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

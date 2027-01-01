@@ -1,0 +1,6 @@
+libs/*.jar
+build/
+bot-config/
+*.log
+.env
+.DS_Store
