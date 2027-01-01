@@ -65,7 +65,7 @@ mcp.yourdomain.com {
 }
 ```
 
-## 已内置 MCP 工具（33 个）
+## 已内置 MCP 工具（34 个）
 
 | 分类 | 工具名 | 作用 |
 | :--- | :--- | :--- |
@@ -76,7 +76,7 @@ mcp.yourdomain.com {
 | 规划与验收 | `plan_production` / `sample_production` | [从矿区规划产线](docs/planner.md)、[持续观察工厂与钻头](docs/sampling.md) |
 | 建造与移动 | `queue_build` / `batch_build` / `queue_deconstruct` / `route_conveyor` / `move_to` | 单格/批量原子校验建造、拆除、自动寻路拉传送带、平滑飞行 |
 | 分段施工 | `validate_plan` / `execute_plan` / `inspect_task` / `cancel_task` | [预览、分批建造、现场复核与续建](docs/construction.md) |
-| 海岸防线 | `plan_coastal_defense` | [审计对舰和对空覆盖、预览阵地与首批补给](docs/coastal-defense.md) |
+| 寻路与海岸防线 | `predict_enemy_routes` / `plan_coastal_defense` | [审计对舰和对空覆盖、预览阵地与首批补给](docs/coastal-defense.md) |
 | 自主调度与防守 | `control_autonomy` / `get_enemies` / `set_guard` / `set_patrol` / `set_auto_target` / `set_auto_retreat` | 暂停、恢复、停止、敌情、驻守、巡逻、追击与撤退 |
 | 自主后勤 | `set_auto_mine` / `supply_items` / `salvage_ruins` | 单位采矿、定点运输与中立遗迹回收 |
 | 互动 | `send_chat` | 游戏内公屏发言 |
@@ -125,7 +125,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 
 ## 海岸防线
 
-用 `inspect_region` 的 `terrain` 查看深浅水，结合 `get_enemies` 的可见舰艇与刷怪标记选择防区。先用 `plan_coastal_defense` 的 `action: "audit"` 查当前射程和缺弹缺电，再用 `action: "plan"` 预览岸炮、挡墙和补给口。建成后仍需装弹并复核，见[海岸防线规划与验收](docs/coastal-defense.md)。
+用 `predict_enemy_routes` 预览舰艇或普通陆军的[静态来路](docs/coastal-defense.md#预测敌军来路)。用 `inspect_region` 的 `terrain` 查看深浅水，结合 `get_enemies` 的可见舰艇与刷怪标记选择防区。先用 `plan_coastal_defense` 的 `action: "audit"` 查当前射程和缺弹缺电，再用 `action: "plan"` 预览岸炮、挡墙和补给口。建成后仍需装弹并复核，见[海岸防线规划与验收](docs/coastal-defense.md)。
 
 ## 自主行为
 
