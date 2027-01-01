@@ -164,6 +164,8 @@ public final class ConveyorRouterTest implements ApplicationListener {
         System.out.println("ConveyorRouterTest OK");
         CapacityAnalysisTest.run();
         reset();
+        ConstructionTaskTest.run();
+        reset();
         AutonomyTest.run();
         System.exit(0);
     }

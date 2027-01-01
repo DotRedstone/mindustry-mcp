@@ -127,7 +127,12 @@ public class MindustryMcpServer implements ApplicationListener {
         Core.settings.put("color-0", Vars.player.color.rgba());
 
         Core.app.addListener(new ApplicationListener() { public void update() { asyncCore.begin(); } });
-        Core.app.addListener(new ApplicationListener() { public void update() { driver.salvage.validate(); } });
+        Core.app.addListener(new ApplicationListener() {
+            public void update() {
+                driver.salvage.validate();
+                ConstructionTask.tick();
+            }
+        });
         Core.app.addListener(logic = new Logic());
         netServer = new NetServer();
         Core.app.addListener(netClient = new NetClient());
@@ -287,6 +292,10 @@ public class MindustryMcpServer implements ApplicationListener {
                         "{\"block\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"rotation\":{\"type\":\"integer\"},\"rot\":{\"type\":\"integer\"},\"allow_merge\":{\"type\":\"boolean\"},\"dry_run\":{\"type\":\"boolean\"}}") + ","
                     + toolDef("batch_build", "Validate overlap, cost and belt inputs before queuing. Set allow_merge for intentional merges; supports optional bridge_to:[tx,ty] and config_item per plan",
                         "{\"plans\":{\"type\":\"array\"},\"allow_merge\":{\"type\":\"boolean\"},\"dry_run\":{\"type\":\"boolean\"}}") + ","
+                    + toolDef("validate_plan", "Check placement, costs and first construction batch without queuing. Skips matching buildings.", TASK_PROPS, "plans") + ","
+                    + toolDef("execute_plan", "Build in batches and verify each batch. Resubmit original plans to resume. dry_run only previews.", TASK_PROPS, "plans") + ","
+                    + toolDef("inspect_task", "Check current or last construction task, progress and conflicts.", TASK_ID_PROPS) + ","
+                    + toolDef("cancel_task", "Cancel pending construction for this task. Built structures remain. Pass task_id to guard against stale requests.", TASK_ID_PROPS) + ","
                     + toolDef("queue_deconstruct", "Queue deconstruction of a tile",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
                     + toolDef("route_conveyor", "Route from a free pickup tile or an existing belt (keeps direction). Target a building to feed it, or an empty tile to end there. Avoid side inputs and queued plans. dry_run previews plans. allow_junctions defaults to true for straight crossings.",
@@ -342,6 +351,10 @@ public class MindustryMcpServer implements ApplicationListener {
             case "pack_drills": return ProductionTools.packDrills(args);
             case "queue_build": return BuildTools.queueBuild(args);
             case "batch_build": return BuildTools.batchBuild(args);
+            case "validate_plan": return ConstructionTask.validate(args);
+            case "execute_plan": return ConstructionTask.execute(args);
+            case "inspect_task": return ConstructionTask.inspect(args);
+            case "cancel_task": return ConstructionTask.cancel(args);
             case "queue_deconstruct": return BuildTools.queueDeconstruct(args);
             case "route_conveyor": return ConveyorRouter.route(args);
             case "move_to": return toolMoveTo(args);
@@ -499,6 +512,18 @@ public class MindustryMcpServer implements ApplicationListener {
         driver.setMoveTargetTile(x, y);
         return "{\"moving\":true,\"target\":[" + x + "," + y + "]}";
     }
+
+    private static final String TASK_ID_PROPS = "{\"task_id\":{\"type\":\"integer\",\"minimum\":1}}";
+    private static final String TASK_PROPS = """
+        {"plans":{"type":"array","minItems":1,"maxItems":1024,
+          "items":{"type":"object","required":["x","y","block"],"properties":{
+            "x":{"type":"integer"},"y":{"type":"integer"},"block":{"type":"string"},
+            "rotation":{"type":"integer","minimum":0,"maximum":3},"rot":{"type":"integer","minimum":0,"maximum":3},
+            "bridge_to":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},
+            "config_item":{"type":"string"}}}},
+         "batch_size":{"type":"integer","minimum":1,"maximum":64,"default":8},
+         "allow_merge":{"type":"boolean"},"dry_run":{"type":"boolean"}}
+        """;
 
     private static String toolDef(String name, String desc, String propsJson, String... required) {
         return "{\"name\":" + quote(name) + ",\"description\":" + quote(desc)

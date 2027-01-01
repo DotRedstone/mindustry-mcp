@@ -28,6 +28,7 @@ public class BotDriver implements ApplicationListener {
     }
 
     void reset() {
+        ConstructionTask.reset();
         combat.reset();
         miner.reset();
         salvage.stop();
