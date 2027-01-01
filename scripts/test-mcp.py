@@ -154,10 +154,11 @@ def verify(port, token):
         check(forward["type"] == "boolean" and forward["default"] is True
               and "forward" not in defense.get("required", []), defense)
     props = ground["properties"]
+    check(props["blackout"]["type"] == "boolean" and props["blackout"]["default"] is False, props)
     check(not ground.get("required") and {"x", "y"} <= props.keys(), ground)
     check(props["action"]["enum"] == ["plan", "audit"] and props["radius"]["default"] == 32, ground)
     check(props["max_turrets"]["maximum"] == 12 and props["dry_run"]["default"] is True, ground)
-    for args in ({"action": "audit"}, {"dry_run": False}):
+    for args in ({"action": "audit"}, {"dry_run": False}, {"blackout": True}):
         offline = call("plan_ground_defense", args)
         check(not offline["ok"] and offline["error"] == "not in game" and offline["dry_run"]
               and offline["queued"] == 0 and offline["plans"] == [] and offline["supply_items"] == [], offline)

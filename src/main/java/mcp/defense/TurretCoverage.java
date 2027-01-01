@@ -24,7 +24,7 @@ final class TurretCoverage {
         left = x - radius;
         bottom = y - radius;
         size = 2 * radius + 1;
-        counts = new int[4][size * size];
+        counts = new int[5][size * size];
         scan((b, max) -> {
             float dx = Math.max(0, Math.abs(b.x / tilesize - x) - radius);
             float dy = Math.max(0, Math.abs(b.y / tilesize - y) - radius);
@@ -34,6 +34,7 @@ final class TurretCoverage {
             float cx = fire.build.x / tilesize - left, cy = fire.build.y / tilesize - bottom;
             mark(cx, cy, t.minRange / tilesize, fire.max, t.targetGround, t.targetAir, 2);
             if (fire.ground || fire.air) mark(cx, cy, fire.min, fire.range, fire.ground, fire.air, 0);
+            if (fire.groundWithoutPower) mark(cx, cy, fire.min, fire.range, true, false, 4);
             report.add(fire.report);
         });
         for (int[] layer : counts) {
@@ -44,7 +45,8 @@ final class TurretCoverage {
     }
 
     // 防空截线在连续坐标上求交，直接复用弹种和就绪判定，避免为分散的目标分配整图栅格。
-    record Fire(TurretBuild build, float min, float range, float max, boolean ground, boolean air, String report) {}
+    record Fire(TurretBuild build, float min, float range, float max, boolean ground, boolean air,
+                boolean groundWithoutPower, String report) {}
 
     static void scan(BiPredicate<TurretBuild, Float> relevant, Consumer<Fire> visit) {
         // 原版远程炮可能位于选区之外，不按固定外扩圈裁切。
@@ -64,6 +66,10 @@ final class TurretCoverage {
 
     int potential(Tile tile, boolean air) {
         return at(tile, air ? 3 : 2);
+    }
+
+    boolean groundWithoutPower(Tile tile) {
+        return at(tile, 4) > 0;
     }
 
     String report() {
@@ -138,7 +144,9 @@ final class TurretCoverage {
             : t.heatRequirement > 0 && b.heatReq <= 0 ? "no_heat" : load.problem;
         boolean ground = reason == null && t.targetGround && load.bullet.collidesGround;
         boolean air = reason == null && t.targetAir && load.bullet.collidesAir;
-        return new Fire(b, min, range, max, ground, air,
+        // 断电演练只认有实弹或液体弹药的炮，豁免弹耗也须有足够一发的存量。
+        boolean backup = ground && t.consPower == null && load.ammo != null && load.amount >= load.cost;
+        return new Fire(b, min, range, max, ground, air, backup,
             "{\"x\":" + b.tileX() + ",\"y\":" + b.tileY() + ",\"block\":" + quote(t.name)
             + ",\"target_ground\":" + t.targetGround + ",\"target_air\":" + t.targetAir
             + ",\"ready_ground\":" + ground + ",\"ready_air\":" + air

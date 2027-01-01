@@ -95,11 +95,12 @@ final class ToolCatalog {
              "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
             """);
         tools.add("plan_ground_defense", GroundDefense::plan,
-            "Preview ground interception. Set x,y near each safe spawn exit, default core. Check outside_routes even if uncovered_routes is zero. Inspect nearest_to_zone on each bypass, compare first_distance_tiles and supply coverage, load and audit again.",
+            "Preview ground interception near each safe spawn exit (x,y, default core). Compare current with without_power and inspect outside_routes and nearest_core_gap. Use blackout=true to plan backup fire that needs no electricity. Check affordable_blocks and stop_reason, load and audit again.",
             """
             {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
              "x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":6,"maximum":40,"default":32},
+             "blackout":{"type":"boolean","default":false,"description":"Plan from loaded ground defenses that need no power. Does not change the grid."},
              "forward":{"type":"boolean","default":true,"description":"Favor earlier continuous fire within the selected area. Does not move the search center."},
              "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6},
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
