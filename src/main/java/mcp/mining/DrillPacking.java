@@ -2,7 +2,6 @@ package mcp.mining;
 
 import mcp.construction.BuildConfig;
 import mcp.construction.BuildSafety;
-import mcp.production.CapacityAnalysis;
 
 import arc.util.serialization.JsonValue;
 import mindustry.content.Blocks;
@@ -190,7 +189,7 @@ public final class DrillPacking {
     }
 
     private String report(Layout best, boolean autoBuild) {
-        double rate = CapacityAnalysis.drillPerTile(drill, target);
+        double rate = DrillOre.drillPerTile(drill, target);
         StringJoiner plans = new StringJoiner(",", "[", "]"), placements = new StringJoiner(",", "[", "]");
         List<BuildPlan> queue = new ArrayList<>();
         for (Site p : best.chosen) {

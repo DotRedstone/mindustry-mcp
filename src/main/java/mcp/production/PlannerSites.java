@@ -82,7 +82,7 @@ final class PlannerSites {
         var ore = DrillOre.scan(drill, anchor);
         if (ore == null || !mines.containsKey(ore.item())) return;
         mines.get(ore.item()).add(new Mine(drill, anchor, ore.tiles(),
-            ore.tiles() * CapacityAnalysis.drillPerTile(drill, ore.item())));
+            ore.tiles() * DrillOre.drillPerTile(drill, ore.item())));
     }
 
     List<Tile> factories() {

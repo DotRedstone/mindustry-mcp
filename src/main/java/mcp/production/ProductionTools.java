@@ -1,7 +1,7 @@
 package mcp.production;
 
 import mcp.logistics.Logistics;
-import mcp.mining.DrillPacking;
+import mcp.mining.DrillOre;
 import mcp.mining.OreAudit;
 
 import arc.struct.*;
@@ -28,7 +28,6 @@ import static mcp.JsonText.*;
  * Quantitative engineering & telemetry tools for Mindustry v160.9:
  * - get_recipes: exact runtime block rates, power, and costs from Vars.content
  * - audit_production: live drill/crafter/generator efficiency, bottlenecks, and leak detection
- * - pack_drills: greedy max-coverage ore packing solver with throughput estimation
  */
 public final class ProductionTools {
 
@@ -78,7 +77,7 @@ public final class ProductionTools {
                     if (it.hardness <= d.tier) {
                         if (!sf) sb.append(",");
                         sf = false;
-                        float rate = 60f / d.getDrillTime(it);
+                        float rate = (float)DrillOre.baseRate(d, it);
                         sb.append(quote(it.name)).append(":").append(round2(rate));
                     }
                 }
@@ -147,7 +146,7 @@ public final class ProductionTools {
                 patches.add(db);
                 Drill d = (Drill) db.block;
                 String oreName = db.dominantItem != null ? db.dominantItem.name : "none";
-                float estRate = db.dominantItem != null ? (60f / d.getDrillTime(db.dominantItem)) * db.dominantItems : 0f;
+                float estRate = db.dominantItem != null ? (float)DrillOre.baseRate(d, db.dominantItem) * db.dominantItems : 0f;
                 boolean blocked = db.items != null && db.items.total() >= d.itemCapacity;
                 boolean touchingCore = isAdjacentToCore(db);
                 if (!fd) drills.append(",");
@@ -216,10 +215,6 @@ public final class ProductionTools {
         String orePatches = patches.report(warnings);
         return "{\"drills\":" + drills + ",\"crafters\":" + crafters + ",\"generators\":" + gens
             + ",\"ore_patches\":" + orePatches + ",\"warnings\":" + strArray(warnings) + "}";
-    }
-
-    public static String packDrills(JsonValue args) {
-        return DrillPacking.pack(args);
     }
 
     private static boolean isAdjacentToCore(Building b) {

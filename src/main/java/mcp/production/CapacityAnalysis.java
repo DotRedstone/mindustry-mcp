@@ -1,6 +1,7 @@
 package mcp.production;
 
 import mcp.JsonText;
+import mcp.mining.DrillOre;
 
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.JsonWriter;
@@ -46,9 +47,7 @@ public final class CapacityAnalysis {
     }
 
     public static double drillPerTile(Drill drill, Item item) {
-        if (item == null || item.hardness > drill.tier ||
-            (drill.blockedItems != null && drill.blockedItems.contains(item))) return 0;
-        return 60d / drill.getDrillTime(item);
+        return DrillOre.drillPerTile(drill, item);
     }
 
     static double drillPerTile(String item) {

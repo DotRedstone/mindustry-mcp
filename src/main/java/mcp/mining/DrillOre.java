@@ -12,6 +12,18 @@ public final class DrillOre {
 
     public record Deposit(Item item, int tiles) {}
 
+    /** 原始配方速率，不校验矿种。供配方展示和已知主矿种的现场钻头使用。 */
+    public static double baseRate(Drill drill, Item item) {
+        return 60d / drill.getDrillTime(item);
+    }
+
+    /** 规划时还要校验钻头等级和禁采矿种。 */
+    public static double drillPerTile(Drill drill, Item item) {
+        if (item == null || item.hardness > drill.tier ||
+            (drill.blockedItems != null && drill.blockedItems.contains(item))) return 0;
+        return baseRate(drill, item);
+    }
+
     public static int count(Drill drill, Tile anchor, Item target) {
         Deposit ore = scan(drill, anchor);
         return ore != null && ore.item == target ? ore.tiles : 0;

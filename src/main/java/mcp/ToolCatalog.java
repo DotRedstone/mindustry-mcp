@@ -7,6 +7,7 @@ import mcp.defense.CoastalDefense;
 import mcp.defense.EnemyRoutes;
 import mcp.logistics.ConveyorRouter;
 import mcp.logistics.FlowAnalysis;
+import mcp.mining.DrillPacking;
 import mcp.production.CapacityAnalysis;
 import mcp.production.ProductionPlanner;
 import mcp.production.ProductionSampler;
@@ -124,7 +125,7 @@ final class ToolCatalog {
     }
 
     private static void mining(ToolRegistry.Builder tools) {
-        tools.add("pack_drills", ProductionTools::packDrills,
+        tools.add("pack_drills", DrillPacking::pack,
             "Pack drill sites, including edge tiles. Check uncovered_ore_tiles and limit_reached. Does not build belts. Prefer plan_production without target_per_sec for routed field extraction.",
             """
             {"item":{"type":"string"},"drill":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"},

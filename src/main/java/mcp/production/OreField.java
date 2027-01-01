@@ -67,7 +67,7 @@ final class OreField {
             case "laser-drill" -> Blocks.laserDrill;
             default -> throw new PlannerLayout.NoPlan("unsupported field drill");
         };
-        if (CapacityAnalysis.drillPerTile(drill, product) <= 0) throw new PlannerLayout.NoPlan("drill cannot mine " + product.name);
+        if (DrillOre.drillPerTile(drill, product) <= 0) throw new PlannerLayout.NoPlan("drill cannot mine " + product.name);
         // 普通带的侧向进料和转弯可能降低吞吐，按标称速度预留一成余量。
         budget = beltRate * 0.9;
     }
@@ -76,7 +76,7 @@ final class OreField {
         int left = Math.max(0, x - radius), right = Math.min(world.width() - 1, x + radius);
         int bottom = Math.max(0, y - radius), top = Math.min(world.height() - 1, y + radius);
         List<PlannerSites.Mine> candidates = new ArrayList<>();
-        double rate = CapacityAnalysis.drillPerTile(drill, product);
+        double rate = DrillOre.drillPerTile(drill, product);
         for (int i = left; i <= right; i++) {
             layout.checkTime();
             for (int j = bottom; j <= top; j++) {
