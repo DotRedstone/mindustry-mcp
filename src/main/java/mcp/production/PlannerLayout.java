@@ -14,6 +14,7 @@ import mindustry.world.blocks.distribution.Conveyor;
 import mindustry.world.blocks.production.Drill;
 
 import java.util.*;
+import java.util.function.Predicate;
 
 import static mindustry.Vars.*;
 
@@ -75,7 +76,11 @@ final class PlannerLayout {
     }
 
     // 矿区成排接入时，首钻先沿指定直线铺带，其余钻头只允许贴带。
-    record Run(Tile start, int direction, int length, double reserve) {
+    record Run(Tile start, int direction, int length, double reserve, Predicate<Tile> corridor) {
+        Run(Tile start, int direction, int length, double reserve) {
+            this(start, direction, length, reserve, null);
+        }
+
         static final Run DIRECT = new Run(null, 0, 0, 0);
     }
 
@@ -135,6 +140,7 @@ final class PlannerLayout {
             if (--remaining < 0) throw new NoPlan("route search limit");
             checkTime();
             Step s = open.remove();
+            if (run != null && run.corridor != null && !run.corridor.test(s.tile)) continue;
             int end = -1;
             boolean safe = true;
             BuildPlan adjacent = null;
