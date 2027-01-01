@@ -8,6 +8,7 @@ import mcp.defense.AirDefense;
 import mcp.defense.CoastalDefense;
 import mcp.defense.EnemyRoutes;
 import mcp.defense.GroundDefense;
+import mcp.defense.GroundFunnel;
 import mcp.logistics.ConveyorRouter;
 import mcp.logistics.FlowAnalysis;
 import mcp.mining.DrillPacking;
@@ -72,6 +73,12 @@ final class ToolCatalog {
             "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"include_items\":{\"type\":\"boolean\"}}");
     }
 
+    private static final String GATE_FIELDS = """
+        "gate_x":{"type":"integer"},"gate_y":{"type":"integer"},
+        "axis":{"type":"string","enum":["x","y"],"description":"Direction of travel through the gate."},
+        "width":{"type":"integer","minimum":1,"maximum":15,"default":3}
+        """;
+
     private static void defense(ToolRegistry.Builder tools) {
         tools.add("predict_enemy_routes", EnemyRoutes::predict,
             "Trace static wave-team ground or naval flow from visible units and hypothetical spawn offsets. Optional coordinate pairs override start or destination. No aircraft, crowd avoidance or live damage simulation.",
@@ -90,6 +97,18 @@ final class ToolCatalog {
              "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6},
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """);
+        tools.add("plan_ground_funnel", GroundFunnel::plan,
+            "Preview side walls while keeping one to four ground passages open. Compare before/after for all sampled origins and original targets. Check crossfire_ready separately. Build and load flank guns before confirming walls. Never queues.",
+            "{" + GATE_FIELDS + ",\"other_gates\":{\"type\":\"array\",\"maxItems\":3,\"items\":{\"type\":\"object\","
+            + "\"required\":[\"gate_x\",\"gate_y\",\"axis\"],\"properties\":{" + GATE_FIELDS + """
+            }}},
+            "segments":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"object",
+            "properties":{"x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}},
+            "required":["x1","y1","x2","y2"]}},
+            "max_walls":{"type":"integer","minimum":1,"maximum":64,"default":64},
+            "from_x":{"type":"integer"},"from_y":{"type":"integer"},"to_x":{"type":"integer"},"to_y":{"type":"integer"},
+            "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
+            """, "gate_x", "gate_y", "axis", "segments");
         tools.add("plan_air_defense", AirDefense::plan,
             "Audit continuous anti-air coverage across land and water between two distinct tiles. Check continuous, gaps and inner_uncovered near core, generators and factories. Preview scatter sites and first loads, then build, supply lead and audit again.",
             """

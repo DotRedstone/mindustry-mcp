@@ -116,7 +116,7 @@ public final class AirDefense {
                 float x = b.x / tilesize, y = b.y / tilesize;
                 potential.add(x, y, ((Turret)b.block).minRange / tilesize, fire.max());
                 if (fire.air()) current.add(x, y, fire.min(), fire.range());
-                turrets.add(read(fire.report()).put("ready_air", fire.air()));
+                turrets.add(read(fire.report()));
             });
         result.put("turrets", turrets).put("current", current.snapshot()).put("potential", potential.snapshot());
         if (action.equals("audit")) {

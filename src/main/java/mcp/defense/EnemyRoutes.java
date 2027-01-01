@@ -14,6 +14,7 @@ import mindustry.game.Team;
 import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.world.Tile;
+import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
 import java.util.*;
 
@@ -27,7 +28,10 @@ public final class EnemyRoutes {
     record Route(List<Tile> tiles, String stop, Tile blocked, String source) {}
     final List<Route> routes = new ArrayList<>();
     private final List<Tile> targets = new ArrayList<>();
+    private final Map<Tile, Origin> origins = new LinkedHashMap<>();
     private final boolean naval;
+    private final boolean standard;
+    private EnemyFlow field;
     private boolean truncated, fallback;
     private String unavailable;
 
@@ -60,7 +64,7 @@ public final class EnemyRoutes {
         }
     }
 
-    private static Tile point(JsonValue args, String name) {
+    static Tile point(JsonValue args, String name) {
         var x = args.get(name + "_x");
         var y = args.get(name + "_y");
         if (x == null && y == null) return null;
@@ -72,13 +76,13 @@ public final class EnemyRoutes {
 
     EnemyRoutes(boolean naval, Tile from, Tile to) {
         this.naval = naval;
+        standard = to == null;
         Team team = state.rules.waveTeam;
         int type = naval ? Pathfinder.costNaval : Pathfinder.costGround;
         if ((long)world.width() * world.height() > EnemyFlow.MAX_CELLS) {
             unavailable = "map_too_large";
             return;
         }
-        Map<Tile, Origin> origins = new LinkedHashMap<>();
         if (from != null) {
             if (blocked(from)) {
                 unavailable = "invalid_start_terrain";
@@ -131,15 +135,45 @@ public final class EnemyRoutes {
             unavailable = "no_targets";
             return;
         }
-        var field = new EnemyFlow(team, type, targets);
-        for (var start : origins.values()) routes.add(trace(start, field, to == null));
+        field = new EnemyFlow(team, type, targets);
+        for (var start : origins.values()) routes.add(trace(start, Set.of()));
+    }
+
+    // 比较期间只解析一次出生样本和随机目标，不能因新墙挡住某个样本就将它从分母中删掉。
+    EnemyRoutes(EnemyRoutes before, Set<Tile> walls) {
+        naval = false;
+        standard = before.standard;
+        truncated = before.truncated;
+        fallback = before.fallback;
+        origins.putAll(before.origins);
+        targets.addAll(before.targets);
+        field = new EnemyFlow(before.field, state.rules.waveTeam, targets, walls, player.team());
+        for (var start : origins.values()) routes.add(trace(start, walls));
+    }
+
+    boolean endpoint(Tile tile) {
+        return origins.containsKey(tile) || targets.contains(tile);
+    }
+
+    /** 保留原始 stop。核心锚点在实心占地内，只有接触选定核心本身才认定抵达其边缘。 */
+    Tile destination(Route route) {
+        Tile end = route.tiles.get(route.tiles.size() - 1);
+        if (route.stop.equals("target")) return end;
+        if (route.stop.equals("core_range")) {
+            var core = origins.get(route.tiles.get(0)).unit.closestEnemyCore();
+            return core != null && targets.contains(core.tile) ? core.tile : null;
+        }
+        if (route.blocked != null && route.blocked.build instanceof CoreBuild) {
+            for (Tile target : targets) if (target.build == route.blocked.build) return target;
+        }
+        return null;
     }
 
     private boolean blocked(Tile t) {
         return naval ? EntityCollisions.waterSolid(t.x, t.y) : EntityCollisions.solid(t.x, t.y);
     }
 
-    private Route trace(Origin start, EnemyFlow field, boolean standard) {
+    private Route trace(Origin start, Set<Tile> walls) {
         List<Tile> path = new ArrayList<>();
         Tile t = start.tile;
         Unit unit = start.unit;
@@ -152,7 +186,7 @@ public final class EnemyRoutes {
             if (path.size() > MAX_STEPS) return new Route(path, "step_limit", null, start.kind);
             Tile next = field.next(t);
             if (next == t) return new Route(path, "no_lower_step", null, start.kind);
-            if (unit == null ? blocked(next) : !unit.canPass(next.x, next.y)) {
+            if (walls.contains(next) || (unit == null ? blocked(next) : !unit.canPass(next.x, next.y))) {
                 return new Route(path, "collision", next, start.kind);
             }
             t = next;
@@ -165,7 +199,11 @@ public final class EnemyRoutes {
 
     // 不把绕过整个选区的路线和流场不可达混为一类。碰墙前的路线仍可能威胁其他阵地。
     Jval zoneReport(int x, int y, int radius) {
-        var out = report(false);
+        return zoneReport(x, y, radius, false);
+    }
+
+    Jval zoneReport(int x, int y, int radius, boolean detail) {
+        var out = report(detail);
         int outside = 0, unreachable = 0;
         for (int i = 0; i < routes.size(); i++) {
             var route = routes.get(i);

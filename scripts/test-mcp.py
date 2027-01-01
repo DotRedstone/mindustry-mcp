@@ -109,6 +109,17 @@ def verify(port, token):
                  "analyze_logistics", "trace_item_flow"):
         result = call(name, {})
         check(result.get("ok") is False and result.get("queued", 0) == 0, (name, result))
+    funnel = schemas["plan_ground_funnel"]
+    check(set(funnel["required"]) == {"gate_x", "gate_y", "axis", "segments"}, funnel)
+    props = funnel["properties"]
+    check(props["axis"]["enum"] == ["x", "y"] and props["width"]["default"] == 3, funnel)
+    check(props["segments"]["maxItems"] == 6 and props["max_walls"]["maximum"] == 64, funnel)
+    extra = props["other_gates"]
+    check(extra["maxItems"] == 3 and set(extra["items"]["required"]) == {"gate_x", "gate_y", "axis"}, extra)
+    offline = call("plan_ground_funnel", {"gate_x": 32, "gate_y": 23, "axis": "x", "dry_run": False,
+                                         "other_gates": [{"gate_x": 32, "gate_y": 38, "axis": "x"}],
+                                         "segments": [{"x1": 32, "y1": 11, "x2": 32, "y2": 13}]})
+    check(not offline["ok"] and offline["dry_run"] and offline["queued"] == 0 and not offline["plans"], offline)
     air = schemas["plan_air_defense"]
     endpoints = {"from_x": 1, "from_y": 2, "to_x": 18, "to_y": 4}
     check(set(air["required"]) == endpoints.keys(), air)

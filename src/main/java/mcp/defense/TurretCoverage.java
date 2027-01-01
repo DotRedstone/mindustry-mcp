@@ -136,10 +136,12 @@ final class TurretCoverage {
         boolean powered = t.consPower == null || b.power != null && b.power.status > 0;
         String reason = !b.enabled ? "disabled" : !powered ? "no_power" : missing != null ? "no_liquid"
             : t.heatRequirement > 0 && b.heatReq <= 0 ? "no_heat" : load.problem;
-        return new Fire(b, min, range, max, reason == null && t.targetGround && load.bullet.collidesGround,
-            reason == null && t.targetAir && load.bullet.collidesAir,
+        boolean ground = reason == null && t.targetGround && load.bullet.collidesGround;
+        boolean air = reason == null && t.targetAir && load.bullet.collidesAir;
+        return new Fire(b, min, range, max, ground, air,
             "{\"x\":" + b.tileX() + ",\"y\":" + b.tileY() + ",\"block\":" + quote(t.name)
             + ",\"target_ground\":" + t.targetGround + ",\"target_air\":" + t.targetAir
+            + ",\"ready_ground\":" + ground + ",\"ready_air\":" + air
             + ",\"ready\":" + (reason == null) + ",\"reason\":" + quote(reason)
             + ",\"ammo\":" + quote(load.ammo) + ",\"ammo_amount\":" + load.amount
             + ",\"ammo_per_shot\":" + load.cost + ",\"missing_liquid\":" + quote(missing)
