@@ -21,12 +21,13 @@ import static mindustry.Vars.*;
 
 /** 只读规划原版 Serpulo 的单步产线。按产量配料，或以矿区覆盖为目标规划同矿共线。 */
 public final class ProductionPlanner {
-    private record Feed(Item item, PlannerSites.Mine mine, BuildPlan sink) {}
+    record Feed(Item item, PlannerSites.Mine mine, BuildPlan sink) {}
     private record Machine(BuildPlan plan, double target, double capacity) {}
 
     private final PlannerLayout layout;
     private final OreField field;
     private final PlannerSites sites;
+    private final SiliconGroup group;
     private final CapacityAnalysis.Recipe recipe;
     private final GenericCrafter factory;
     private final double beltRate = ((Conveyor) Blocks.conveyor).displayedSpeed;
@@ -101,6 +102,8 @@ public final class ProductionPlanner {
         if (whole && !(receiver.block instanceof StorageBlock)) throw new PlannerLayout.NoPlan("ore field requires core or storage");
         field = whole ? new OreField(layout, product, args, x, y, radius) : null;
         sites = whole ? null : new PlannerSites(layout, x, y, radius, needs.keySet(), factory);
+        group = factory == Blocks.siliconSmelter && count == 4 && target == count * recipe.outputPerSec()
+            ? new SiliconGroup(layout, recipe, x, y, radius) : null;
     }
 
     private String solve() {
@@ -110,7 +113,7 @@ public final class ProductionPlanner {
         }
         if (factory == null) {
             if (supply(layout.destination) < target) return error(shortage);
-        } else {
+        } else if (!placeGroup()) {
             var candidates = sites.factories();
             for (int i = 0; i < count; i++) {
                 try {
@@ -123,6 +126,13 @@ public final class ProductionPlanner {
         }
         layout.checkTime();
         return report();
+    }
+
+    private boolean placeGroup() {
+        if (group == null || !group.place()) return false;
+        feeds.addAll(group.feeds);
+        for (var p : group.factories) machines.add(new Machine(p, target / count, recipe.outputPerSec()));
+        return true;
     }
 
     private String incomplete(String reason) {

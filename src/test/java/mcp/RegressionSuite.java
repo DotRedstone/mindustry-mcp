@@ -30,6 +30,7 @@ import mcp.production.FactoryLayoutTest;
 import mcp.production.OreFieldTest;
 import mcp.production.ProductionPlannerTest;
 import mcp.production.ProductionScaleTest;
+import mcp.production.SiliconGroupTest;
 import mcp.production.ProductionSamplerTest;
 import mcp.world.CoastSurveyTest;
 
@@ -82,6 +83,7 @@ public final class RegressionSuite implements ApplicationListener {
             ProductionScaleTest::run,
             FactoryLayoutTest::run,
             FactoryLayoutTest::parallelSilicon,
+            SiliconGroupTest::run,
             FactoryArrayTest::run,
             OreAuditTest::run,
             DrillPackingTest::run,

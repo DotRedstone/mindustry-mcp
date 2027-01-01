@@ -35,12 +35,7 @@ public final class ProductionScaleTest {
         JsonReader reader = new JsonReader();
         var result = reader.parse(ProductionPlanner.plan(reader.parse("{x:14,y:16,radius:14," + args + "}")));
         check(player.unit().plans.isEmpty(), "planner queued");
-        if (!result.getBoolean("ok")) {
-            check(item == Items.silicon && machines == 4 && result.get("plans").size == 0
-                && result.getString("error").contains("connected "), result.toString());
-            System.out.println(args + " " + result.getString("error"));
-            return;
-        }
+        check(result.getBoolean("ok"), result.toString());
         check(result.getBoolean("dry_run") && result.getInt("queued") == 0, "preview");
         check(result.get("factories").size == machines, "incomplete plan");
         var batch = reader.parse(BuildTools.batchBuild(result));
