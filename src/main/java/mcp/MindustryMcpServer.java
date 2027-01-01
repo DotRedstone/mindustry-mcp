@@ -271,6 +271,15 @@ public class MindustryMcpServer implements ApplicationListener {
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"include_items\":{\"type\":\"boolean\"}}") + ","
                     + toolDef("get_recipes", "Get v160.9 base rates and costs. Use filter=logistics for routing rules, instant transfer flags and bridge ranges",
                         "{\"filter\":{\"type\":\"string\"}}") + ","
+                    + toolDef("analyze_capacity", "Estimate steady-state output, bottlenecks and backlog from total rates per second. Omitted supplies are unknown. Does not measure live production.",
+                        """
+                        {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead"]},
+                         "target_per_sec":{"type":"number","exclusiveMinimum":0},
+                         "factory_count":{"type":"integer","minimum":1,"maximum":2147483647},
+                         "supply":{"type":"object","description":"Total raw item rates per second, keyed by recipe input name.",
+                                   "additionalProperties":{"type":"number","minimum":0}},
+                         "power_available_per_sec":{"type":"number","minimum":0}}
+                        """, "product", "target_per_sec") + ","
                     + toolDef("audit_production", "Audit live efficiency, power status, missing inputs, blocked outputs, and core leaks for all player buildings", "{}") + ","
                     + toolDef("pack_drills", "Phase-aligned max-coverage drill packing solver with exit-tile guarantee, ore coverage %, and estimated items/sec",
                         "{\"item\":{\"type\":\"string\"},\"drill\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"max_drills\":{\"type\":\"integer\"},\"require_exit\":{\"type\":\"boolean\"},\"avoid_core\":{\"type\":\"boolean\"},\"auto_build\":{\"type\":\"boolean\"}}") + ","
@@ -328,6 +337,7 @@ public class MindustryMcpServer implements ApplicationListener {
             case "find_ores": return WorldTools.findOres(args);
             case "inspect_region": return WorldTools.inspectRegion(args);
             case "get_recipes": return ProductionTools.getRecipes(args);
+            case "analyze_capacity": return CapacityAnalysis.analyze(args);
             case "audit_production": return ProductionTools.auditProduction(args);
             case "pack_drills": return ProductionTools.packDrills(args);
             case "queue_build": return BuildTools.queueBuild(args);
@@ -490,9 +500,10 @@ public class MindustryMcpServer implements ApplicationListener {
         return "{\"moving\":true,\"target\":[" + x + "," + y + "]}";
     }
 
-    private static String toolDef(String name, String desc, String propsJson) {
+    private static String toolDef(String name, String desc, String propsJson, String... required) {
         return "{\"name\":" + quote(name) + ",\"description\":" + quote(desc)
-            + ",\"inputSchema\":{\"type\":\"object\",\"properties\":" + propsJson + "}}";
+            + ",\"inputSchema\":{\"type\":\"object\",\"properties\":" + propsJson
+            + (required.length == 0 ? "" : ",\"required\":" + JsonText.strArray(List.of(required))) + "}}";
     }
 
     private static void addCorsHeaders(HttpExchange ex) {
