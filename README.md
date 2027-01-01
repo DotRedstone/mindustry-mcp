@@ -83,6 +83,10 @@ ln -s "$PWD/skills/mindustry-commander" "$skill_dir/"
 
 [模块导航](docs/architecture.md)按职责列出 41 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，九个业务包分别处理地图、采矿、物流、生产、施工、电力、防御、战斗和机体调度。
 
+`get_status` 单独返回 `game_over`、`result`、`winner_team` 和己方有效 `core_count`。未进入对局时核心数为 `null`，结果为 `unknown`。局中未结算为 `ongoing`，暂停或零核心不能单独判负。收到终局标志但尚无胜方包时结果仍为 `unknown`，有胜方后按当前队伍显示 `victory` 或 `defeat`。
+
+`inspect_region` 用 `r` 表示废料、`h` 表示钍。空矿点搜索只统计空地，不能据空列表断言全图没有该资源。`get_recipes` 支持方块名子串、`logistics` 和 `crafters`。精确匹配未建模的方块会给出 `kind: "cost_only"` 和基础造价，实际造价以本局校验为准。`audit_production` 的发电机 `missing_inputs` 列出空的必需单液体输入和缺失的筛选燃料，不能据一次快照推算持续供料。
+
 入口类仍为 `mcp.MindustryMcpServer`。外部打包脚本需像 [setup.sh](scripts/setup.sh) 一样递归编译 `src/main/java` 下的 Java 文件，仅匹配 `src/main/java/mcp/*.java` 会漏掉业务包。
 
 ## 本地开发和回归测试

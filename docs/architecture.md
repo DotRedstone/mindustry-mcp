@@ -6,11 +6,11 @@
 
 | 分区与 Java 包 | 工具 | 职责与协作边界 |
 | --- | --- | --- |
-| 运行接入 [`mcp`](../src/main/java/mcp/) | `connect`、`disconnect`、`get_status`、`send_chat` | `MindustryMcpServer` 初始化客户端、提供 HTTP 接口并分派请求。根包维护工具注册、无图形适配、JSON 输出和 `BotDriver`。 |
-| 地图 [`mcp.world`](../src/main/java/mcp/world/) | `find_ores`、`inspect_region` | `WorldTools` 查询矿脉、地形和建筑。`CoastSurvey` 为防御模块提供岸线与水面样本。 |
+| 运行接入 [`mcp`](../src/main/java/mcp/) | `connect`、`disconnect`、`get_status`、`send_chat` | `MindustryMcpServer` 初始化客户端、提供 HTTP 接口并分派请求。`MatchOutcome` 区分终局快照、结算胜方和本队核心数。根包维护工具注册、无图形适配、JSON 输出和 `BotDriver`。 |
+| 地图 [`mcp.world`](../src/main/java/mcp/world/) | `find_ores`、`inspect_region` | `WorldTools` 查询空地矿脉、地形、矿种图例和建筑。`CoastSurvey` 为防御模块提供岸线与水面样本。 |
 | 采矿 [`mcp.mining`](../src/main/java/mcp/mining/) | `pack_drills`、`set_auto_mine` | [`DrillPacking`](drill-packing.md) 优先安排双排满钻并检查出口，`OreAudit` 识别扩采机会。两者与生产规划共用 `DrillOre` 判矿和计算钻速。[机体采矿](mining.md)由 `AutoMiner` 按库存缺口执行。 |
 | 物流 [`mcp.logistics`](../src/main/java/mcp/logistics/) | `route_conveyor`、`analyze_logistics`、`trace_item_flow`、`supply_items`、`rearm_turrets` | 规划传送带和[桥](bridge-routing.md)，检查[物品流向](flow.md)与串线风险。占地校验复用施工模块。[定点运输](supply.md)和[区域补弹](rearm.md)由机体从核心取货。 |
-| 生产 [`mcp.production`](../src/main/java/mcp/production/) | `get_recipes`、`analyze_capacity`、`audit_production`、`sample_production`、`plan_production`、`plan_factory_array` | 查询配方、[估算产能](capacity.md)、审计和[采样](sampling.md)。`ProductionPlanner` 生成[产线蓝图](planner.md)，`PlannerSites` 负责[矿厂分区](factory-layout.md)，[`SiliconGroup`](group-planning.md) 为四台满载硅厂预留进出料通道，`OreField` 负责整片直采。`FactoryArray` 单独规划[并联加工区](factory-array.md)。 |
+| 生产 [`mcp.production`](../src/main/java/mcp/production/) | `get_recipes`、`analyze_capacity`、`audit_production`、`sample_production`、`plan_production`、`plan_factory_array` | 查询配方和基础造价、核对发电输入、[估算产能](capacity.md)、审计和[采样](sampling.md)。`ProductionPlanner` 生成[产线蓝图](planner.md)，`PlannerSites` 负责[矿厂分区](factory-layout.md)，[`SiliconGroup`](group-planning.md) 为四台满载硅厂预留进出料通道，`OreField` 负责整片直采。`FactoryArray` 单独规划[并联加工区](factory-array.md)。 |
 | 施工 [`mcp.construction`](../src/main/java/mcp/construction/) | `queue_build`、`batch_build`、`queue_deconstruct`、`validate_plan`、`execute_plan`、`inspect_task`、`cancel_task`、`salvage_ruins`、`plan_repairs` | `BuildTools` 校验[配置](build-config.md)、占地和队列。`ConstructionTask` 负责[分批执行和验收](construction.md)。[战损抢修](repair.md)生成重建清单。`AutoSalvage` 单独复核[拆除目标](salvage.md)。 |
 | 电力 [`mcp.power`](../src/main/java/mcp/power/) | `plan_power_link` | `PowerLink` 核实电网、通路和受电状态，`RelayRoute` 生成[中继补接预览](power-link.md)。 |
 | 防御 [`mcp.defense`](../src/main/java/mcp/defense/) | `predict_enemy_routes`、`plan_coastal_defense`、`plan_ground_defense`、`plan_ground_funnel`、`plan_air_defense` | 基于当前地图[预测地面和海军路线](mechanics/enemy-pathing.md)，结合现有炮台就绪状态预览[陆路防线](ground-defense.md)与[岸防阵地](coastal-defense.md)，核对[侧路封堵](ground-funnel.md)和[防空线](air-defense.md)。施工和装弹分别交给施工、物流模块。 |
