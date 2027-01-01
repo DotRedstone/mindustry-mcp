@@ -9,6 +9,8 @@ import mindustry.content.UnitTypes;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
+import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
+import mindustry.world.blocks.distribution.Sorter.SorterBuild;
 
 import static mindustry.Vars.*;
 
@@ -62,11 +64,13 @@ final class ConstructionTaskTest {
 
         core.items.add(Items.lead, 100);
         core.items.add(Items.graphite, 100);
+        world.tile(25, 10).setBlock(Blocks.itemBridge, unit.team, 0);
         var configured = start("{plans:[{block:sorter,x:21,y:10,config_item:copper},"
             + "{block:bridge-conveyor,x:22,y:10,bridge_to:[25,10]}]}");
         check(configured.getBoolean("ok") && unit.plans.first().config == Items.copper
             && new arc.math.geom.Point2(3, 0).equals(unit.plans.last().config), configured.toString());
         ConstructionTask.cancel(null);
+        configurations();
         var started = start(line);
         check(started.getInt("queued") == 2 && unit.plans.size == 2, started.toString());
         check(!start(single).getBoolean("ok") && unit.plans.size == 2, "second task");
@@ -74,11 +78,13 @@ final class ConstructionTaskTest {
             && status("running").getLong("task_id") == started.getLong("task_id"), "preview preserved active task");
         boolean secondBatch = false;
         for (int i = 0; i < 300; i++) {
-            buildFrame();
+            Time.delta = 1f;
+            ConstructionTask.tick();
             if (!unit.plans.isEmpty() && unit.plans.first().y == 12) {
                 secondBatch = true;
                 check(world.build(10, 10).rotation == 1 && world.build(10, 11).rotation == 1, "premature second batch");
             }
+            unit.updateBuildLogic();
         }
         check(secondBatch && status("completed").getInt("completed") == 3 && unit.plans.isEmpty(), "batch completion");
         check(start(line).getInt("queued") == 0, "idempotent replay");
@@ -191,6 +197,109 @@ final class ConstructionTaskTest {
         status("idle");
         check(player.unit().plans.isEmpty(), "map change");
         System.out.println("ConstructionTaskTest OK");
+    }
+
+    private static void configurations() {
+        var unit = player.unit();
+        var sorter = world.tile(21, 10);
+        var source = world.tile(22, 10);
+        var target = world.tile(25, 10);
+        String item = "{plans:[{block:sorter,x:21,y:10,config_item:copper}]}";
+        String bridge = "{plans:[{block:bridge-conveyor,x:22,y:10,bridge_to:[25,10]}]}";
+        for (String invalid : new String[]{
+            "{plans:[{block:conveyor,x:21,y:10,config_item:copper}]}",
+            "{plans:[{block:sorter,x:21,y:10,config_item:unknown}]}",
+            "{plans:[{block:bridge-conveyor,x:22,y:10,bridge_to:[25,10],config_item:copper}]}",
+            "{plans:[{block:bridge-conveyor,x:22,y:10,bridge_to:[21,10]}]}",
+            "{plans:[{block:bridge-conveyor,x:22,y:10,bridge_to:[22,10]}]}",
+            "{plans:[{block:bridge-conveyor,x:22,y:10,bridge_to:[25,11]}]}",
+            "{plans:[{block:bridge-conveyor,x:22,y:12,bridge_to:[25,12]},"
+                + "{block:bridge-conveyor,x:25,y:12,bridge_to:[25,15]},"
+                + "{block:bridge-conveyor,x:25,y:15,bridge_to:[22,15]},"
+                + "{block:bridge-conveyor,x:22,y:15,bridge_to:[22,12]}]}",
+            "{plans:[{block:bridge-conveyor,x:22,y:10,bridge_to:[25,10]},"
+                + "{block:bridge-conveyor,x:25,y:10,bridge_to:[22,10]}]}"
+        }) {
+            check(!parse(ConstructionTask.validate(parse(invalid))).getBoolean("ok")
+                && !start(invalid).getBoolean("ok") && unit.plans.isEmpty(), invalid);
+        }
+
+        sorter.setBlock(Blocks.sorter, unit.team, 0);
+        SorterBuild filter = (SorterBuild)sorter.build;
+        filter.sortItem = Items.lead;
+        var wrongItem = start(item);
+        check(!parse(ConstructionTask.validate(parse(item))).getBoolean("ok")
+            && wrongItem.getString("error").contains("config_item") && filter.sortItem == Items.lead
+            && wrongItem.get("plan").getString("actual_config_item").equals("lead")
+            && unit.plans.isEmpty(), "preserve existing filter");
+        filter.sortItem = Items.copper;
+        check(start(item).getInt("completed") == 1 && unit.plans.isEmpty(), "accept existing filter");
+        sorter.setAir();
+        check(start(item).getInt("queued") == 1, "new sorter");
+        long now = System.nanoTime() / 1_000_000;
+        sorter.setBlock(Blocks.sorter, unit.team, 0);
+        filter = (SorterBuild)sorter.build;
+        ConstructionTask.tick(now);
+        check(status("running").getInt("completed") == 0 && unit.plans.isEmpty(), "wait for item sync");
+        filter.sortItem = Items.copper;
+        ConstructionTask.tick(now + 500);
+        check(status("completed").get("plans").get(0).getString("actual_config_item").equals("copper"), "item sync");
+        sorter.setAir();
+        start(item);
+        sorter.setBlock(Blocks.sorter, unit.team, 0);
+        filter = (SorterBuild)sorter.build;
+        filter.sortItem = Items.lead;
+        ConstructionTask.tick(now);
+        ConstructionTask.tick(now + 2100);
+        check(status("blocked").getString("reason").contains("config_item") && filter.sortItem == Items.lead
+            && unit.plans.isEmpty(), "wrong new filter");
+        sorter.setAir();
+
+        source.setBlock(Blocks.itemBridge, unit.team, 0);
+        ItemBridgeBuild sender = (ItemBridgeBuild)source.build;
+        sender.link = sorter.pos();
+        check(!parse(ConstructionTask.validate(parse(bridge))).getBoolean("ok")
+            && start(bridge).getString("error").contains("bridge_to") && sender.link == sorter.pos()
+            && unit.plans.isEmpty(), "preserve existing link");
+        sender.link = target.pos();
+        check(start(bridge).getInt("completed") == 1 && unit.plans.isEmpty(), "accept existing link");
+        ((ItemBridgeBuild)target.build).link = source.pos();
+        check(!start(bridge).getBoolean("ok"), "reject reverse link");
+        ((ItemBridgeBuild)target.build).link = -1;
+        source.setAir();
+        start(bridge);
+        source.setBlock(Blocks.itemBridge, unit.team, 0);
+        sender = (ItemBridgeBuild)source.build;
+        sender.link = sorter.pos();
+        ConstructionTask.tick(now);
+        check(status("running").getInt("completed") == 0 && unit.plans.isEmpty(), "wait for link sync");
+        ConstructionTask.tick(now + 2100);
+        var mismatch = status("blocked").get("plans").get(0);
+        check(mismatch.get("actual_bridge_to").getInt(0) == sorter.x && mismatch.get("bridge_to").getInt(0) == target.x
+            && sender.link == sorter.pos() && unit.plans.isEmpty(), "wrong new link");
+        source.setAir();
+        target.setAir();
+        check(!parse(ConstructionTask.validate(parse(bridge))).getBoolean("ok")
+            && start(bridge).getString("error").contains("bridge_to") && unit.plans.isEmpty(), "missing receiver");
+
+        String chain = "{batch_size:1,plans:[{block:bridge-conveyor,x:22,y:10,bridge_to:[25,10]},"
+            + "{block:bridge-conveyor,x:25,y:10,bridge_to:[28,10]},{block:bridge-conveyor,x:28,y:10},"
+            + "{block:sorter,x:21,y:10,config_item:copper}]}";
+        check(parse(ConstructionTask.validate(parse(chain))).getBoolean("ok") && unit.plans.isEmpty(), "chain preview");
+        var started = start(chain);
+        check(started.getInt("queued") == 1 && unit.plans.first().x == 28, started.toString());
+        for (int i = 0; i < 1000; i++) buildFrame();
+        check(status("completed").getInt("completed") == 4 && ((ItemBridgeBuild)source.build).link == target.pos()
+            && ((ItemBridgeBuild)target.build).link == world.tile(28, 10).pos() && sorter.build.config() == Items.copper,
+            "receiver-first chain and filter");
+        check(start(chain).getInt("queued") == 0, "idempotent configured replay");
+        source.setAir();
+        check(start(chain).getInt("queued") == 1, "resume configured chain");
+        ((SorterBuild)sorter.build).sortItem = Items.lead;
+        for (int i = 0; i < 300; i++) buildFrame();
+        check(status("blocked").getString("reason").contains("config_item") && sorter.build.config() == Items.lead
+            && unit.plans.isEmpty(), "recheck previously verified configuration");
+        for (int x : new int[]{21, 22, 25, 28}) world.tile(x, 10).setAir();
     }
 
     private static void check(boolean ok, String reason) {
