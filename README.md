@@ -81,7 +81,7 @@ ln -s "$PWD/skills/mindustry-commander" "$skill_dir/"
 
 ## 模块与工具
 
-[模块导航](docs/architecture.md)按职责列出 38 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，八个业务包分别处理地图、采矿、物流、生产、施工、防御、战斗和机体调度。
+[模块导航](docs/architecture.md)按职责列出 41 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，九个业务包分别处理地图、采矿、物流、生产、施工、电力、防御、战斗和机体调度。
 
 入口类仍为 `mcp.MindustryMcpServer`。外部打包脚本需像 [setup.sh](scripts/setup.sh) 一样递归编译 `src/main/java` 下的 Java 文件，仅匹配 `src/main/java/mcp/*.java` 会漏掉业务包。
 
@@ -141,11 +141,23 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 - `queue_build` 和 `batch_build` 接受 `rotation` 或 `rot`，0、1、2、3 分别表示东、北、西、南。两字段同时出现时必须一致。多条带向同一条带输入默认拒绝，有意合流时在工具参数顶层传 `allow_merge: true`。对顶和当前单位队列占地冲突始终拒绝。批量建造在核心库存不足时返回 `missing_cost`，整批不入队。
 - 校验使用调用时的地图与当前单位队列。手工铺带只检查直接相邻的带子，无法推断桥接网络中传送的物品，也不能锁定其他玩家的计划。`queued` 表示已入队，施工完成后用 `inspect_region` 回读。
 
+## 波次预警与前线供电
+
+首波前和波间调用 `get_enemies`，用 [`next_wave`](docs/wave-forecast.md) 核对倒计时、各入口的陆海空兵力和特殊移动类型。预测不全时 `totals` 为 `null`，仍需检查陆路和空袭。
+
+用 [`plan_power_link`](docs/power-link.md) 从己方电源或电力节点 `from_x,from_y` 查到前线电炮 `x,y`。先分清同网欠电和异网断线，再预览中继。完工后复查 `connected` 和 `target.delivery`，逐段核对需手连的节点。
+
 ## 陆路防线与战损抢修
+
+用 [`plan_ground_funnel`](docs/ground-funnel.md) 指定一至四个保留的通道和候选侧墙，对比建墙前后同一批来路。确认主口两侧火力就绪，避开绕行、换目标或停墙攻击的方案。
 
 用 `plan_ground_defense` 的 `action: "audit"` 检查核心和交通线。用 `action: "plan"` 并指定出生冲击区外的可守出口为防区中心 `x,y`，取得[陆防蓝图与首批弹药清单](docs/ground-defense.md)。陆防和岸防默认 `forward: true`，在选区内优先争取较早的连续火力覆盖，设为 `false` 可对照原评分。该开关不会移动选区，省略陆防中心仍以核心为中心。建成装弹后分别复查前沿与后方，核对漏防和实际战果。
 
 战后用 `plan_repairs` 预览[战损重建清单](docs/repair.md)。有必要时传入本局已建成并验收的旧 `plans` 辅助定位断带。只将返回的缺口及 `allow_merge` 交给施工工具复核，完工后检查收料端。
+
+## 防空线
+
+用 [`plan_air_defense`](docs/air-defense.md) 指定横跨来袭方向的起止点，检查海陆上空的连续覆盖和后方设施。预览铅弹分裂炮方案，实建、装弹后复查 `current.continuous` 和 `current.inner_uncovered`。
 
 ## 海岸防线
 
@@ -162,7 +174,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 | 工具 | 用法 |
 | --- | --- |
 | `control_autonomy` | `action` 默认为 `status`。`pause` 暂停并保留设置，`resume` 解除暂停，`stop` 清空自主任务并保留暂停开关、手动移动和建造队列。 |
-| `get_enemies` | 按距离返回客户端可见的敌人格坐标、世界坐标、阵营、血量与目标类型。`domain` 区分舰艇、空军和地面单位，并给出武器射程和可攻击目标。`visible_naval` 与 `visible_units` 均为区域过滤前计数。可选中心格 `x,y`、半径 `radius`、`limit`（1–100）、`include_buildings`。`spawn_tiles` 为刷怪标记，服务端 `wave_enemies` 和本机 `visible_units` 的统计范围不同。 |
+| `get_enemies` | 按距离返回客户端可见的敌人格坐标、世界坐标、阵营、血量与目标类型。`domain` 区分舰艇、空军和地面单位，并给出武器射程和可攻击目标。`visible_naval` 与 `visible_units` 均为区域过滤前计数。可选中心格 `x,y`、半径 `radius`、`limit`（1–100）、`include_buildings`。`spawn_tiles` 为刷怪标记，服务端 `wave_enemies` 和本机 `visible_units` 的统计范围不同。`next_wave` 按同步规则估计下一波，不受区域过滤限制。 |
 | `set_guard` / `set_patrol` | [驻守与巡逻](docs/guard-patrol.md)共用一条路线。指定守点或 2–16 个巡逻点，切换时替换上一条路线。单独配置索敌和开火。 |
 | `set_auto_target` | [索敌与追击](docs/combat-tactics.md)默认只瞄准。`fire` 和 `chase` 分别授权开火和飞行追击，`standoff` 调整期望射距。 |
 | `set_auto_retreat` | [低血撤退](docs/retreat.md)默认在血量降至 30% 时撤离，达到 80% 后恢复。没有合适维修设施时在核心附近等待，核心本身不提供治疗。 |
