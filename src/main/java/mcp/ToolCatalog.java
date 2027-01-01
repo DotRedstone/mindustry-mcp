@@ -10,6 +10,7 @@ import mcp.defense.GroundDefense;
 import mcp.logistics.ConveyorRouter;
 import mcp.logistics.FlowAnalysis;
 import mcp.mining.DrillPacking;
+import mcp.power.PowerLink;
 import mcp.production.CapacityAnalysis;
 import mcp.production.FactoryArray;
 import mcp.production.ProductionPlanner;
@@ -32,6 +33,7 @@ final class ToolCatalog {
         production(tools);
         mining(tools);
         construction(tools);
+        power(tools);
         interaction(tools, server);
         return tools.build();
     }
@@ -48,8 +50,16 @@ final class ToolCatalog {
 
     private static void combat(ToolRegistry.Builder tools) {
         tools.add("get_enemies", CombatTools::enemies,
-            "List client-visible enemies nearest to the bot or tile (x,y), with domain (naval, air, ground), weapon range, target types and tile/world coordinates. Optional radius in tiles. Wave count is separate.",
+            "List visible enemies near the bot or tile (x,y), with domain, range, targets and coordinates. Optional radius in tiles. Separately check next_wave for the global timer, estimated ground/naval/air totals and entry points. Null totals mean no complete forecast.",
             "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100},\"include_buildings\":{\"type\":\"boolean\"}}");
+    }
+
+    private static void power(ToolRegistry.Builder tools) {
+        tools.add("plan_power_link", PowerLink::plan,
+            "Read-only. Diagnose a friendly generator, battery or power node (from_x,from_y) to a consumer (x,y). Check connected and target.delivery. Preview relay plans, check steps for manual links, then recheck under load.",
+            """
+            {"from_x":{"type":"integer"},"from_y":{"type":"integer"},"x":{"type":"integer"},"y":{"type":"integer"}}
+            """, "from_x", "from_y", "x", "y");
     }
 
     private static void world(ToolRegistry.Builder tools) {

@@ -94,6 +94,15 @@ def verify(port, token):
     check(not offline["ok"] and offline["dry_run"] and offline["queued"] == 0 and not offline["plans"], offline)
     check({"autonomy", "duty", "auto_retreat", "supply", "auto_mine", "auto_target", "salvage"} <= status.keys(), "modes")
     check(not status["connected"] and not status["duty"]["enabled"], "standby")
+    check(not schemas["get_enemies"].get("required"), "enemy forecast needs no arguments")
+    check(not call("get_enemies", {})["ok"], "enemy query without game")
+    power = schemas["plan_power_link"]
+    coords = {"from_x": 2, "from_y": 5, "x": 20, "y": 28}
+    check(set(power["required"]) == coords.keys() == power["properties"].keys(), power)
+    check(all(p["type"] == "integer" for p in power["properties"].values()), power)
+    offline = call("plan_power_link", coords)
+    check(not offline["ok"] and offline["dry_run"] and not offline["batch_ready"]
+          and offline["queued"] == 0 and not offline["plans"] and not offline["steps"], offline)
     check(call("inspect_task", {})["state"] == "idle", "inspect_task")
     check(call("sample_production", {})["status"] == "idle", "sample_production")
     for name in ("validate_plan", "execute_plan", "cancel_task", "plan_production",

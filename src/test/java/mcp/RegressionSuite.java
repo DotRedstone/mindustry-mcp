@@ -6,6 +6,7 @@ import mcp.autonomy.FlightControlTest;
 import mcp.autonomy.GuardPatrolTest;
 import mcp.combat.CombatTacticsTest;
 import mcp.combat.NavalContactTest;
+import mcp.combat.WaveForecastTest;
 import mcp.construction.BuildConfigTest;
 import mcp.construction.ConstructionTaskTest;
 import mcp.construction.RepairPlannerTest;
@@ -25,6 +26,7 @@ import mcp.logistics.SupplyTest;
 import mcp.mining.DrillPackingTest;
 import mcp.mining.MiningTest;
 import mcp.mining.OreAuditTest;
+import mcp.power.PowerLinkTest;
 import mcp.production.CapacityAnalysisTest;
 import mcp.production.FactoryArrayTest;
 import mcp.production.FactoryLayoutTest;
@@ -97,6 +99,8 @@ public final class RegressionSuite implements ApplicationListener {
             GuardPatrolTest::run,
             FlightControlTest::run,
             NavalContactTest::run,
+            WaveForecastTest::run,
+            PowerLinkTest::run,
             CoastSurveyTest::run,
             TurretCoverageTest::run,
             CoastalDefenseTest::run,
