@@ -11,7 +11,7 @@
 | 生产 [`mcp.production`](../src/main/java/mcp/production/) | `get_recipes`、`analyze_capacity`、`audit_production`、`sample_production`、`plan_production` | 查询配方、[估算产能](capacity.md)、审计和[采样](sampling.md)。`ProductionPlanner` 生成[产线蓝图](planner.md)，`OreField` 负责整片矿区的钻位和出货分线。 |
 | 施工 [`mcp.construction`](../src/main/java/mcp/construction/) | `queue_build`、`batch_build`、`queue_deconstruct`、`validate_plan`、`execute_plan`、`inspect_task`、`cancel_task`、`salvage_ruins`、`plan_repairs` | `BuildTools` 校验[配置](build-config.md)、占地和队列。`ConstructionTask` 负责[分批执行和验收](construction.md)。[战损抢修](repair.md)生成重建清单。`AutoSalvage` 单独复核[拆除目标](salvage.md)。 |
 | 防御 [`mcp.defense`](../src/main/java/mcp/defense/) | `predict_enemy_routes`、`plan_coastal_defense`、`plan_ground_defense` | 基于当前地图[预测地面和海军路线](mechanics/enemy-pathing.md)，结合现有炮台就绪状态预览[陆路防线](ground-defense.md)与[岸防阵地](coastal-defense.md)。施工和装弹分别交给施工、物流模块。 |
-| 战斗 [`mcp.combat`](../src/main/java/mcp/combat/) | `get_enemies`、`set_auto_target` | 查询可见敌情，控制机体[瞄准、开火和追击](combat-tactics.md)。追击受驻守范围限制，移动目标交给驱动器。 |
+| 战斗 [`mcp.combat`](../src/main/java/mcp/combat/) | `get_enemies`、`set_auto_target` | 查询可见敌情，控制机体[瞄准、开火和追击](combat-tactics.md)。普通追击受驻守范围限制。[漏防回援](intercept.md)可跨守点保护核心或指定地点。 |
 | 机体调度 [`mcp.autonomy`](../src/main/java/mcp/autonomy/) | `move_to`、`control_autonomy`、`set_guard`、`set_patrol`、`set_auto_retreat` | `AutonomyControl` 决定[任务优先级](autonomy-control.md)。[驻守巡逻](guard-patrol.md)和[撤退](retreat.md)提供目的地，`FlightControl` 统一执行飞行。 |
 
 ## 读写顺序
