@@ -1,0 +1,207 @@
+package mcp;
+
+import arc.util.serialization.JsonReader;
+import arc.util.serialization.JsonValue;
+import arc.util.serialization.JsonWriter;
+import mindustry.content.Blocks;
+import mindustry.entities.units.BuildPlan;
+import mindustry.gen.Building;
+import mindustry.type.Item;
+import mindustry.world.Tile;
+import mindustry.world.blocks.distribution.Conveyor;
+import mindustry.world.blocks.production.GenericCrafter;
+import mindustry.world.blocks.storage.StorageBlock;
+
+import java.util.*;
+
+import static mcp.JsonText.quote;
+import static mindustry.Vars.*;
+
+/** 只读规划原版 Serpulo 的单步产线。每台机器独占一组供料钻头和出料路径。 */
+public final class ProductionPlanner {
+    private record Feed(Item item, PlannerSites.Mine mine, BuildPlan sink) {}
+    private record Machine(BuildPlan plan, double target, double capacity) {}
+
+    private final PlannerLayout layout;
+    private final PlannerSites sites;
+    private final CapacityAnalysis.Recipe recipe;
+    private final GenericCrafter factory;
+    private final double beltRate = ((Conveyor) Blocks.conveyor).displayedSpeed;
+    private final Item product;
+    private final double target;
+    private final int count;
+    private final Map<Item, Double> needs = new LinkedHashMap<>();
+    private final List<Feed> feeds = new ArrayList<>();
+    private final List<Machine> machines = new ArrayList<>();
+
+    public static String plan(JsonValue args) {
+        try {
+            if (args == null || !args.isObject()) return error("expected arguments object");
+            if (!state.isGame()) return error("not in game");
+            if (player.unit() != null && player.unit().plans.size > 512) return error("builder queue too large");
+            return new ProductionPlanner(args).solve();
+        } catch (PlannerLayout.NoPlan | IllegalArgumentException e) {
+            return error(e.getMessage());
+        }
+    }
+
+    private static int integer(JsonValue args, String key) {
+        JsonValue v = args.get(key);
+        if (v == null || !v.isNumber() || v.asDouble() != v.asInt()) throw new PlannerLayout.NoPlan("invalid " + key);
+        return v.asInt();
+    }
+
+    private ProductionPlanner(JsonValue args) {
+        int x = integer(args, "x"), y = integer(args, "y");
+        int radius = args.has("radius") ? integer(args, "radius") : 18;
+        if (world.tile(x, y) == null || radius < 1 || radius > 40) throw new PlannerLayout.NoPlan("invalid center or radius (1-40)");
+        JsonValue rate = args.get("target_per_sec");
+        if (rate == null || !rate.isNumber() || !Double.isFinite(rate.asDouble()) || rate.asDouble() <= 0 || rate.asDouble() > 24) {
+            throw new PlannerLayout.NoPlan("target_per_sec must be in (0,24]");
+        }
+        target = rate.asDouble();
+        String name = args.get("product") != null && args.get("product").isString() ? args.getString("product") : "";
+        recipe = CapacityAnalysis.recipe(name);
+        product = content.item(name);
+        factory = recipe.oreTiles() > 0 ? null : (GenericCrafter) content.block(recipe.block());
+        count = factory == null ? 1 : recipe.factoriesFor(target);
+        if (count > 6) throw new PlannerLayout.NoPlan("factory count limit");
+        if (!Double.isFinite(beltRate) || beltRate <= 0 || factory != null && target / count > beltRate) {
+            throw new PlannerLayout.NoPlan("insufficient output belt bandwidth");
+        }
+        if (factory == null) needs.put(product, target);
+        else recipe.inputsPerSec().forEach((item, amount) ->
+            needs.put(content.item(item), target * (amount / recipe.outputPerSec())));
+
+        var core = player.bestCore();
+        if (core != null && world.build(core.tileX(), core.tileY()) != core) {
+            throw new PlannerLayout.NoPlan("stale core reference");
+        }
+        Building receiver = core;
+        if (args.has("to_x") || args.has("to_y")) {
+            Tile t = world.tile(integer(args, "to_x"), integer(args, "to_y"));
+            receiver = t == null ? null : t.build;
+        }
+        if (receiver == null || receiver.team != player.team() || !(receiver.block instanceof StorageBlock
+            || receiver.block instanceof GenericCrafter && receiver.block.consumesItem(product))) {
+            throw new PlannerLayout.NoPlan("expected allied core, storage or compatible factory destination");
+        }
+        if (receiver.items.get(product) >= receiver.getMaximumAccepted(product)) throw new PlannerLayout.NoPlan("destination full");
+        layout = new PlannerLayout(receiver);
+        sites = new PlannerSites(layout, x, y, radius, needs.keySet(), factory);
+    }
+
+    private String solve() {
+        if (factory == null) {
+            if (supply(layout.destination) < target) return error("insufficient isolated supply for " + product.name);
+        } else {
+            var candidates = sites.factories();
+            for (int i = 0; i < count; i++) {
+                if (!placeFactory(candidates)) return error("no isolated factory layout with sufficient inputs and output");
+            }
+        }
+        layout.checkTime();
+        return report();
+    }
+
+    private boolean placeFactory(List<Tile> candidates) {
+        int tries = 0;
+        for (Tile t : candidates) {
+            int mark = layout.plans.size(), n = feeds.size();
+            BuildPlan p = new BuildPlan(t.x, t.y, 0, factory);
+            if (!layout.connect(p, layout.destination)) continue;
+            double capacity = supply(p);
+            if (capacity >= target / count) {
+                machines.add(new Machine(p, target / count, capacity));
+                return true;
+            }
+            layout.undo(mark);
+            feeds.subList(n, feeds.size()).clear();
+            if (++tries >= 16) break;
+        }
+        return false;
+    }
+
+    private double supply(BuildPlan sink) {
+        double capacity = factory == null ? Double.POSITIVE_INFINITY : Math.min(recipe.outputPerSec(), beltRate);
+        for (var entry : needs.entrySet()) {
+            Item item = entry.getKey();
+            double needed = entry.getValue() / count, supplied = 0;
+            while (supplied < needed) {
+                if (feeds.size() >= 24) return 0;
+                PlannerSites.Mine chosen = null;
+                for (var m : sites.ranked(item, sink, needed - supplied)) {
+                    BuildPlan p = new BuildPlan(m.tile().x, m.tile().y, 0, m.drill());
+                    if (layout.connect(p, sink)) {
+                        chosen = m;
+                        break;
+                    }
+                }
+                if (chosen == null) return 0;
+                feeds.add(new Feed(item, chosen, sink));
+                supplied += Math.min(chosen.rate(), beltRate);
+            }
+            capacity = Math.min(capacity, supplied * (target / entry.getValue()));
+        }
+        return capacity;
+    }
+
+    private String report() {
+        StringJoiner plans = new StringJoiner(",", "[", "]");
+        double power = recipe.powerPerSec() * machines.size();
+        for (BuildPlan p : layout.plans) {
+            plans.add("{\"block\":" + quote(p.block.name) + ",\"x\":" + p.x + ",\"y\":" + p.y + ",\"rotation\":" + p.rotation + "}");
+            if (p.block != factory && p.block.consPower != null) power += 60f * p.block.consPower.usage;
+        }
+        // 与 batch_build 共享最终放置、相邻带、资源倍率和库存语义。永不转发调用者的执行参数。
+        JsonReader reader = new JsonReader();
+        JsonValue preview = reader.parse(BuildTools.batchBuild(reader.parse("{\"dry_run\":true,\"plans\":" + plans + "}")));
+        JsonValue missing = preview.get("missing_cost");
+        if (!preview.getBoolean("ok") && (missing.size == 0 || preview.get("errors").size != 1)) {
+            return error("batch validation failed");
+        }
+        boolean stocked = state.rules.infiniteResources || player.bestCore() != null && missing.size == 0;
+        boolean ready = stocked && !player.dead() && player.unit() != null && player.unit().canBuild();
+        StringJoiner drills = new StringJoiner(",", "[", "]"), factories = new StringJoiner(",", "[", "]");
+        Map<Item, Double> supply = new LinkedHashMap<>();
+        for (Feed f : feeds) {
+            var m = f.mine;
+            supply.merge(f.item, Math.min(m.rate(), beltRate), Double::sum);
+            drills.add("{\"block\":" + quote(m.drill().name) + ",\"x\":" + m.tile().x + ",\"y\":" + m.tile().y
+                + ",\"item\":" + quote(f.item.name) + ",\"ore_tiles\":" + m.count() + ",\"items_per_sec\":" + m.rate()
+                + ",\"to_x\":" + f.sink.x + ",\"to_y\":" + f.sink.y + "}");
+        }
+        for (Machine m : machines) {
+            factories.add("{\"block\":" + quote(m.plan.block.name) + ",\"x\":" + m.plan.x + ",\"y\":" + m.plan.y
+                + ",\"target_per_sec\":" + m.target + ",\"estimated_per_sec\":" + m.capacity + "}");
+        }
+        double estimate = factory == null ? supply.get(product) : machines.stream().mapToDouble(Machine::capacity).sum();
+        Map<Item, Double> full = new LinkedHashMap<>();
+        recipe.inputsPerSec().forEach((item, rate) -> full.put(content.item(item), rate * count));
+        boolean externalSink = layout.destination.block instanceof GenericCrafter;
+        return "{\"ok\":" + ready + ",\"dry_run\":true,\"queued\":0,\"batch_ready\":" + ready
+            + ",\"model\":\"steady_state_upper_bound\",\"requires_downstream_check\":" + externalSink
+            + ",\"executable\":" + (ready && power == 0 && !externalSink) + ",\"product\":" + quote(product.name)
+            + ",\"target_per_sec\":" + target + ",\"estimated_per_sec\":" + estimate
+            + ",\"to_x\":" + layout.destination.x + ",\"to_y\":" + layout.destination.y
+            + ",\"belt_per_sec\":" + beltRate + ",\"inputs_per_sec\":" + rates(full)
+            + ",\"target_inputs_per_sec\":" + rates(needs) + ",\"supply_per_sec\":" + rates(supply)
+            + ",\"drills\":" + drills + ",\"factories\":" + factories + ",\"power_needed_per_sec\":" + power
+            + ",\"requires_external_power\":" + (power > 0) + ",\"infinite_resources\":" + state.rules.infiniteResources
+            + ",\"core_available\":" + (player.bestCore() != null)
+            + ",\"total_cost\":" + preview.get("total_cost").toJson(JsonWriter.OutputType.json)
+            + ",\"missing_cost\":" + missing.toJson(JsonWriter.OutputType.json)
+            + (ready ? "" : ",\"error\":" + quote(stocked ? "no active builder" : "insufficient core resources"))
+            + ",\"plans\":" + plans + "}";
+    }
+
+    private static String rates(Map<Item, Double> rates) {
+        StringJoiner json = new StringJoiner(",", "{", "}");
+        rates.forEach((item, rate) -> json.add(quote(item.name) + ":" + rate));
+        return json.toString();
+    }
+
+    private static String error(String reason) {
+        return "{\"ok\":false,\"dry_run\":true,\"queued\":0,\"batch_ready\":false,\"executable\":false,\"plans\":[],\"error\":" + quote(reason) + "}";
+    }
+}
