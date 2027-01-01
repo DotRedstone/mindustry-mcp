@@ -67,7 +67,7 @@ mcp.yourdomain.com {
 
 ## 整局指挥
 
-在有游戏操作权限的 Codex 指挥会话中使用 [`mindustry-commander`](skills/mindustry-commander/SKILL.md)。例如「用 `$mindustry-commander` 接管本局，守到第 30 波清场」。开局或接手旧局后，首个安全窗口先[分批清理核心周围的中立遗迹](docs/salvage.md#先清场再施工)。新工区也先清理用地。会话按来路选择出生冲击区外的前沿，在波间持续扩采、加工和核验回库。只读观察、单项任务和用户指定的范围优先。
+在有游戏操作权限的 Codex 指挥会话中使用 [`mindustry-commander`](skills/mindustry-commander/SKILL.md)。例如「用 `$mindustry-commander` 接管本局，守到第 30 波清场」。首波前先查陆路、航道和空袭方向，保证首炮能及时装弹。首个安全窗口先[分批清理核心周围的中立遗迹](docs/salvage.md#先清场再施工)。新工区也先清理用地。会话在出生冲击区外留出交叉火力覆盖的主口，复查侧路、末端供电和跨海陆的防空线，在波间持续扩采、加工和核验回库。只读观察、单项任务和用户指定的范围优先。
 
 在仓库根目录执行以下命令可供本机 Codex 发现该 Skill。已安装时无需重复执行。
 

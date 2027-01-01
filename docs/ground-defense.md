@@ -12,7 +12,9 @@
 
 - `action` 默认 `plan`。可选整数 `x,y` 必须同时给出，默认取 `player.bestCore()` 的锚点。防区是以此为中心、向四边各延伸 `radius` 格的正方形，半径 6–40，默认 32。移动防区仅改变取样与选址范围，`core` 始终标明用于测距和预算的己方核心。
 - `max_turrets` 为 1–12 的整数，默认 6。`forward` 默认为 `true`，优先在来路前段形成连续覆盖。设为 `false` 可用原评分对照。该开关只影响选点，防区、路线和审计口径均不变。即使传入 `dry_run: false` 也只预览。重复字段、未知字段和非布尔的 `forward`、`dry_run` 会被拒绝。
-- `ground_routes` 复用[波次地面流场](mechanics/enemy-pathing.md)，保留各条路线的来源、起止、停止原因和采样截断标志。可见普通陆军和每个出生标记周围的假设起点共同参与，最多 24 条。多核心和随机设施会分流来敌。不可达或未经过防区的路线标为 `zone_visits: 0`，不计入漏防统计。
+- `ground_routes` 复用[波次地面流场](mechanics/enemy-pathing.md)，保留各条路线的来源、起止、停止原因和采样截断标志。可见普通陆军和每个出生标记周围的假设起点共同参与，最多 24 条。多核心和随机设施会分流来敌。
+- `zone_relation` 区分经过防区的 `crosses`、没有进入的 `outside` 与流场不可达的 `unreachable`。后两类的 `zone_visits` 均为零，分别汇总为 `outside_routes` 与 `unreachable_routes`。区外路线的 `nearest_to_zone` 给出按方形选区距离最近的路径格，便于重新选区。碰墙或步数截断只统计已预测的区段。
+- `uncovered_routes` 为零或 `already_covered` 只描述区内情况。另查 `outside_routes`，用同一起点比对其他防区。区外路线可能另有火力，不能直接算作全图漏防。起点采样截断或缺少预测时需补查。
 - `current` 只计现有就绪炮台，`turrets` 列出缺弹、缺电等原因。空仓炮台的理论射程不产生覆盖。`after_loading` 把新炮按指定弹种装弹后叠加到原路径。两阶段均对地统计。
 - `routes` 是有效路线数，`uncovered_routes` 是区内全程没有进入任何就绪炮台射程的路线数。`covered / visits` 按途经格次计，重合路线分别累计。`core_covered / core_visits` 统计距核心锚点 12 格内的区段，`transport_covered / transport_visits` 统计距己方物品运输建筑（`Category.distribution`）任一占地格 8 格内的区段。两者可重叠，半径只用于优先级和统计。
 - `ground_routes.routes[]` 的各阶段给出区内首次进入射程的格坐标 `first_in_range`、从该路线起点沿路径走过的 `first_distance_tiles`（含区外路程，斜步按 √2）和此格到核心的直线距离 `first_core_distance_tiles`。漏防时三者为 `null`。距离 0 表示起点就在射程内。出生无敌、索敌、视野、射速、弹道、火力和敌方攻击距离都会影响实际交火。
