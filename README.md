@@ -104,6 +104,8 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 4. 取规划结果的 `plans` 和 `allow_merge`，先用 `validate_plan` 检查整单，再用 `execute_plan` 提交。直接转发整个规划结果会保留 `dry_run: true`。用返回的 `task_id` 查询或取消。取消会保留已建成的建筑，续建需重新提交原计划。
 5. 用 `audit_production` 检查 `ore_patches` 中仍可扩建的矿脉。用 `sample_production` 的 `start` 和 `status` 区分短期缓存、持续缺料、欠电和成品积压。实际交货另查收料端。
 
+只选钻位时用 [`pack_drills`](docs/drill-packing.md)。先排两行满钻，再沿出口补少量边角钻。用 `efficiency_pct` 看钻头占地中有多少格产出目标矿，用 `coverage_pct` 看选区内矿格开采比例。两者都不表示实际入库率。需要同时规划运回核心的传送带时用 `plan_production`。
+
 ### 手工建造
 
 - `route_conveyor` 的起点是空取料格或已有己方传送带。已有起点保留原朝向。向核心或工厂供料时，终点应指定建筑占地内的坐标。空终点沿到达方向出料，不自动向核心转向。

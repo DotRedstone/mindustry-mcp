@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 运行接入 [`mcp`](../src/main/java/mcp/) | `connect`、`disconnect`、`get_status`、`send_chat` | `MindustryMcpServer` 初始化客户端、提供 HTTP 接口并分派请求。根包维护工具注册、无图形适配、JSON 输出和 `BotDriver`。 |
 | 地图 [`mcp.world`](../src/main/java/mcp/world/) | `find_ores`、`inspect_region` | `WorldTools` 查询矿脉、地形和建筑。`CoastSurvey` 为防御模块提供岸线与水面样本。 |
-| 采矿 [`mcp.mining`](../src/main/java/mcp/mining/) | `pack_drills`、`set_auto_mine` | `DrillPacking` 安排钻位，`OreAudit` 识别扩采机会。两者与生产规划共用 `DrillOre` 判矿和计算钻速。[机体采矿](mining.md)由 `AutoMiner` 按库存缺口执行。 |
+| 采矿 [`mcp.mining`](../src/main/java/mcp/mining/) | `pack_drills`、`set_auto_mine` | [`DrillPacking`](drill-packing.md) 优先安排双排满钻并检查出口，`OreAudit` 识别扩采机会。两者与生产规划共用 `DrillOre` 判矿和计算钻速。[机体采矿](mining.md)由 `AutoMiner` 按库存缺口执行。 |
 | 物流 [`mcp.logistics`](../src/main/java/mcp/logistics/) | `route_conveyor`、`analyze_logistics`、`trace_item_flow`、`supply_items`、`rearm_turrets` | 规划传送带和[桥](bridge-routing.md)，检查[物品流向](flow.md)与串线风险。占地校验复用施工模块。[定点运输](supply.md)和[区域补弹](rearm.md)由机体从核心取货。 |
 | 生产 [`mcp.production`](../src/main/java/mcp/production/) | `get_recipes`、`analyze_capacity`、`audit_production`、`sample_production`、`plan_production` | 查询配方、[估算产能](capacity.md)、审计和[采样](sampling.md)。`ProductionPlanner` 生成[产线蓝图](planner.md)，`OreField` 负责整片矿区的钻位和出货分线。 |
 | 施工 [`mcp.construction`](../src/main/java/mcp/construction/) | `queue_build`、`batch_build`、`queue_deconstruct`、`validate_plan`、`execute_plan`、`inspect_task`、`cancel_task`、`salvage_ruins`、`plan_repairs` | `BuildTools` 校验[配置](build-config.md)、占地和队列。`ConstructionTask` 负责[分批执行和验收](construction.md)。[战损抢修](repair.md)生成重建清单。`AutoSalvage` 单独复核[拆除目标](salvage.md)。 |
