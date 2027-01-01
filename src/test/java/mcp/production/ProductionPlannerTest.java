@@ -12,10 +12,14 @@ import mindustry.content.Items;
 import mindustry.content.UnitTypes;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
+import mindustry.gen.Building;
 import mindustry.world.Block;
 import mindustry.world.blocks.distribution.Conveyor;
 import mindustry.world.blocks.production.Drill.DrillBuild;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
+
+import java.util.HashMap;
+import java.util.Map;
 
 import static mindustry.Vars.*;
 
@@ -75,44 +79,61 @@ public final class ProductionPlannerTest {
         verifyRoutes(result);
     }
 
-    private static void verifyRoutes(JsonValue result) {
-        for (var d : result.get("drills")) {
-            var b = (DrillBuild) world.build(d.getInt("x"), d.getInt("y"));
-            check(b.dominantItem.name.equals(d.getString("item")) && b.dominantItems == d.getInt("ore_tiles"), d.toString());
-            trace(d, d);
-        }
-        for (var f : result.get("factories")) trace(f, result);
+    private record Delivery(Building receiver, String item) {}
+
+    private static Building building(JsonValue machine) {
+        return world.build(machine.getInt("x"), machine.getInt("y"));
     }
 
-    private static void trace(JsonValue machine, JsonValue target) {
-        var from = world.build(machine.getInt("x"), machine.getInt("y"));
-        var to = world.build(target.getInt("to_x"), target.getInt("to_y"));
-        int exits = 0;
-        for (var b : from.proximity) {
-            if (b == to) {
-                exits++;
-                continue;
-            }
-            if (!(b.block instanceof Conveyor) || b.front() == from) continue;
-            exits++;
-            var current = b;
-            for (int n = 0; current != to; n++) {
-                check(n < 160 && current != null && current.block instanceof Conveyor, "broken or cyclic path");
-                for (var adj : current.proximity) {
-                    if (!(adj.block instanceof Conveyor)) {
-                        check(adj == from && current == b || adj == to && current.front() == to, "foreign side input");
-                    }
-                }
-                current = current.front();
-            }
+    private static void verifyRoutes(JsonValue result) {
+        Map<Building, Delivery> sources = new HashMap<>(), belts = new HashMap<>();
+        for (var d : result.get("drills")) {
+            var b = (DrillBuild) building(d);
+            check(b.dominantItem.name.equals(d.getString("item")) && b.dominantItems == d.getInt("ore_tiles"), d.toString());
+            sources.put(b, new Delivery(world.build(d.getInt("to_x"), d.getInt("to_y")), d.getString("item")));
         }
-        check(exits == 1, "expected one output for " + machine);
+        for (var f : result.get("factories")) {
+            sources.put(building(f), new Delivery(world.build(result.getInt("to_x"), result.getInt("to_y")), result.getString("product")));
+        }
+        for (var entry : sources.entrySet()) {
+            var from = entry.getKey();
+            var delivery = entry.getValue();
+            var to = delivery.receiver;
+            Building end = null;
+            for (var b : from.proximity) {
+                if (b == to) {
+                    check(end == null || end == from, "multiple destinations");
+                    end = from;
+                    continue;
+                }
+                if (!(b.block instanceof Conveyor) || b.front() == from) continue;
+                var current = b;
+                for (int n = 0; current != to; n++) {
+                    check(n < 160 && current != null && current.block instanceof Conveyor, "broken or cyclic path");
+                    check(delivery.equals(belts.computeIfAbsent(current, ignored -> delivery)), "mixed line");
+                    for (var adj : current.proximity) {
+                        if (!(adj.block instanceof Conveyor)) {
+                            check(delivery.equals(sources.get(adj)) || adj == to && current.front() == to, "foreign side input");
+                        }
+                    }
+                    if (current.front() == to) {
+                        check(end == null || end == current, "multiple output lanes");
+                        end = current;
+                    }
+                    current = current.front();
+                }
+            }
+            check(end != null, "no output for " + from);
+        }
+        for (var p : result.get("plans")) {
+            if (building(p).block instanceof Conveyor) check(belts.containsKey(building(p)), "unused belt");
+        }
     }
 
     // 直接提交规划器给出的 plans，检验多批次边界，不使用 setBlock 代替施工。
-    private static void construct(JsonValue result) {
+    static void construct(JsonValue result) {
         var reader = new JsonReader();
-        var args = reader.parse("{batch_size:4,plans:" + result.get("plans").toJson(arc.util.serialization.JsonWriter.OutputType.json) + "}");
+        var args = reader.parse("{batch_size:4,allow_merge:" + result.getBoolean("allow_merge") + ",plans:" + result.get("plans").toJson(arc.util.serialization.JsonWriter.OutputType.json) + "}");
         var overlay = reader.parse("{x:16,y:16,radius:16,plans:" + args.get("plans").toJson(arc.util.serialization.JsonWriter.OutputType.json) + "}");
         var flow = reader.parse(FlowAnalysis.analyze(overlay));
         check(flow.getBoolean("ok") && flow.getBoolean("preview") && flow.getInt("visited") > 0, flow.toString());
