@@ -38,11 +38,13 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 - 每段墙、炮建造前后，用相同的 `from_x,from_y` 与目标重算来路。检查是否经过主口和连续火力、是否转向另一侧或在 `blocked_at` 停下攻墙。改道就暂停延墙，补守新口或调整方案。无法汇流时分守几个口，下一波按真实轨迹复核。
 - 先建能及时装弹的主炮，再补挡墙、防空、供电和持续供弹线。用 `supply_items` 首装，`rearm_turrets` 预览后用 `action: "start"` 启动，覆盖实际前线。一次只能监测一个补弹区，远端阵地要另接弹路或定点补给。施工、驻守和巡逻会抢占机体补弹，长驻前先检查弹路。
 - **在扩建电炮前，逐路检查断电时的最后一道火力。** 从侧路出口沿矿区、电厂和炮阵背面走到核心，暂时排除电炮、空炮和未接通弹路的阵地。若有一路能直达核心，先在必经段布置不依赖同一供电或燃料线的炮，首装后核实射程和弹量，再延墙。铅不足时先核价铜弹双管炮或石墨弹冰雹炮。仅有墙和修理器的地段仍需补炮。留出抢修燃料线、电杆和首装的库存。
+- 支持断电审计时，先用 `plan_ground_defense` 的 `action: "audit"` 对照 `current` 和 `without_power`，逐路查 `nearest_core_gap`。缺口处用 `blackout: true` 预览补炮，首装后复查。`stock_limited` 可能仅有个别炮型缺料，按 `affordable_blocks` 和 `stop_reason` 选择。
 - 装弹后用 `action: "audit"` 分别重算前沿和后方。以核心、运输线为中心另查 `core_covered` 与 `transport_covered` 及其分母，检查绕路和空袭。只有一座前沿炮时后方可能完全失去覆盖，优先给遗漏方向补第二层。用下一波实际战果修正阵位。
 - 整局授权作战且支持回援时，用 `set_auto_target` 的 `{"enabled":true,"intercept":true,"fire":true}` 防漏怪，复查 `auto_target`。这是机体保护圈，固定炮阵仍放前线。检查手动移动、暂停或撤退是否占用机体。清场后复查施工恢复，用 `plan_repairs` 优先修复被毁的供弹、供电和运输段。
 
 ## 验收到前线用电端和整条防空线
 
+- 支持 `audit_power` 时，先查 `networks[].affected_loads`，优先恢复正在请求供电的关键负载。结合 `audit_production` 的 `missing_inputs` 核对蒸汽机燃料和水。修复电杆时参考 `plan_repairs.power_nodes` 的旧端点，建成后仍须查实际通路。
 - 从在线电源向前线分段拉电。用 `plan_power_link` 从电源或已通网节点 `from_x,from_y` 查到炮台 `x,y`。同网欠电先补发电和燃料。断线时用有弹的独立炮兜底，查 `gap`、`steps` 后再补接。遇到 `manual_link` 先核实连接和可用工具，避免反复切换。每段完工及波后重查 `connected`、`target.delivery` 和炮台 `ready`、`reason`、`power_pct`，交火负载下再查一次。无法验证连通时标记待查，全图余电不能证明前线通电。
 - 用 `plan_air_defense` 的 `action: "audit"` 检查截线两端 `from_x,from_y,to_x,to_y` 之间的缺口。用 `inner_x,inner_y,inner_radius` 圈定后方，另用 `inner_points` 指定关键电杆。用 `action: "plan"` 补炮，装铅后同参数复查 `current.continuous` 和 `current.inner_uncovered`。采样点全覆盖仍可能有格间空隙。
 - 沿空军入侵方向横向铺一条射程相互重叠的防空线，跨过水面、山脊和陆地，查两端绕入、接缝和最小射程盲区。空军会跨山，按地图边缘、角落及实测航向核实入口。向内再给发电设施、工厂、关键中继和核心分散补防空。只算已能对空开火的炮，优先恢复缺弹或断电点。岸防的 `current.air` 只采样水面上空，不能据此判定整条线连续。
@@ -59,7 +61,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 
 ## 交付与停止
 
-仅在授权范围内执行。核对预览、成本、缺料和外部依赖，取 `plans` 和适用的 `allow_merge` 交给 `validate_plan`。通过后用 `execute_plan` 明确传 `dry_run:false`，保留原单。一次只跑一单。`inspect_task` 按 `task_id` 查 `state`。施工被回援暂停时保留任务，受阻时查失败格和现场，避免重复整单。重生后复查旧单和队列。队列归零时对照原单逐段查现场，确认缺口再补。优先复查发电进料、断带两端和末端炮位，记录被跳过的抢修项。
+仅在授权范围内执行。核对预览、成本、缺料和外部依赖，取 `plans` 和适用的 `allow_merge` 交给 `validate_plan`。通过后用 `execute_plan` 明确传 `dry_run:false`，保留原单。一次只跑一单。`inspect_task` 按 `task_id` 查 `state`。施工被回援暂停时保留任务，受阻时查失败格和现场，避免重复整单。重生后复查旧单和队列。若 `invalidated` 且 `resumable: true`，确认同局同队新机体就绪后用 `resume_task` 仅传原 `task_id`。校验失败先排障，不重复提交。原始 `batch_build` 不支持续建。队列归零时对照原单逐段查现场，确认缺口再补。优先复查发电进料、断带两端和末端炮位，记录被跳过的抢修项。
 
 完工后让带线填充，检查末台和核心入口。用 `sample_production` 观察缺料、欠电和积压，结合货物流向、接收端库存和同期消耗判断实收。分清预览、入队、完工和稳定交货。汇报新增防区、投产矿区、实际回库、仍受阻的项目和下一步。
 

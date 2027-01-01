@@ -81,7 +81,7 @@ ln -s "$PWD/skills/mindustry-commander" "$skill_dir/"
 
 ## 模块与工具
 
-[模块导航](docs/architecture.md)按职责列出 41 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，九个业务包分别处理地图、采矿、物流、生产、施工、电力、防御、战斗和机体调度。
+[模块导航](docs/architecture.md)按职责列出 43 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，九个业务包分别处理地图、采矿、物流、生产、施工、电力、防御、战斗和机体调度。
 
 `get_status` 单独返回 `game_over`、`result`、`winner_team` 和己方有效 `core_count`。未进入对局时核心数为 `null`，结果为 `unknown`。局中未结算为 `ongoing`，暂停或零核心不能单独判负。收到终局标志但尚无胜方包时结果仍为 `unknown`，有胜方后按当前队伍显示 `victory` 或 `defeat`。
 
@@ -131,7 +131,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 1. 用 `analyze_capacity` 估算目标需求。已知供料时传入每秒速率。未知供给不参与限速。
 2. 用 `plan_production` 指定选区中心和产品。开发矿区时省略 `target_per_sec`，按[整片直采](docs/planner.md#整片直采)规划钻位和多条出货线。按需生产铜、铅、石墨、硅和钢化玻璃时传入每秒目标。它只在空地规划，不改旧线或铺电网。检查 `batch_ready`、`executable` 及外部供电和收料条件。
 3. 用 `analyze_logistics` 或 `trace_item_flow` 叠加预览最多 512 项计划，注意截断和未知出口。静态连通不能保证实际吞吐。
-4. 取规划结果的 `plans` 和 `allow_merge`，先用 `validate_plan` 检查整单，再用 `execute_plan` 提交。直接转发整个规划结果会保留 `dry_run: true`。用返回的 `task_id` 查询或取消。取消会保留已建成的建筑，续建需重新提交原计划。
+4. 取规划结果的 `plans` 和 `allow_merge`，先用 `validate_plan` 检查整单，再用 `execute_plan` 提交。直接转发整个规划结果会保留 `dry_run: true`。用 `inspect_task` 查进度。同机回援结束后施工自动继续。换机中断且 `resumable: true` 时，将原 `task_id` 交给 `resume_task` 重新校验并续建，或用 `cancel_task` 结束任务。详见[分段施工](docs/construction.md)。
 5. 用 `audit_production` 检查 `ore_patches` 中仍可扩建的矿脉。用 `sample_production` 的 `start` 和 `status` 区分短期缓存、持续缺料、欠电和成品积压。实际交货另查收料端。
 
 只选钻位时用 [`pack_drills`](docs/drill-packing.md)。先排两行满钻，再沿出口补少量边角钻。用 `efficiency_pct` 看钻头占地中有多少格产出目标矿，用 `coverage_pct` 看选区内矿格开采比例。两者都不表示实际入库率。需要同时规划运回核心的传送带时用 `plan_production`。
@@ -143,11 +143,13 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 - `route_conveyor` 可用 `allow_bridges: true` 启用[自动架桥](docs/bridge-routing.md)，限一对新桥。要保留所有旧带，同时关闭 `allow_junctions`。
 - 单格与批量计划每项可选 `bridge_to` 或 `config_item` 之一。无效配置会被拒绝，接收端须存在或有有效计划。参见[施工配置校验](docs/build-config.md)。
 - `queue_build` 和 `batch_build` 接受 `rotation` 或 `rot`，0、1、2、3 分别表示东、北、西、南。两字段同时出现时必须一致。多条带向同一条带输入默认拒绝，有意合流时在工具参数顶层传 `allow_merge: true`。对顶和当前单位队列占地冲突始终拒绝。批量建造在核心库存不足时返回 `missing_cost`，整批不入队。
-- 校验使用调用时的地图与当前单位队列。手工铺带只检查直接相邻的带子，无法推断桥接网络中传送的物品，也不能锁定其他玩家的计划。`queued` 表示已入队，施工完成后用 `inspect_region` 回读。
+- 校验使用调用时的地图与当前单位队列。铺带检查相邻输入、钻头分料和工厂回灌，不能锁定其他玩家的计划。`batch_build` 只向当前机体追加，核对 `unit_id`、`queue_before`、`queue_after` 和 `queued`。换机后该批次不能用 `resume_task` 恢复，要比对现场再补缺口。
 
 ## 波次预警与前线供电
 
 首波前和波间调用 `get_enemies`，用 [`next_wave`](docs/wave-forecast.md) 核对倒计时、各入口的陆海空兵力和特殊移动类型。预测不全时 `totals` 为 `null`，仍需检查陆路和空袭。
+
+用 [`audit_power`](docs/power-link.md#按分网查失电) 按电网核对发电、当前需求、储能和失电负载。与 `get_status.power` 一样，每秒速率按 60 个游戏刻换算，保留建筑加速和减速。分网之间不能抵扣缺口。
 
 用 [`plan_power_link`](docs/power-link.md) 从己方电源或电力节点 `from_x,from_y` 查到前线电炮 `x,y`。先分清同网欠电和异网断线，再预览中继。完工后复查 `connected` 和 `target.delivery`，逐段核对需手连的节点。
 
@@ -157,7 +159,9 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 
 用 `plan_ground_defense` 的 `action: "audit"` 检查核心和交通线。用 `action: "plan"` 并指定出生冲击区外的可守出口为防区中心 `x,y`，取得[陆防蓝图与首批弹药清单](docs/ground-defense.md)。陆防和岸防默认 `forward: true`，在选区内优先争取较早的连续火力覆盖，设为 `false` 可对照原评分。该开关不会移动选区，省略陆防中心仍以核心为中心。建成装弹后分别复查前沿与后方，核对漏防和实际战果。
 
-战后用 `plan_repairs` 预览[战损重建清单](docs/repair.md)。有必要时传入本局已建成并验收的旧 `plans` 辅助定位断带。只将返回的缺口及 `allow_merge` 交给施工工具复核，完工后检查收料端。
+比较 `current` 与 `without_power`，沿每条路线检查 `nearest_core_gap`。用 `blackout: true` 按断电覆盖预览补炮。结合 `affordable_blocks`、`stock_limited_blocks` 和 `stop_reason` 判断能否补防。
+
+战后用 `plan_repairs` 预览[战损重建清单](docs/repair.md)。有必要时传入本局已建成并验收的旧 `plans` 辅助定位断带。查 `skipped[].detail` 的冲突原因，只将返回的缺口及 `allow_merge` 交给施工工具复核，完工后检查收料端。`power_nodes` 中的历史端点供核对，重建后需另查实际通电情况。
 
 ## 防空线
 
