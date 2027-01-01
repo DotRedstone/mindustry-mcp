@@ -1,6 +1,5 @@
 package mcp;
 
-import arc.math.geom.Point2;
 import arc.util.serialization.JsonValue;
 import mindustry.entities.units.BuildPlan;
 import mindustry.gen.Unit;
@@ -17,29 +16,49 @@ import static mcp.JsonText.*;
 
 /** 单格、批量建造与拆除共用同一套队列和物流校验。 */
 final class BuildTools {
+    private static final String invalidPreview = "{\"ok\":false,\"error\":\"dry_run must be a boolean\"}";
+
+    private static String planError(JsonValue plan) {
+        if (plan == null || !plan.isObject() || !plan.has("block") || !plan.get("block").isString()) {
+            return "expected a plan with a block name";
+        }
+        if (!BuildConfig.integer(plan.get("x")) || !BuildConfig.integer(plan.get("y"))) {
+            return "x and y must be integer coordinates";
+        }
+        if ((plan.has("rotation") && !BuildConfig.integer(plan.get("rotation")))
+            || (plan.has("rot") && !BuildConfig.integer(plan.get("rot")))
+            || BuildSafety.rotation(plan) < 0) return "invalid or conflicting rotation";
+        return null;
+    }
+
     static String queueBuild(JsonValue args) {
+        String error = planError(args);
+        if (error != null) return "{\"ok\":false,\"error\":" + quote(error) + "}";
+        if (args.has("dry_run") && !args.get("dry_run").isBoolean()) return invalidPreview;
         String blockName = args.getString("block");
         int x = args.getInt("x");
         int y = args.getInt("y");
         int rot = BuildSafety.rotation(args);
-        if (rot < 0) return "{\"ok\":false,\"error\":\"invalid or conflicting rotation\"}";
         boolean dryRun = args.getBoolean("dry_run", false);
 
         Block block = content.blocks().find(b -> b.name.equalsIgnoreCase(blockName));
         if (block == null) return "{\"ok\":false,\"error\":" + quote("unknown block: " + blockName) + "}";
 
         boolean valid = Build.validPlace(block, player.team(), x, y, rot);
+        BuildPlan plan = new BuildPlan(x, y, rot, block);
         if (valid) {
-            BuildPlan plan = new BuildPlan(x, y, rot, block);
+            error = BuildConfig.apply(plan, args);
+            if (error == null) error = new BuildConfig(List.of(plan)).linkError(plan);
+            if (error != null) return "{\"ok\":false,\"queued\":false,\"error\":" + quote(error) + "}";
             var errors = BuildSafety.check(List.of(plan), args.getBoolean("allow_merge", false));
             if (!errors.isEmpty()) return "{\"ok\":false,\"queued\":false,\"error\":" + quote(errors.get(0)) + "}";
         }
+        Unit u = player.unit();
+        if (valid && (u == null || !u.canBuild())) return "{\"ok\":false,\"error\":\"bot unit cannot build\"}";
         if (dryRun || !valid) {
             return "{\"ok\":" + valid + ",\"dry_run\":" + dryRun + ",\"valid_place\":" + valid + ",\"block\":" + quote(block.name) + ",\"x\":" + x + ",\"y\":" + y + "}";
         }
-        Unit u = player.unit();
-        if (u == null || !u.canBuild()) return "{\"ok\":false,\"error\":\"bot unit cannot build\"}";
-        u.addBuild(new BuildPlan(x, y, rot, block));
+        u.addBuild(plan);
         return "{\"ok\":true,\"queued\":true,\"block\":" + quote(block.name) + ",\"x\":" + x + ",\"y\":" + y + ",\"plans_queued\":" + u.plans.size + "}";
     }
 
@@ -58,54 +77,60 @@ final class BuildTools {
     }
 
     static String batchBuild(JsonValue args) {
-        JsonValue plansArr = args.get("plans");
-        boolean dryRun = args.getBoolean("dry_run", false);
+        JsonValue plansArr = args == null ? null : args.get("plans");
         if (plansArr == null || !plansArr.isArray()) return "{\"ok\":false,\"error\":\"missing plans array\"}";
+        if (args.has("dry_run") && !args.get("dry_run").isBoolean()) return invalidPreview;
+        boolean dryRun = args.getBoolean("dry_run", false);
 
         Map<String, Integer> totalCost = new LinkedHashMap<>();
+        Map<Integer, BuildPlan> candidates = new LinkedHashMap<>();
         List<BuildPlan> validPlans = new ArrayList<>();
         List<String> errors = new ArrayList<>();
+        if (args.has("bridge_to") || args.has("config_item")) {
+            errors.add("bridge_to and config_item belong inside individual plans");
+        }
 
         int idx = 0;
         for (JsonValue p : plansArr) {
-            String bname = p.getString("block", "");
+            int index = idx++;
+            String prefix = "plan[" + index + "]: ";
+            String error = planError(p);
+            if (p.has("dry_run")) error = "dry_run belongs at the top level";
+            if (error != null) {
+                errors.add(prefix + error);
+                continue;
+            }
+            String bname = p.getString("block");
             int x = p.getInt("x");
             int y = p.getInt("y");
             int rot = BuildSafety.rotation(p);
-            if (rot < 0) {
-                errors.add("plan[" + idx++ + "]: invalid or conflicting rotation");
-                continue;
-            }
             Block block = content.blocks().find(b -> b.name.equalsIgnoreCase(bname));
             if (block == null) {
-                errors.add("plan[" + idx + "]: unknown block " + bname);
-                idx++;
+                errors.add(prefix + "unknown block " + bname);
                 continue;
             }
             if (!Build.validPlace(block, player.team(), x, y, rot)) {
-                errors.add("plan[" + idx + "]: invalid place " + bname + " at (" + x + "," + y + ")");
-                idx++;
+                errors.add(prefix + "invalid place " + bname + " at (" + x + "," + y + ")");
                 continue;
             }
-            Object config = null;
-            if (p.has("bridge_to")) {
-                JsonValue bt = p.get("bridge_to");
-                if (bt != null && bt.isArray() && bt.size >= 2) {
-                    int tx = bt.getInt(0);
-                    int ty = bt.getInt(1);
-                    config = new Point2(tx - x, ty - y);
-                }
-            } else if (p.has("config_item")) {
-                String itemName = p.getString("config_item", "");
-                if (!itemName.isBlank()) {
-                    config = content.items().find(i -> i.name.equalsIgnoreCase(itemName.trim()));
-                }
+            BuildPlan plan = new BuildPlan(x, y, rot, block);
+            error = BuildConfig.apply(plan, p);
+            if (error != null) errors.add(prefix + error);
+            else candidates.put(index, plan);
+        }
+
+        BuildConfig config = new BuildConfig(candidates.values());
+        for (var entry : candidates.entrySet()) {
+            BuildPlan plan = entry.getValue();
+            String error = config.linkError(plan);
+            if (error != null) {
+                errors.add("plan[" + entry.getKey() + "]: " + error);
+                continue;
             }
-            for (ItemStack req : block.requirements) {
+            for (ItemStack req : plan.block.requirements) {
                 totalCost.merge(req.item.name, Math.round(req.amount * state.rules.buildCostMultiplier), Integer::sum);
             }
-            validPlans.add(config != null ? new BuildPlan(x, y, rot, block, config) : new BuildPlan(x, y, rot, block));
-            idx++;
+            validPlans.add(plan);
         }
 
         errors.addAll(BuildSafety.check(validPlans, args.getBoolean("allow_merge", false)));
@@ -123,10 +148,10 @@ final class BuildTools {
 
         if (!missingCost.isEmpty()) errors.add("insufficient core resources");
         boolean allValid = errors.isEmpty();
+        Unit u = player.unit();
+        if (allValid && (u == null || !u.canBuild())) return "{\"ok\":false,\"error\":\"bot unit cannot build\"}";
         int queued = 0;
         if (!dryRun && allValid) {
-            Unit u = player.unit();
-            if (u == null || !u.canBuild()) return "{\"ok\":false,\"error\":\"bot unit cannot build\"}";
             for (BuildPlan bp : validPlans) {
                 u.addBuild(bp);
                 queued++;
