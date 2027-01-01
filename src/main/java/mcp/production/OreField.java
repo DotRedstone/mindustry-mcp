@@ -17,34 +17,16 @@ import static mindustry.Vars.*;
 
 /** 整片直采。只向本次新建、矿种已知且仍有余量的出料带合流。 */
 final class OreField {
-    private static final class Lane {
-        final int id;
-        final BuildPlan end;
-        double rate;
-        int drills;
-
-        Lane(int id, BuildPlan end) {
-            this.id = id;
-            this.end = end;
-        }
-    }
-
     private final PlannerLayout layout;
     private final int x, y, radius;
     private final Drill drill;
     private final Item product;
     private final int limit;
-    private final double budget;
-    private final List<Lane> lanes = new ArrayList<>();
-    private final Map<BuildPlan, Lane> belts = new IdentityHashMap<>();
-    private final Map<Tile, Lane> sources = new HashMap<>();
-    private final Set<Tile> beltInputs = new HashSet<>();
-    private boolean merge;
-    private int available, covered;
-    private double adding;
+    private int available, covered, full;
+    private final List<PlannerSites.Mine> chosen = new ArrayList<>();
     private String stop = "candidates_exhausted";
 
-    OreField(PlannerLayout layout, Item product, JsonValue args, double beltRate, int x, int y, int radius) {
+    OreField(PlannerLayout layout, Item product, JsonValue args, int x, int y, int radius) {
         this.x = x;
         this.y = y;
         this.radius = radius;
@@ -68,8 +50,6 @@ final class OreField {
             default -> throw new PlannerLayout.NoPlan("unsupported field drill");
         };
         if (DrillOre.drillPerTile(drill, product) <= 0) throw new PlannerLayout.NoPlan("drill cannot mine " + product.name);
-        // 普通带的侧向进料和转弯可能降低吞吐，按标称速度预留一成余量。
-        budget = beltRate * 0.9;
     }
 
     List<PlannerSites.Mine> solve() {
@@ -86,85 +66,150 @@ final class OreField {
                 if (i + drill.size - 1 > right || j + drill.size - 1 > top) continue;
                 Tile anchor = world.tile(i - drill.sizeOffset, j - drill.sizeOffset);
                 int n = DrillOre.count(drill, anchor, product);
-                if (n > 0) candidates.add(new PlannerSites.Mine(drill, anchor, n, rate * n));
+                if (n * 2 >= drill.size * drill.size) candidates.add(new PlannerSites.Mine(drill, anchor, n, rate * n));
             }
         }
-        // 沿送货方向逐排铺设，同排从离收料端最近的一侧接入，减少长带穿过未开发矿格。
+        // 成排接入后补齐零散钻位，同排优先尝试靠近收料端的满钻。
         boolean horizontal = Math.abs(layout.destination.x - x) >= Math.abs(layout.destination.y - y);
         candidates.sort(Comparator.comparingInt(PlannerSites.Mine::count).reversed()
             .thenComparingInt(m -> horizontal ? m.tile().y : m.tile().x)
             .thenComparingInt(m -> Math.abs(m.tile().x - layout.destination.x) + Math.abs(m.tile().y - layout.destination.y)));
-        List<PlannerSites.Mine> chosen = new ArrayList<>();
-        for (var m : candidates) {
-            if (chosen.size() >= limit) {
-                stop = "max_drills";
-                break;
-            }
-            int mark = layout.plans.size();
-            adding = m.rate();
-            if (adding > budget) continue;
-            try {
-                if (layout.connect(new BuildPlan(m.tile().x, m.tile().y, 0, drill), layout.destination, this)) {
-                    chosen.add(m);
-                    covered += m.count();
+        if (candidates.isEmpty()) throw new PlannerLayout.NoPlan("no drill site with at least half coverage for " + product.name);
+        int mark = 0;
+        try {
+            if (limit >= 3) {
+                int tries = 0;
+                for (Row row : rows(candidates, horizontal)) {
+                    mark = layout.plans.size();
+                    if (limit - chosen.size() < 3 || tries >= 16) break;
+                    layout.checkTime();
+                    if (row.mines.stream().anyMatch(m -> !free(m))) continue;
+                    tries++;
+                    placeRow(row, mark);
                 }
-            } catch (PlannerLayout.NoPlan exhausted) {
-                // 搜索预算只截断本次试探，已完整接通的钻位仍可整批校验。
-                layout.undo(mark);
-                if (chosen.isEmpty()) throw exhausted;
-                stop = exhausted.getMessage();
-                break;
             }
+            // 零散满钻仍可分线。半覆盖以上的边角钻只贴带或直接交付，最多补两台。
+            for (var m : candidates) {
+                if (chosen.size() >= limit) {
+                    stop = "max_drills";
+                    break;
+                }
+                boolean partial = m.count() < drill.size * drill.size;
+                if (partial && chosen.size() - full >= 2) {
+                    stop = "partial_drill_limit";
+                    break;
+                }
+                mark = layout.plans.size();
+                if (place(m, partial ? PlannerLayout.Run.DIRECT : null)) {
+                    chosen.add(m);
+                    if (!partial) full++;
+                }
+            }
+        } catch (PlannerLayout.NoPlan exhausted) {
+            layout.undo(mark);
+            if (chosen.isEmpty()) throw exhausted;
+            stop = exhausted.getMessage();
         }
-        if (chosen.isEmpty()) throw new PlannerLayout.NoPlan("no isolated, deliverable drill sites for " + product.name);
+        if (chosen.isEmpty()) {
+            throw new PlannerLayout.NoPlan("no isolated route for full drills or adjacent delivery for partial drills of " + product.name);
+        }
+        covered = chosen.stream().mapToInt(PlannerSites.Mine::count).sum();
         return chosen;
     }
 
-    boolean accepts(BuildPlan belt) {
-        Lane lane = belts.get(belt);
-        return lane != null && lane.rate + adding <= budget;
+    private boolean place(PlannerSites.Mine m, PlannerLayout.Run run) {
+        if (m.rate() > layout.lanes.budget) return false;
+        return layout.connect(new BuildPlan(m.tile().x, m.tile().y, 0, drill),
+            new PlannerLanes.Cargo(product, layout.destination, m.rate()), run);
     }
 
-    boolean sameLane(BuildPlan a, BuildPlan b) {
-        return belts.get(a) == belts.get(b);
-    }
-
-    void attach(BuildPlan receiver, int mark) {
-        Lane lane = belts.get(receiver);
-        // PlannerLayout 从收料端向钻头回填路径。无带时为直接交货。
-        if (lane == null) {
-            BuildPlan end = layout.plans.size() > mark + 1 ? layout.plans.get(mark + 1) : layout.plans.get(mark);
-            lane = new Lane(lanes.size() + 1, end);
-            lanes.add(lane);
+    private boolean free(PlannerSites.Mine mine) {
+        int left = mine.tile().x + drill.sizeOffset, bottom = mine.tile().y + drill.sizeOffset;
+        for (int i = 0; i < drill.size; i++) {
+            for (int j = 0; j < drill.size; j++) {
+                if (!layout.free(world.tile(left + i, bottom + j))) return false;
+            }
         }
-        lane.rate += adding;
-        lane.drills++;
-        sources.put(layout.plans.get(mark).tile(), lane);
-        for (int i = mark + 1; i < layout.plans.size(); i++) {
-            BuildPlan belt = layout.plans.get(i);
-            belts.put(belt, lane);
-            // 只在本批两条带确实合入同一带格时放开合流校验。
-            if (belt != lane.end && !beltInputs.add(belt.tile().nearby(belt.rotation))) merge = true;
+        return true;
+    }
+
+    private record Row(PlannerLayout.Run run, List<PlannerSites.Mine> mines) {}
+
+    // 先从远端满钻沿出货轴铺一条直线，两侧钻位共用。整排预留带宽，实际只扣接通的钻头。
+    private List<Row> rows(List<PlannerSites.Mine> candidates, boolean horizontal) {
+        int size = drill.size;
+        int direction = horizontal ? (layout.destination.x >= x ? 0 : 2) : (layout.destination.y >= y ? 1 : 3);
+        int step = direction < 2 ? size : -size;
+        Map<Tile, PlannerSites.Mine> index = new LinkedHashMap<>();
+        for (var m : candidates) {
+            if (m.count() == size * size && free(m)) index.put(m.tile(), m);
         }
+        List<Row> rows = new ArrayList<>();
+        for (var m : index.values()) {
+            layout.checkTime();
+            int a = horizontal ? m.tile().x : m.tile().y;
+            int b = horizontal ? m.tile().y : m.tile().x;
+            for (int side : new int[]{-1, 1}) {
+                int line = b + drill.sizeOffset + (side > 0 ? size : -1);
+                int start = a + drill.sizeOffset + (step > 0 ? size - 1 : 0);
+                List<PlannerSites.Mine> group = new ArrayList<>();
+                int length = 0;
+                for (int i = 0; i < 6; i++) {
+                    if (!layout.free(tile(horizontal, start + i * step, line))) break;
+                    int before = group.size();
+                    for (int j = 0; j < 2; j++) {
+                        var next = index.get(tile(horizontal, a + i * step, b + j * side * (size + 1)));
+                        if (next == null || group.size() >= limit || (group.size() + 1) * m.rate() > layout.lanes.budget) continue;
+                        group.add(next);
+                    }
+                    if (group.size() == before) break;
+                    length = i * size + 2;
+                }
+                if (group.size() < 3) continue;
+                var run = new PlannerLayout.Run(tile(horizontal, start, line), direction, length, group.size() * m.rate());
+                rows.add(new Row(run, group));
+            }
+        }
+        // 同样多的满钻优先从后排向交货点延伸，减少前排干线封住后排出口的机会。
+        rows.sort(Comparator.comparingInt((Row r) -> -r.mines.size())
+            .thenComparingInt(r -> {
+                Tile t = r.run.start();
+                int axial = horizontal ? t.x - layout.destination.x : t.y - layout.destination.y;
+                int lateral = horizontal ? t.y - layout.destination.y : t.x - layout.destination.x;
+                return Math.abs(lateral) - Math.abs(axial);
+            }));
+        return rows;
     }
 
-    boolean requiresMerge() {
-        return merge;
+    private void placeRow(Row row, int mark) {
+        List<PlannerSites.Mine> connected = new ArrayList<>();
+        for (var m : row.mines) {
+            if (chosen.size() + connected.size() == limit) break;
+            if (place(m, connected.isEmpty() ? row.run : PlannerLayout.Run.DIRECT)) connected.add(m);
+            else if (connected.isEmpty()) break;
+        }
+        if (connected.size() < 3) {
+            layout.undo(mark);
+            return;
+        }
+        chosen.addAll(connected);
+        full += connected.size();
     }
 
-    int lane(Tile source) {
-        return sources.get(source).id;
+    private static Tile tile(boolean horizontal, int a, int b) {
+        return horizontal ? world.tile(a, b) : world.tile(b, a);
     }
 
     String report() {
         var lines = new StringJoiner(",", "[", "]");
-        for (Lane lane : lanes) {
+        for (var lane : layout.lanes.lines) {
             lines.add("{\"id\":" + lane.id + ",\"end_x\":" + lane.end.x + ",\"end_y\":" + lane.end.y
-                + ",\"drills\":" + lane.drills + ",\"estimated_per_sec\":" + lane.rate + "}");
+                + ",\"drills\":" + lane.sources + ",\"estimated_per_sec\":" + lane.rate + "}");
         }
-        return ",\"mode\":\"ore_field\",\"lanes\":" + lines + ",\"lane_budget_per_sec\":" + budget
+        return ",\"mode\":\"ore_field\",\"lanes\":" + lines + ",\"lane_budget_per_sec\":" + layout.lanes.budget
             + ",\"patch_ore_tiles\":" + available + ",\"covered_ore_tiles\":" + covered
             + ",\"uncovered_ore_tiles\":" + (available - covered) + ",\"coverage_pct\":" + (Math.round(10000d * covered / available) / 100d)
+            + ",\"full_drills\":" + full + ",\"partial_drills\":" + (chosen.size() - full)
             + ",\"max_drills\":" + limit + ",\"stop_reason\":" + quote(covered == available ? "covered" : stop);
     }
 }

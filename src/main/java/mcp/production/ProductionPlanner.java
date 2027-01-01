@@ -36,6 +36,7 @@ public final class ProductionPlanner {
     private final Map<Item, Double> needs = new LinkedHashMap<>();
     private final List<Feed> feeds = new ArrayList<>();
     private final List<Machine> machines = new ArrayList<>();
+    private String shortage;
 
     public static String plan(JsonValue args) {
         try {
@@ -98,7 +99,7 @@ public final class ProductionPlanner {
         if (receiver.items.get(product) >= receiver.getMaximumAccepted(product)) throw new PlannerLayout.NoPlan("destination full");
         layout = new PlannerLayout(receiver);
         if (whole && !(receiver.block instanceof StorageBlock)) throw new PlannerLayout.NoPlan("ore field requires core or storage");
-        field = whole ? new OreField(layout, product, args, beltRate, x, y, radius) : null;
+        field = whole ? new OreField(layout, product, args, x, y, radius) : null;
         sites = whole ? null : new PlannerSites(layout, x, y, radius, needs.keySet(), factory);
     }
 
@@ -108,23 +109,41 @@ public final class ProductionPlanner {
             return report();
         }
         if (factory == null) {
-            if (supply(layout.destination) < target) return error("insufficient isolated supply for " + product.name);
+            if (supply(layout.destination) < target) return error(shortage);
         } else {
             var candidates = sites.factories();
             for (int i = 0; i < count; i++) {
-                if (!placeFactory(candidates)) return error("no isolated factory layout with sufficient inputs and output");
+                try {
+                    shortage = "no isolated factory site with a deliverable output";
+                    if (!placeFactory(candidates)) return incomplete(shortage);
+                } catch (PlannerLayout.NoPlan exhausted) {
+                    return incomplete(exhausted.getMessage());
+                }
             }
         }
         layout.checkTime();
         return report();
     }
 
+    private String incomplete(String reason) {
+        return error("connected " + machines.size() + "/" + count + " factories, " + reason);
+    }
+
     private boolean placeFactory(List<Tile> candidates) {
         int tries = 0;
+        // 按满载产量预留共用成品带，避免分摊目标低于实际进料能力时超订。
+        var output = new PlannerLanes.Cargo(product, layout.destination, Math.min(recipe.outputPerSec(), beltRate));
+        // 单原料产线优先沿首台工厂的出货侧排开。保留同组内的原选址顺序及未对齐的候选。
+        if (needs.size() == 1 && !machines.isEmpty()) {
+            var first = machines.get(0).plan;
+            boolean horizontal = Math.abs(first.x - layout.destination.x) >= Math.abs(first.y - layout.destination.y);
+            candidates = candidates.stream().sorted(Comparator.comparing(
+                t -> horizontal ? t.x != first.x : t.y != first.y)).toList();
+        }
         for (Tile t : candidates) {
             int mark = layout.plans.size(), n = feeds.size();
             BuildPlan p = new BuildPlan(t.x, t.y, 0, factory);
-            if (!layout.connect(p, layout.destination)) continue;
+            if (!layout.connect(p, output)) continue;
             double capacity = supply(p);
             if (capacity >= target / count) {
                 machines.add(new Machine(p, target / count, capacity));
@@ -143,16 +162,22 @@ public final class ProductionPlanner {
             Item item = entry.getKey();
             double needed = entry.getValue() / count, supplied = 0;
             while (supplied < needed) {
-                if (feeds.size() >= 24) return 0;
+                if (feeds.size() >= 24) {
+                    shortage = "drill limit while supplying " + item.name;
+                    return 0;
+                }
                 PlannerSites.Mine chosen = null;
                 for (var m : sites.ranked(item, sink, needed - supplied)) {
                     BuildPlan p = new BuildPlan(m.tile().x, m.tile().y, 0, m.drill());
-                    if (layout.connect(p, sink)) {
+                    if (layout.connect(p, new PlannerLanes.Cargo(item, sink, Math.min(m.rate(), beltRate)))) {
                         chosen = m;
                         break;
                     }
                 }
-                if (chosen == null) return 0;
+                if (chosen == null) {
+                    shortage = "no further isolated " + item.name + " supply, connected " + supplied + " of " + needed + "/s";
+                    return 0;
+                }
                 feeds.add(new Feed(item, chosen, sink));
                 supplied += Math.min(chosen.rate(), beltRate);
             }
@@ -170,7 +195,7 @@ public final class ProductionPlanner {
         }
         // 与 batch_build 共享最终放置、相邻带、资源倍率和库存语义。永不转发调用者的执行参数。
         JsonReader reader = new JsonReader();
-        boolean merge = field != null && field.requiresMerge();
+        boolean merge = layout.lanes.requiresMerge();
         JsonValue preview = reader.parse(BuildTools.previewLayout(reader.parse("{\"allow_merge\":" + merge + ",\"plans\":" + plans + "}")));
         JsonValue missing = preview.get("missing_cost");
         if (missing == null) return error(preview.getString("error", "batch validation failed"));
@@ -186,7 +211,7 @@ public final class ProductionPlanner {
             supply.merge(f.item, Math.min(m.rate(), beltRate), Double::sum);
             drills.add("{\"block\":" + quote(m.drill().name) + ",\"x\":" + m.tile().x + ",\"y\":" + m.tile().y
                 + ",\"item\":" + quote(f.item.name) + ",\"ore_tiles\":" + m.count() + ",\"items_per_sec\":" + m.rate()
-                + (field == null ? "" : ",\"lane\":" + field.lane(m.tile()))
+                + (field == null ? "" : ",\"lane\":" + layout.lanes.lane(m.tile()))
                 + ",\"to_x\":" + f.sink.x + ",\"to_y\":" + f.sink.y + "}");
         }
         for (Machine m : machines) {
