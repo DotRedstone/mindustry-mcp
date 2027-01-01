@@ -329,12 +329,12 @@ public final class DrillPacking {
             }
             placements.add("{" + xy + ",\"ore_tiles\":" + p.total + ",\"patch_ore_tiles\":" + p.inside
                 + ",\"est_items_per_sec\":" + round2(p.total * rate) + ",\"exit_tiles\":" + exits + "}");
-            if (autoBuild) queue.add(new BuildPlan(x, y, 0, drill));
+            queue.add(new BuildPlan(x, y, 0, drill));
         }
+        var errors = BuildSafety.check(queue, false);
+        if (!errors.isEmpty()) return "{\"ok\":false,\"queued\":0,\"errors\":" + strArray(errors) + "}";
         if (autoBuild) {
             if (player.dead() || !player.unit().canBuild()) return error("no active builder");
-            var errors = BuildSafety.check(queue, false);
-            if (!errors.isEmpty()) return "{\"ok\":false,\"queued\":0,\"errors\":" + strArray(errors) + "}";
             for (BuildPlan plan : queue) player.unit().addBuild(plan);
         }
         int area = footprint.length * best.chosen.size();
@@ -350,7 +350,7 @@ public final class DrillPacking {
             + ",\"uncovered_ore_tiles\":" + (patch - best.covered)
             + ",\"coverage_pct\":" + (patch == 0 ? 0 : round2(100d * best.covered / patch))
             + ",\"total_est_items_per_sec\":" + round2(best.total * rate)
-            + ",\"auto_built\":" + !queue.isEmpty() + ",\"queued\":" + queue.size() + ",\"dry_run\":" + !autoBuild
+            + ",\"auto_built\":" + (autoBuild && !queue.isEmpty()) + ",\"queued\":" + (autoBuild ? queue.size() : 0) + ",\"dry_run\":" + !autoBuild
             + ",\"placements\":" + placements + ",\"plans\":" + plans + "}";
     }
 

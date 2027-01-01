@@ -12,6 +12,7 @@ import mindustry.world.Build;
 import mindustry.world.Tile;
 import mindustry.world.blocks.distribution.Conveyor;
 import mindustry.world.blocks.distribution.ItemBridge;
+import mindustry.world.blocks.production.GenericCrafter;
 
 import java.util.*;
 
@@ -135,10 +136,13 @@ public final class ConveyorRouter {
             if (cur.cost != costs[cur.tile.array()]) continue;
             if (destination(cur.tile)) return cur;
             visited++;
+            // 贴近收料厂的空格只能作为最后一格，横向经过会接走该厂的成品。
+            boolean intake = cur.tile.build == null && besideFactory(cur.tile);
             for (int dir = 0; dir < 4; dir++) {
+                if (intake && (cur.tile.nearby(dir) == null || !destination(cur.tile.nearby(dir)))) continue;
                 if (cur.tile == start && start.build != null && dir != start.build.rotation) continue;
                 int turn = cur.dir != -1 && dir != cur.dir ? 1 : 0;
-                if (allowBridges && cur.bridge == null && !cur.crossed) {
+                if (!intake && allowBridges && cur.bridge == null && !cur.crossed) {
                     offerBridges(cur, dir, turn, bridged, queue);
                 }
                 Tile next = cur.tile.nearby(dir);
@@ -166,6 +170,15 @@ public final class ConveyorRouter {
             }
         }
         return null;
+    }
+
+    private boolean besideFactory(Tile t) {
+        if (!(target.block() instanceof GenericCrafter factory) || factory.outputItems == null) return false;
+        for (int d = 0; d < 4; d++) {
+            Tile n = t.nearby(d);
+            if (n != null && destination(n)) return true;
+        }
+        return false;
     }
 
     private boolean freeBelt(Tile next, int dir) {

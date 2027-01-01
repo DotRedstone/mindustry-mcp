@@ -93,14 +93,16 @@ public final class FlowAnalysis {
                 if (c != null && (c.transport() || c.producer() || unsupported(c.block()))) cells.add(c);
             }
         }
-        // 先从有物品线索的建筑展开，空带只补未覆盖的连通段。
+        // 先追生产端。若先从已经堵在入口的成品起步，状态去重会掩盖它来自同一工厂的路径。
+        for (Cell c : cells) {
+            if (c.producer()) seed(c, null, "producer");
+        }
         for (Cell c : cells) {
             if (seen.size() == maxNodes && !reached.contains(c)) {
                 report.truncated = true;
                 return;
             }
-            if (c.producer()) seed(c, null, "producer");
-            else if (!c.items().isEmpty()) seed(c, null, "inventory");
+            if (!c.producer() && !c.items().isEmpty()) seed(c, null, "inventory");
             if (c.transport()) inferInputs(c, null, true);
             if (c.bridge()) {
                 for (Cell from : layout.incoming(c)) {
@@ -232,6 +234,10 @@ public final class FlowAnalysis {
             if (previous != null && previous.block().instantTransfer) reason = "instant_chain";
         }
         if (reason != null) {
+            if (reason.equals("wrong_item") && to.block() instanceof GenericCrafter
+                && active.contains(new State(to, -1, s.item))) {
+                issue(s, "factory_feedback", "possible", ",\"factory\":" + pos(to));
+            }
             if (confidence.equals("known") || reason.equals("instant_chain")) {
                 issue(s, reason.equals("head_on") ? "head_on" : reason.equals("instant_chain") ? reason : "dead_end",
                     confidence, ",\"dir\":" + dir + ",\"reason\":" + quote(reason));
@@ -251,9 +257,7 @@ public final class FlowAnalysis {
         if (to == null) return "no_receiver";
         Block b = to.block();
         if (b instanceof Conveyor) {
-            if ((to.rotation() + 2) % 4 == dir) return from.block() instanceof Conveyor ? "head_on" : "reverse";
-            if (b instanceof ArmoredConveyor && !(from.block() instanceof Conveyor) && to.rotation() != dir)
-                return "armored_side";
+            return beltRejection(from, to, dir);
         } else if (to.bridge()) {
             Cell target = layout.target(to);
             if (target == null || direction(to, target) == (dir + 2) % 4) return "bridge_input";

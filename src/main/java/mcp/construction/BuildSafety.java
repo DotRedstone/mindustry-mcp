@@ -1,5 +1,6 @@
 package mcp.construction;
 
+import mcp.logistics.BeltIsolation;
 import arc.util.serialization.JsonValue;
 import mindustry.entities.units.BuildPlan;
 import mindustry.gen.Unit;
@@ -68,6 +69,10 @@ public final class BuildSafety {
             if (count > 1 && !allowMerge) {
                 errors.add("multiple belt inputs at (" + t.x + "," + t.y + "), set allow_merge for intentional merges");
             }
+        }
+        if (errors.isEmpty()) {
+            String conflict = BeltIsolation.check(plans, layout);
+            if (conflict != null) errors.add(conflict);
         }
         return errors;
     }

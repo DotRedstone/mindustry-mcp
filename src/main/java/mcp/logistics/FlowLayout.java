@@ -1,13 +1,16 @@
 package mcp.logistics;
 
 import mcp.construction.BuildSafety;
+import mcp.mining.DrillOre;
 
 import arc.math.geom.Point2;
 import arc.util.serialization.JsonValue;
 import mindustry.content.Blocks;
+import mindustry.entities.units.BuildPlan;
 import mindustry.gen.Building;
 import mindustry.type.Item;
 import mindustry.world.Block;
+import mindustry.world.Tile;
 import mindustry.world.blocks.distribution.*;
 import mindustry.world.blocks.production.*;
 import mindustry.world.blocks.sandbox.ItemSource;
@@ -38,8 +41,12 @@ final class FlowLayout {
                 for (var stack : c.outputItems) items.add(stack.item);
             } else if (block instanceof Separator s) {
                 for (var stack : s.results) items.add(stack.item);
-            } else if (live instanceof Drill.DrillBuild d && d.dominantItem != null) {
-                items.add(d.dominantItem);
+            } else if (block instanceof Drill drill) {
+                if (live instanceof Drill.DrillBuild d && d.dominantItem != null) items.add(d.dominantItem);
+                else {
+                    var ore = DrillOre.scan(drill, world.tile(x, y));
+                    if (ore != null) items.add(ore.item());
+                }
             } else if (block instanceof ItemSource || block instanceof Unloader) {
                 if (config != null) items.add(config);
             } else if (transport() && !directed() && live != null && live.items != null) {
@@ -51,6 +58,24 @@ final class FlowLayout {
 
     private final Map<Integer, Cell> overlay = new HashMap<>();
     private final Map<Building, Cell> existing = new IdentityHashMap<>();
+
+    // 施工预检已经按占地展开了队列和新计划；一个多格建筑只构造一个料源。
+    static FlowLayout planned(Map<Tile, BuildPlan> footprint) {
+        var result = new FlowLayout(null);
+        var cells = new IdentityHashMap<BuildPlan, Cell>();
+        footprint.forEach((tile, plan) -> result.overlay.put(tile.pos(), plan.breaking ? null :
+            cells.computeIfAbsent(plan, p -> new Cell(p.x, p.y, p.block, p.rotation, null,
+                p.config instanceof Item item ? item : null, -1))));
+        return result;
+    }
+
+    // dir 是物品从来源进入带子的方向。这里只判几何关系，忽略瞬时满带状态。
+    static String beltRejection(Cell from, Cell to, int dir) {
+        if ((to.rotation + 2) % 4 == dir) return from.block instanceof Conveyor ? "head_on" : "reverse";
+        if (to.block instanceof ArmoredConveyor && !(from.block instanceof Conveyor) && to.rotation != dir)
+            return "armored_side";
+        return null;
+    }
 
     FlowLayout(JsonValue plans) {
         if (plans == null) return;
@@ -111,7 +136,7 @@ final class FlowLayout {
         var tile = world.tile(x, y);
         if (tile == null) return null;
         Cell plan = overlay.get(tile.pos());
-        if (plan != null) return plan;
+        if (plan != null || overlay.containsKey(tile.pos())) return plan;
         if (tile.build == null || tile.team() != player.team()) return null;
         return existing.computeIfAbsent(tile.build, b -> new Cell(b.tileX(), b.tileY(), b.block, b.rotation, b,
             b instanceof Sorter.SorterBuild s ? s.sortItem : b instanceof Unloader.UnloaderBuild u ? u.sortItem

@@ -172,10 +172,10 @@ final class ToolCatalog {
             "Validate and queue one plan. Specify either bridge_to (absolute tile) or config_item when applicable.",
             SINGLE_PROPS, "x", "y", "block");
         tools.add("batch_build", BuildTools::batchBuild,
-            "Check placement, cost and belt inputs before queuing. Use allow_merge only for intentional merges. Each plan accepts either bridge_to or config_item.",
+            "Check placement, cost, belt inputs and producer side dumps. Keep input belts off the factory until the final inward step. allow_merge does not override factory feedback or mixed producer outputs. Each plan accepts either bridge_to or config_item.",
             BATCH_PROPS, "plans");
         tools.add("validate_plan", ConstructionTask::validate,
-            "Check placement, costs and first construction batch without queuing. Skips matching buildings.", TASK_PROPS, "plans");
+            "Check placement, costs, producer side dumps and first construction batch without queuing. Skips matching buildings.", TASK_PROPS, "plans");
         tools.add("execute_plan", ConstructionTask::execute,
             "Build in batches and verify each batch. Resubmit original plans to resume. dry_run only previews.", TASK_PROPS, "plans");
         tools.add("inspect_task", ConstructionTask::inspect,
