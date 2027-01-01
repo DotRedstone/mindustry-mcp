@@ -3,10 +3,12 @@ package mcp.defense;
 import arc.math.geom.Geometry;
 import mindustry.ai.Pathfinder;
 import mindustry.game.Team;
+import mindustry.gen.PathTile;
 import mindustry.world.Tile;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 import static mindustry.Vars.world;
 
@@ -24,10 +26,34 @@ final class EnemyFlow {
         var cost = Pathfinder.costTypes.get(type);
         costs = new int[width * height];
         weights = new int[costs.length];
-        Arrays.fill(weights, -1);
         for (int i = 0; i < costs.length; i++) {
             costs[i] = cost.getCost(team.id, PathSnapshot.pack(world.tiles.geti(i)));
         }
+        propagate(targets);
+    }
+
+    /** 复用未受影响的格代价，所有权重从相同目标重新传播。铜墙仍参与传播和斜步判定。 */
+    EnemyFlow(EnemyFlow ground, Team attacker, List<Tile> targets, Set<Tile> walls, Team owner) {
+        if (ground.type != Pathfinder.costGround) throw new IllegalArgumentException("expected ground field");
+        type = Pathfinder.costGround;
+        var cost = Pathfinder.costTypes.get(type);
+        costs = ground.costs.clone();
+        weights = new int[costs.length];
+        for (Tile tile : walls) {
+            int packed = PathSnapshot.copperWall(tile, owner);
+            for (int d = 0; d < 4; d++) {
+                Tile n = tile.nearby(d);
+                if (n == null) continue;
+                if (walls.contains(n)) packed = PathTile.nearSolid(packed, true);
+                else costs[n.array()] = cost.getCost(attacker.id, PathTile.nearSolid(PathSnapshot.pack(n), true));
+            }
+            costs[tile.array()] = cost.getCost(attacker.id, packed);
+        }
+        propagate(targets);
+    }
+
+    private void propagate(List<Tile> targets) {
+        Arrays.fill(weights, -1);
         var frontier = new Frontier();
         for (var t : targets) if (weights[t.array()] < 0) frontier.push(t.array(), 0);
         while (frontier.size > 0) {
