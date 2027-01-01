@@ -22,6 +22,8 @@ v160.9 客户端以 `Call.requestItem` 取货，核对单位同种货物增加�
 
 ## 状态和接入
 
+任务中止后，若仍有载货或请求尚在等待反馈，`cargo_protected` 为真，采矿模块暂不接管。检查并处理剩余货物。原机体空载且等待期结束后解除保护。
+
 `ok` 表示命令是否被接受，失败返回 `error`。预览返回 `phase: "preview"`，`active` 反映现有任务。实际任务从 `to_core`、`withdrawing`、`to_target`、`depositing` 循环推进，最终为 `completed`、`failed` 或 `stopped`，重置后为 `idle`。查看 `paused`、`delivered`、`remaining`、活动期间的 `confirmed_cargo`，以及受阻或失败时的 `reason` 和 `rechecks`。玩家、单位、阵营、核心或目标身份变化时终止，不自动改选。
 
 1. 在游戏主线程持有一个 `new AutoSupply()`。工具传入 `command(JsonValue)`，状态汇总调用 `status()`，两者均返回 JSON 字符串。

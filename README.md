@@ -65,7 +65,7 @@ mcp.yourdomain.com {
 }
 ```
 
-## 已内置 MCP 工具（27 个）
+## 已内置 MCP 工具（32 个）
 
 | 分类 | 工具名 | 作用 |
 | :--- | :--- | :--- |
@@ -76,7 +76,8 @@ mcp.yourdomain.com {
 | 规划与验收 | `plan_production` / `sample_production` | [从矿区规划产线](docs/planner.md)、[持续观察工厂与钻头](docs/sampling.md) |
 | 建造与移动 | `queue_build` / `batch_build` / `queue_deconstruct` / `route_conveyor` / `move_to` | 单格/批量原子校验建造、拆除、自动寻路拉传送带、平滑飞行 |
 | 分段施工 | `validate_plan` / `execute_plan` / `inspect_task` / `cancel_task` | [预览、分批建造、现场复核与续建](docs/construction.md) |
-| 自主行为 | `get_enemies` / `set_auto_target` / `set_auto_mine` / `salvage_ruins` | 敌情、索敌、单位采矿和中立遗迹回收 |
+| 自主调度与防守 | `control_autonomy` / `get_enemies` / `set_guard` / `set_patrol` / `set_auto_target` / `set_auto_retreat` | 暂停、恢复、停止、敌情、驻守、巡逻、追击与撤退 |
+| 自主后勤 | `set_auto_mine` / `supply_items` / `salvage_ruins` | 单位采矿、定点运输与中立遗迹回收 |
 | 互动 | `send_chat` | 游戏内公屏发言 |
 
 ## 本地开发和回归测试
@@ -123,13 +124,27 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 
 ## 自主行为
 
-默认关闭。用 `get_status` 查看 `auto_target`、`auto_mine`、`salvage` 及单位货物。切换地图或断线会清空模式。同一局内重生后恢复索敌和采矿，回收任务随原单位失效。建造和指定移动优先，其次是射程内索敌、遗迹回收和采矿。已开始的拆除按建造任务处理。
+所有模式默认关闭。用 `get_status` 查看 `autonomy` 的当前模式和上次切换、`driver_action` 以及各模块的详细状态。只需下达一次命令，客户端在主线程持续执行。换图、断线或换队时清空自主设置。同局重生会保留驻守、巡逻、索敌、撤退和采矿配置，原单位的运输和回收任务终止。
 
-| 工具 | 参数与范围 |
+[调度优先级](docs/autonomy-control.md)依次为施工、指定移动、暂停、低血撤退、战斗、驻守或巡逻、定点运输、遗迹回收、采矿。高优先级任务占用机体时，低优先级任务等待。持续驻守会阻止后勤任务接管。已经提交的施工计划用 `cancel_task` 单独取消。
+
+| 工具 | 用法 |
 | --- | --- |
-| `get_enemies` | 默认按离本机角色的距离排序。可指定格坐标 `x,y`、格半径 `radius`、`limit`（1–100）及 `include_buildings`。返回格坐标、世界坐标、阵营、血量和空地类型。`spawn_tiles` 是地图刷怪标记。`wave_enemies` 是服务端同步的波次敌人数，`visible_units` 只计当前客户端可见的敌方单位。 |
-| `set_auto_target` | `{"enabled":true}` 只瞄准，另传 `"fire":true` 才开火。采用原版目标筛选和弹道预判，不自动追击或操控自爆武器。 |
-| `set_auto_mine` | `{"enabled":true,"item":"copper"}` 指定矿种。省略 `item` 时优先补充单位默认矿种里库存较低且可采的资源。仅支持能采矿的飞行单位，满载后向核心交货，仓储不足时保留货物。 |
-| `salvage_ruins` | 默认 `action: "preview"`，可指定中心格 `x,y`、`radius`（默认 32，最大 128）和 `limit`（默认 20，最大 64）。`start` 在调用时重新选定一批可回收中立建筑，逐个接近并复核身份，跳过库存非空、无预期收益及未列入白名单的建筑。`stop` 取消剩余任务。已拆除的建筑不会复原，`removed` 只计目标消失，实际收益需核对核心。 |
+| `control_autonomy` | `action` 默认为 `status`。`pause` 暂停并保留设置，`resume` 解除暂停，`stop` 清空自主任务并保留暂停开关、手动移动和建造队列。 |
+| `get_enemies` | 按距离返回客户端可见的敌人格坐标、世界坐标、阵营、血量与空地类型。可选中心格 `x,y`、半径 `radius`、`limit`（1–100）、`include_buildings`。`spawn_tiles` 为刷怪标记，服务端 `wave_enemies` 和本机 `visible_units` 的统计范围不同。 |
+| `set_guard` / `set_patrol` | [驻守与巡逻](docs/guard-patrol.md)共用一条路线。指定守点或 2–16 个巡逻点，切换时替换上一条路线。单独配置索敌和开火。 |
+| `set_auto_target` | [索敌与追击](docs/combat-tactics.md)默认只瞄准。`fire` 和 `chase` 分别授权开火和飞行追击，`standoff` 调整期望射距。 |
+| `set_auto_retreat` | [低血撤退](docs/retreat.md)默认在血量降至 30% 时撤离，达到 80% 后恢复。没有合适维修设施时在核心附近等待，核心本身不提供治疗。 |
+| `set_auto_mine` | [自动采矿](docs/mining.md)可指定矿种 `item` 或核心库存目标 `targets`，省略时优先补充默认可采矿种中库存较低的物品。 |
+| `supply_items` | [定点运输](docs/supply.md)从己方核心向指定工厂或炮台运送限定数量的物品，支持保留核心库存。 |
+| `salvage_ruins` | [回收中立遗迹](docs/salvage.md)按白名单和收益选定一批目标，拆除前再次核对。拆除后无法复原。 |
 
-索敌和采矿各自通过 `{"enabled":false}` 关闭。启用后由客户端主循环执行，无需持续调用 MCP。
+`set_*` 工具使用 `enabled` 开关。运输与回收默认 `preview`，以 `action: "start"` 启动，`status` 查询，`stop` 结束。已发出的物品请求无法撤销。
+
+例如先在地图内指定守点，再单独开启射程内开火。需要飞行追击时再显式加入 `"chase":true`。
+
+```bash
+./scripts/dev.py call set_guard '{"enabled":true,"x":12,"y":16,"radius":10}'
+./scripts/dev.py call set_auto_target '{"enabled":true,"fire":true}'
+./scripts/dev.py call control_autonomy '{"action":"pause"}'
+```
