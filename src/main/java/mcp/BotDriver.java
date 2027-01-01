@@ -29,6 +29,7 @@ public class BotDriver implements ApplicationListener {
 
     void reset() {
         ConstructionTask.reset();
+        ProductionSampler.reset();
         combat.reset();
         miner.reset();
         salvage.stop();
@@ -48,6 +49,7 @@ public class BotDriver implements ApplicationListener {
             return;
         }
 
+        ProductionSampler.tick();
         if (Vars.player.dead()) {
             combat.release();
             miner.pause("respawning");

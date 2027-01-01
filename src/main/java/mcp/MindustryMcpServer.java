@@ -286,6 +286,14 @@ public class MindustryMcpServer implements ApplicationListener {
                          "power_available_per_sec":{"type":"number","minimum":0}}
                         """, "product", "target_per_sec") + ","
                     + toolDef("audit_production", "Audit live efficiency, power status, missing inputs, blocked outputs, and core leaks for all player buildings", "{}") + ","
+                    + toolDef("sample_production", "Observe drills and crafters over game ticks. Start requires x,y. Default status reads the current window. Samples reflect activity and stock, not measured throughput.",
+                        """
+                        {"action":{"type":"string","enum":["start","status","stop"]},
+                         "x":{"type":"integer"},"y":{"type":"integer"},
+                         "radius":{"type":"integer","minimum":0,"maximum":48,"default":12},
+                         "window_ticks":{"type":"integer","minimum":60,"maximum":10800,"default":1800},
+                         "limit":{"type":"integer","minimum":1,"maximum":32,"default":16}}
+                        """) + ","
                     + toolDef("pack_drills", "Phase-aligned max-coverage drill packing solver with exit-tile guarantee, ore coverage %, and estimated items/sec",
                         "{\"item\":{\"type\":\"string\"},\"drill\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"max_drills\":{\"type\":\"integer\"},\"require_exit\":{\"type\":\"boolean\"},\"avoid_core\":{\"type\":\"boolean\"},\"auto_build\":{\"type\":\"boolean\"}}") + ","
                     + toolDef("queue_build", "Validate and queue one plan. Reject opposing belts and queued overlaps. Set allow_merge only for intentional belt merges.",
@@ -298,8 +306,8 @@ public class MindustryMcpServer implements ApplicationListener {
                     + toolDef("cancel_task", "Cancel pending construction for this task. Built structures remain. Pass task_id to guard against stale requests.", TASK_ID_PROPS) + ","
                     + toolDef("queue_deconstruct", "Queue deconstruction of a tile",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
-                    + toolDef("route_conveyor", "Route from a free pickup tile or an existing belt (keeps direction). Target a building to feed it, or an empty tile to end there. Avoid side inputs and queued plans. dry_run previews plans. allow_junctions defaults to true for straight crossings.",
-                        "{\"from_x\":{\"type\":\"integer\"},\"from_y\":{\"type\":\"integer\"},\"to_x\":{\"type\":\"integer\"},\"to_y\":{\"type\":\"integer\"},\"dry_run\":{\"type\":\"boolean\"},\"allow_junctions\":{\"type\":\"boolean\"}}") + ","
+                    + toolDef("route_conveyor", "Route from a free pickup tile or an existing belt (keeps direction). Target a building to feed it, or an empty tile to end there. Avoid side inputs and queued plans. dry_run previews plans. allow_junctions defaults to true for straight crossings. Enable allow_bridges for at most one new pair of item bridges.",
+                        "{\"from_x\":{\"type\":\"integer\"},\"from_y\":{\"type\":\"integer\"},\"to_x\":{\"type\":\"integer\"},\"to_y\":{\"type\":\"integer\"},\"dry_run\":{\"type\":\"boolean\"},\"allow_junctions\":{\"type\":\"boolean\"},\"allow_bridges\":{\"type\":\"boolean\",\"default\":false}}") + ","
                     + toolDef("move_to", "Fly the bot unit smoothly to a tile coordinate",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
                     + toolDef("send_chat", "Send an in-game chat message",
@@ -348,6 +356,7 @@ public class MindustryMcpServer implements ApplicationListener {
             case "get_recipes": return ProductionTools.getRecipes(args);
             case "analyze_capacity": return CapacityAnalysis.analyze(args);
             case "audit_production": return ProductionTools.auditProduction(args);
+            case "sample_production": return ProductionSampler.sample(args);
             case "pack_drills": return ProductionTools.packDrills(args);
             case "queue_build": return BuildTools.queueBuild(args);
             case "batch_build": return BuildTools.batchBuild(args);
