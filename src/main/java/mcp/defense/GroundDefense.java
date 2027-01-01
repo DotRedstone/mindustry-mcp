@@ -16,7 +16,7 @@ import static mindustry.Vars.*;
 
 /** 只读地面防线。预估装弹后的覆盖时固定原路线，施工后应重新审计。 */
 public final class GroundDefense {
-    private static final Set<String> FIELDS = Set.of("action", "x", "y", "radius", "max_turrets", "dry_run");
+    private static final Set<String> FIELDS = Set.of("action", "x", "y", "radius", "max_turrets", "forward", "dry_run");
 
     private GroundDefense() {}
 
@@ -31,6 +31,7 @@ public final class GroundDefense {
                 }
             }
             if (args.has("dry_run") && !args.get("dry_run").isBoolean()) throw new IllegalArgumentException("invalid dry_run");
+            if (args.has("forward") && !args.get("forward").isBoolean()) throw new IllegalArgumentException("invalid forward");
             if (args.has("action") && !args.get("action").isString()) throw new IllegalArgumentException("invalid action");
             String action = args.getString("action", "plan");
             if (!action.equals("audit") && !action.equals("plan")) throw new IllegalArgumentException("expected plan or audit");
@@ -43,7 +44,7 @@ public final class GroundDefense {
             if (args.has("x") != args.has("y")) throw new IllegalArgumentException("expected x and y");
             int x = number(args, "x", core.tileX()), y = number(args, "y", core.tileY());
             if (world.tile(x, y) == null) throw new IllegalArgumentException("invalid center");
-            return run(action, x, y, radius, limit, core.tile).toString(Jformat.plain);
+            return run(action, x, y, radius, limit, core.tile, args.getBoolean("forward", true)).toString(Jformat.plain);
         } catch (IllegalArgumentException e) {
             return base().put("error", e.getMessage()).toString(Jformat.plain);
         }
@@ -75,11 +76,11 @@ public final class GroundDefense {
         return null;
     }
 
-    private static Jval run(String action, int x, int y, int radius, int limit, Tile core) {
+    private static Jval run(String action, int x, int y, int radius, int limit, Tile core, boolean forward) {
         var coverage = new TurretCoverage(x, y, radius);
         var routes = new GroundRoutes(x, y, radius, core, coverage);
         var current = routes.snapshot("current");
-        var result = base().put("action", action).put("x", x).put("y", y).put("radius", radius)
+        var result = base().put("action", action).put("forward", forward).put("x", x).put("y", y).put("radius", radius)
             .put("core", xy(core)).put("drop_zone_radius_tiles", state.rules.dropZoneRadius / tilesize)
             .put("turrets", read(coverage.report())).put("ground_routes", routes.prediction).put("current", current);
         if (!routes.prediction.getBool("ok", false)) return result.put("error", routes.prediction.get("error"));
@@ -90,7 +91,7 @@ public final class GroundDefense {
         if (issue != null) return result.put("error", issue);
         result.put("supply_core", xy(player.unit().closestCore().tile));
         var battery = new GroundBattery(routes, x, y, radius);
-        String problem = battery.choose(result, limit);
+        String problem = battery.choose(result, limit, forward);
         result.put("after_loading", routes.snapshot("after_loading"));
         if (problem != null) return result.put("error", problem);
         var input = newObject().put("plans", result.get("plans"));

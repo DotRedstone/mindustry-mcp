@@ -11,6 +11,7 @@ import mindustry.entities.units.BuildPlan;
 import mindustry.world.Tile;
 import mindustry.world.blocks.defense.turrets.ItemTurret.ItemTurretBuild;
 
+import java.util.BitSet;
 import java.util.List;
 
 import static mindustry.Vars.*;
@@ -76,6 +77,7 @@ public final class GroundDefenseTest {
     // 直接按原版炮台当前射程走一次重算的路线，独立核对首次入射坐标和两种距离。
     private static double firstDistance(JsonValue audit) {
         var routes = new EnemyRoutes(false, null, null).routes;
+        var core = player.bestCore().tile;
         double total = 0;
         int index = 0;
         for (var route : routes) {
@@ -92,7 +94,7 @@ public final class GroundDefenseTest {
                     var first = row.get("first_in_range");
                     check(first.getInt(0) == t.x && first.getInt(1) == t.y
                         && Math.abs(row.getDouble("first_distance_tiles") - distance) < 0.001
-                        && Math.abs(row.getDouble("first_core_distance_tiles") - Math.hypot(t.x - 52, t.y - 52)) < 0.001,
+                        && Math.abs(row.getDouble("first_core_distance_tiles") - Math.hypot(t.x - core.x, t.y - core.y)) < 0.001,
                         "wrong first intercept");
                     found = true;
                     total += distance;
@@ -193,6 +195,8 @@ public final class GroundDefenseTest {
             var r = query(AREA + ",max_turrets:3");
             int missed = r.get("current").getInt("uncovered_routes");
             check(missed == 8 && r.get("after_loading").getInt("uncovered_routes") == 0, "multiple origins");
+            check(query(AREA + ",max_turrets:1").get("after_loading").getInt("uncovered_routes") == 0,
+                "one gun must keep both flanks");
             place(r);
             check(query(AUDIT).get("current").getInt("uncovered_routes") == missed, "unloaded defense");
             load(r);
@@ -202,6 +206,91 @@ public final class GroundDefenseTest {
                 + r.get("plans").size + " first=" + firstDistance(after));
         } finally {
             spawner.getSpawns().remove(other);
+        }
+    }
+
+    private static final String HALL = "x:47,y:48,radius:40";
+
+    private record Result(double first, int covered, int core, int transport) {}
+
+    private static Result measure(JsonValue plan) {
+        check(plan.getInt("x") == 47 && plan.getInt("y") == 48 && plan.getInt("radius") == 40, "zone moved");
+        place(plan);
+        try {
+            var empty = query(HALL + ",action:audit");
+            check(empty.get("current").getInt("uncovered_routes") == 4, "empty corridor guns");
+            load(plan);
+            var audit = query(HALL + ",action:audit");
+            var c = audit.get("current");
+            check(c.getInt("uncovered_routes") == 0 && c.getInt("covered") == plan.get("after_loading").getInt("covered"),
+                "corridor coverage");
+            for (var lane : audit.get("ground_routes").get("routes")) {
+                check(lane.get("current").getInt("covered") >= 24, "grazing corridor coverage");
+            }
+            return new Result(firstDistance(audit), c.getInt("covered"), c.getInt("core_covered"), c.getInt("transport_covered"));
+        } finally {
+            for (var p : plan.get("plans")) world.tile(p.getInt("x"), p.getInt("y")).setAir();
+        }
+    }
+
+    private static void compare(boolean detour) {
+        var legacy = query(HALL + ",max_turrets:1,forward:false");
+        var front = query(HALL + ",max_turrets:1");
+        var explicit = query(HALL + ",max_turrets:1,forward:true");
+        check(!legacy.getBoolean("forward") && front.getBoolean("forward")
+            && front.get("plans").toString().equals(explicit.get("plans").toString()), "forward default");
+        check(legacy.get("current").toString().equals(front.get("current").toString()), "same visits");
+        Result old = measure(legacy), early = measure(front), pair = measure(query(HALL + ",max_turrets:2"));
+        System.out.println("GroundDefenseTest detour=" + detour + " legacy=" + old + " forward=" + early + " pair=" + pair);
+        check(early.first + 15 < old.first && early.covered * 10 >= old.covered * 9, "earlier sustained fire");
+        check(pair.first <= early.first && pair.core == front.get("current").getInt("core_visits")
+            && pair.transport >= old.transport, "rear coverage");
+    }
+
+    private static void corridor() {
+        world.loadGenerator(96, 96, tiles -> {
+            tiles.fill();
+            for (var t : tiles) {
+                t.setFloor(Blocks.stone.asFloor());
+                if (t.y == 24 || t.y == 72) t.setBlock(Blocks.stoneWall);
+            }
+        });
+        world.tile(84, 48).setBlock(Blocks.coreShard, player.team(), 0);
+        for (int x = 55; x < 83; x++) world.tile(x, 49).setBlock(Blocks.conveyor, player.team(), 0);
+        player.bestCore().items.set(Items.copper, 500);
+        var spawn = world.tile(10, 48);
+        var queued = new BuildPlan(27, 44, 0, Blocks.copperWallLarge);
+        var radius = state.rules.dropZoneRadius;
+        try {
+            state.rules.dropZoneRadius = 10 * tilesize;
+            spawner.getSpawns().add(spawn);
+            player.unit().addBuild(queued);
+            compare(false);
+            for (int y = 25; y <= 58; y++) world.tile(38, y).setBlock(Blocks.stoneWall);
+            compare(true);
+            // 防区北界截断绕墙段。相邻编号之间可能隔着多格区外行程。
+            var lanes = new GroundRoutes(47, 17, 40, player.bestCore().tile, new TurretCoverage(47, 17, 40));
+            var path = new EnemyRoutes(false, null, null).routes.get(0).tiles();
+            int split = 0;
+            while (split < path.size() && path.get(split).y <= 57) split++;
+            int back = split;
+            while (back < path.size() && path.get(back).y > 57) back++;
+            check(split >= 6 && back > split && back + 9 <= path.size(), "route must leave and reenter");
+            var splitRun = new BitSet();
+            splitRun.set(split - 3, split + 3);
+            var continuous = new BitSet();
+            continuous.set(split + 3, split + 9);
+            check(lanes.gain(splitRun, true) < lanes.gain(continuous, true), "joined across zone boundary");
+            var graze = new BitSet();
+            graze.set(0);
+            check(lanes.gain(graze, true) < lanes.gain(continuous, true), "single point outranks sustained fire");
+            check(player.unit().plans.size == 1 && player.unit().plans.first() == queued
+                && player.bestCore().items.get(Items.copper) == 500, "reserved plan or stock changed");
+        } finally {
+            player.unit().plans.clear();
+            spawner.getSpawns().remove(spawn);
+            state.rules.dropZoneRadius = radius;
+            player.team().cores().clear();
         }
     }
 
@@ -225,7 +314,8 @@ public final class GroundDefenseTest {
             player.unit().addBuild(new BuildPlan(34, 29, 0, Blocks.copperWallLarge));
             state.rules.dropZoneRadius = 8 * tilesize;
             for (String bad : List.of("x:1", "y:2", "x:-1,y:3", "radius:41", "radius:6.5", "action:start",
-                "max_turrets:13", "radius:16,radius:20", "dry_run:1", "unknown:true")) {
+                "max_turrets:13", "radius:16,radius:20", "dry_run:1", "unknown:true", "forward:1",
+                "forward:null", "forward:\"false\"", "forward:[]", "forward:true,forward:false")) {
                 check(!query(bad).has("current"), bad);
             }
             check(query("x:90,y:10,radius:6").getString("error").equals("no_ground_route_in_zone"), "outside");
@@ -242,7 +332,6 @@ public final class GroundDefenseTest {
             southwest();
             artillery();
             multiple();
-            System.out.println("GroundDefenseTest OK");
         } finally {
             state.rules.onlyDepositCore = onlyCore;
             state.rules.dropZoneRadius = old;
@@ -251,5 +340,7 @@ public final class GroundDefenseTest {
             spawner.getSpawns().remove(spawn);
             player.team().cores().clear();
         }
+        corridor();
+        System.out.println("GroundDefenseTest OK");
     }
 }
