@@ -92,6 +92,6 @@
 [ammo]: https://github.com/Anuken/Mindustry/blob/v160.9/core/src/mindustry/world/blocks/defense/turrets/ItemTurret.java#L187-L189
 [kiln]: https://github.com/Anuken/Mindustry/blob/v160.9/core/src/mindustry/content/Blocks.java#L1105-L1118
 [craft]: https://github.com/Anuken/Mindustry/blob/v160.9/core/src/mindustry/world/blocks/production/GenericCrafter.java#L308-L344
-[planner]: ../../src/main/java/mcp/ConveyorRouter.java
+[planner]: ../../src/main/java/mcp/logistics/ConveyorRouter.java
 [test]: https://www.taptap.cn/moment/479769061878665112
 [turrets]: https://www.taptap.cn/moment/490593050259623734

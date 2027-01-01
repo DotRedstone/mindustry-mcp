@@ -40,4 +40,4 @@
 1. `set_auto_mine` 声明必填布尔值 `enabled`、可选字符串 `item` 和可选整数映射 `targets`。沿用 `configure(JsonValue)` 和 `status()` 返回的 JSON 字符串。
 2. 换图、断线调用 `reset()`。同局重生调用 `respawn()` 释放旧单位，保留配置。恢复后 `update(Unit)` 也会识别单位更换。用 `enabled()` 判断是否启用。
 3. 手动建造、移动、战斗或回收占用单位时调用 `pause(reason)`，本帧跳过采矿。空闲时调用 `update(Unit)`，非空 `Position` 已是世界坐标，无需再次乘格宽。
-4. 在 `ConveyorRouterTest` 初始化原版环境并执行 `reset()` 后调用 `MiningTest.run()`。测试用可控时钟和卸货请求记录器验证选择、交货保护和恢复，不连接游戏服。
+4. 在 `RegressionSuite` 初始化原版环境并执行 `reset()` 后调用 `MiningTest.run()`。测试用可控时钟和卸货请求记录器验证选择、交货保护和恢复，不连接游戏服。

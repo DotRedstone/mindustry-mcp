@@ -32,4 +32,4 @@
 1. 在游戏主线程维护一个无参 `AutoRetreat` 实例。断线、换图调用 `reset()`，同局死亡或重生调用 `respawn()`，后者只清除机体、接管状态和目标。
 2. 手动建造、指定移动优先。无手动任务的每个活跃帧先调用 `Position goal = retreat.update(unit)`，再检查 `retreat.retreating()`。手动任务期间状态保留上次决策。
 3. 接管期间由主控暂停其他自主行为。非空目标直接使用世界坐标，空目标表示等待。未接管时继续索敌、回收、采矿等流程。模块不控制武器、移动、队列或血量，不发出资源消费请求。原版维修设施按自身规则运行。
-4. 在工具分派中调用 `configure`，将 `status()` 的 JSON 对象作为 `get_status.auto_retreat`。离线测试在 `ConveyorRouterTest` 的 `reset()` 后调用 `AutoRetreatTest.run()`。
+4. 在工具分派中调用 `configure`，将 `status()` 的 JSON 对象作为 `get_status.auto_retreat`。离线测试在 `RegressionSuite` 的 `reset()` 后调用 `AutoRetreatTest.run()`。

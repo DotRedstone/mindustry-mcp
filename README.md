@@ -65,21 +65,11 @@ mcp.yourdomain.com {
 }
 ```
 
-## 已内置 MCP 工具（34 个）
+## 模块与工具
 
-| 分类 | 工具名 | 作用 |
-| :--- | :--- | :--- |
-| 联机管理 | `connect` / `disconnect` | 动态连入或退出任意 Mindustry `v160.9` 服务器 |
-| 态势感知 | `get_status` / `find_ores` / `inspect_region` | 读取波次、库存、电网、矿脉聚簇与区域 ASCII 地图 |
-| 量化工程 | `get_recipes` / `analyze_capacity` / `audit_production` / `pack_drills` | 配方速率、[供需配比与瓶颈](docs/capacity.md)、实时开工率与漏料、钻头布局 |
-| 物流诊断 | `analyze_logistics` / `trace_item_flow` | [检查区域物流、预览计划并追踪物品](docs/flow.md) |
-| 规划与验收 | `plan_production` / `sample_production` | [从矿区规划产线](docs/planner.md)、[持续观察工厂与钻头](docs/sampling.md) |
-| 建造与移动 | `queue_build` / `batch_build` / `queue_deconstruct` / `route_conveyor` / `move_to` | 单格/批量原子校验建造、拆除、自动寻路拉传送带、平滑飞行 |
-| 分段施工 | `validate_plan` / `execute_plan` / `inspect_task` / `cancel_task` | [预览、分批建造、现场复核与续建](docs/construction.md) |
-| 寻路与海岸防线 | `predict_enemy_routes` / `plan_coastal_defense` | [审计对舰和对空覆盖、预览阵地与首批补给](docs/coastal-defense.md) |
-| 自主调度与防守 | `control_autonomy` / `get_enemies` / `set_guard` / `set_patrol` / `set_auto_target` / `set_auto_retreat` | 暂停、恢复、停止、敌情、驻守、巡逻、追击与撤退 |
-| 自主后勤 | `set_auto_mine` / `supply_items` / `salvage_ruins` | 单位采矿、定点运输与中立遗迹回收 |
-| 互动 | `send_chat` | 游戏内公屏发言 |
+[模块导航](docs/architecture.md)按职责列出 34 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，八个业务包分别处理地图、采矿、物流、生产、施工、防御、战斗和机体调度。
+
+入口类仍为 `mcp.MindustryMcpServer`。外部打包脚本需像 [setup.sh](scripts/setup.sh) 一样递归编译 `src/main/java` 下的 Java 文件，仅匹配 `src/main/java/mcp/*.java` 会漏掉业务包。
 
 ## 本地开发和回归测试
 
@@ -91,7 +81,7 @@ mcp.yourdomain.com {
 DEV_BOT_NAME=DevBot ./scripts/dev.py run
 ```
 
-`test.sh` 在临时目录编译并生成固定测试地图，覆盖物流、产能、产线规划、分批施工、采样和自主行为。`test-mcp.py` 使用 Python 3 标准库启动独立的回环 HTTP 实例，检查工具声明和调用。两者都不连接游戏服。
+`test.sh` 在临时目录编译并生成固定测试地图，由 [RegressionSuite](src/test/java/mcp/RegressionSuite.java) 统一运行各模块测试，覆盖物流、采矿、产线规划、分批施工、采样、敌军寻路、岸防和自主行为。`test-mcp.py` 使用 Python 3 标准库启动独立的回环 HTTP 实例，检查工具声明和调用。两者都不连接游戏服。
 
 `dev.py` 需要 Python 3，每次启动重新编译并连接本机游戏服。默认游戏端口 6567，MCP 仅监听回环地址，默认端口 8767。可用 `DEV_GAME_PORT`、`DEV_MCP_PORT` 和 `DEV_MODS` 覆盖端口与模组声明。开发实例使用 `build/dev/` 内的独立配置和随机令牌。停止时退出前台进程，重新运行即可加载源码变更。开发实例与其他玩家共享同一局的建筑和库存。
 

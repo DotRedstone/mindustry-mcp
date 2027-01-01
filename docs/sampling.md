@@ -1,6 +1,6 @@
 # 持续生产采样
 
-`mcp.ProductionSampler` 只读观察己方原版 `DrillBuild` 和 `GenericCrafterBuild` 及其子类。所有调用都在游戏主线程执行。工具分派调用 `sample(JsonValue args)` 并返回 JSON 字符串，游戏逻辑更新后每帧调用 `tick()`，换图和断线时调用 `reset()`。采样独立于单位存活和建造状态。
+`mcp.production.ProductionSampler` 只读观察己方原版 `DrillBuild` 和 `GenericCrafterBuild` 及其子类。所有调用都在游戏主线程执行。工具分派调用 `sample(JsonValue args)` 并返回 JSON 字符串，游戏逻辑更新后每帧调用 `tick()`，换图和断线时调用 `reset()`。采样独立于单位存活和建造状态。
 
 ## 观察一个区域
 
@@ -37,4 +37,4 @@
 
 ## 离线回归
 
-在 `ConveyorRouterTest` 初始化并重置空地图后调用 `ProductionSamplerTest.run()`，用 `./scripts/test.sh` 运行。用例手动推进游戏时间和原版石墨压缩机，覆盖缓存耗尽、堵塞、欠电、暂停、漏采、替换、重置及同尺寸换图。联机同步质量需另行验证。
+在 `RegressionSuite` 初始化并重置空地图后调用 `ProductionSamplerTest.run()`，用 `./scripts/test.sh` 运行。用例手动推进游戏时间和原版石墨压缩机，覆盖缓存耗尽、堵塞、欠电、暂停、漏采、替换、重置及同尺寸换图。联机同步质量需另行验证。

@@ -62,4 +62,4 @@
 
 所有方法在游戏主线程调用。在原版 `Logic` 消费计划前调用 `ConstructionTask.tick()`，换图和断线时调用 `ConstructionTask.reset()`。四个命令接收 `JsonValue`，返回 JSON 字符串。
 
-在 `ConveyorRouterTest` 的空地图重置后调用 `ConstructionTaskTest.run()`。通过 `./scripts/test.sh` 驱动原版单位施工，覆盖分批验收、桥链、物品配置、现场冲突、手工队列、超时、取消、续建、切换单位和换图。离线测试通过分帧改变地图数据模拟配置延迟，无法验证联机同步延迟或服务端对建造请求的处理。
+在 `RegressionSuite` 的空地图重置后调用 `ConstructionTaskTest.run()`。通过 `./scripts/test.sh` 驱动原版单位施工，覆盖分批验收、桥链、物品配置、现场冲突、手工队列、超时、取消、续建、切换单位和换图。离线测试通过分帧改变地图数据模拟配置延迟，无法验证联机同步延迟或服务端对建造请求的处理。
