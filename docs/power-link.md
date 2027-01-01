@@ -1,5 +1,29 @@
 # 前线电网断点与补接
 
+## 按分网查失电
+
+`audit_power` 在对局中只读检查可见、已建成的己方联网建筑。参数均可省略。`limit` 限制返回的分网数（1–32，默认 12），`load_limit` 限制每网的异常负载明细数（1–8，默认 4）。
+
+```json
+{"limit":8,"load_limit":3}
+```
+
+先看全队的 `grids`、`deficit_grids`（当前需求超过发电的分网数）和 `critical_affected`（供电不足的关键负载数）。各网不能互相抵扣缺口。即使全队发电有余，独立电炮也可能失电。`networks` 优先列出关键负载异常的分网，其次是其他断供、低供电和发电不足的分网。`truncated` 表示有分网或负载明细未显示，计数和全队速率仍覆盖全部受查建筑。
+
+| 分网字段 | 含义 |
+| --- | --- |
+| `graph_id`、`anchor`、`members` | 按当前原版电网对象分组。代表坐标优先选发电端、节点、电池，其次选其他建筑。重连后编号可能变化，复查用坐标。 |
+| `isolated`、`nodes_only` | 前者表示仅一座受查建筑，后者表示无发电端、电池和普通用电端。分网审计不逐段验证物理通路。 |
+| `generators`、`batteries`、`consumers` | 各类建筑数量，包含停机建筑。冲击反应堆兼具发电和用电角色。 |
+| `produced_per_sec`、`needed_per_sec`、`deficit_per_sec` | 当前发电、当前请求和储能补偿前的正缺口。全队速率按合计取整。 |
+| `stored`、`capacity` | 已启用电池的存量和总容量，单位为电量。电池可能补足发电缺口，需另查末端。 |
+| `unpowered`、`low_supply`、`requesting_affected` | 启用的普通用电端中，供电比例为零、介于零和 0.999 之间的数量，以及这两类中当前请求大于零的数量。节点和储能比例不作负载判断。 |
+| `critical_affected`、`affected_loads`、`loads_truncated` | 关键负载异常数、异常建筑坐标及明细截断标志。以原版 `turret`、`defense`、`effect` 分类作为关键负载，优先展示。待机端也可能显示失电，`requesting: false` 表示当前没有带载请求。 |
+
+每游戏秒按 60 tick 换算。v160.9 的 `PowerGraph.getPowerProduced()` 和 `getPowerNeeded()` 已乘各建筑的 `Building.delta()`，即 `Time.delta × timeScale()`。速率直接累加 `getPowerProduction()` 和受 `shouldConsumePower` 控制的 `requestedPower(b)`，各乘 `60 × timeScale()`。零帧长也可读取当前状态对应的速率。它们不表示装机上限、实时时钟秒内累计交付量或持续供电保证。查询不会主动刷新配电，刚断线时末端 `status` 可能滞后。
+
+## 选择补接端点
+
 `plan_power_link` 只读检查两座己方建筑。四个整数坐标必填，可指定建筑占地内任一格。起点选发电机、储能建筑或电力节点，终点建议直接选失电的电炮。结果使用建筑锚点坐标。
 
 ```json
@@ -9,7 +33,7 @@
 ## 先查供电
 
 - `ok` 表示完成查询。`same_graph` 比较原版 `power.graph` 对象，`connected` 还要求沿双向 `power.links` 或原版导电邻接找到通路。`source_isolated`、`target_isolated` 表示仅查到端点自身。`audit.links` 列出现有连接，`audit.issues` 提示悬空坐标、单向记录、异网连线或既有线路穿过绝缘体。绝缘检查用于限制新连线，旧线按当前图和连接记录判定。
-- `source`、`target` 分别给出电网编号、节点已用连接数与上限、建筑开关、原始 `status`、电网发电量 `produced`、需求 `needed` 和储电量 `stored`。发电与需求使用原版当前时间步的读数。`supply` 区分无发电且无储能、仅靠储能、发电低于需求和当前发电可覆盖需求。
+- `source`、`target` 分别给出电网编号、节点已用连接数与上限、建筑开关、原始 `status` 和分网供需。`produced`、`needed` 保留原版当前时间步的电量。每秒速率和储能字段与[分网审计](#按分网查失电)同义。`supply` 按速率和存量区分无发电且无储能、仅有储能可用、发电低于需求和当前发电可覆盖需求。
 - 对普通用电端，`delivery` 按 `power.status` 给出 `unpowered`、`low_supply` 或 `full`。纯节点和缓冲储能建筑为 `not_measured`。同网时优先按 `diagnosis` 排查发电、储能和负载，不增加中继。`unverified_path` 表示图相同但通路未核实，应复查同步状态和异常连接。
 
 ## 异网时补接
