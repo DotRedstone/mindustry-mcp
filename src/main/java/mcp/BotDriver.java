@@ -14,6 +14,9 @@ import mindustry.gen.*;
  * while respecting unit.speed() so NetServer anti-cheat never flags movement.
  */
 public class BotDriver implements ApplicationListener {
+    final AutoSalvage salvage = new AutoSalvage();
+    final AutoMiner miner = new AutoMiner();
+    final CombatTools combat = new CombatTools();
     public volatile float targetWorldX = Float.NaN;
     public volatile float targetWorldY = Float.NaN;
     public volatile String lastAction = "idle";
@@ -24,6 +27,14 @@ public class BotDriver implements ApplicationListener {
         this.lastAction = "moving_to(" + tileX + "," + tileY + ")";
     }
 
+    void reset() {
+        combat.reset();
+        miner.reset();
+        salvage.stop();
+        clearMoveTarget();
+        lastAction = "idle";
+    }
+
     public void clearMoveTarget() {
         this.targetWorldX = Float.NaN;
         this.targetWorldY = Float.NaN;
@@ -31,10 +42,20 @@ public class BotDriver implements ApplicationListener {
 
     @Override
     public void update() {
-        if (!Vars.state.isGame() || Vars.player == null) return;
+        if (!Vars.state.isGame() || Vars.player == null) {
+            reset();
+            return;
+        }
+
+        if (Vars.player.dead()) {
+            combat.release();
+            miner.pause("respawning");
+            clearMoveTarget();
+            lastAction = "respawning";
+            return;
+        }
 
         Unit unit = Vars.player.unit();
-        if (unit == null || Vars.player.dead()) return;
 
         // Keep virtual camera locked onto our unit so NetServer syncs nearby entities
         Core.camera.position.set(unit.x, unit.y);
@@ -46,6 +67,10 @@ public class BotDriver implements ApplicationListener {
         float stopDist = 8f;
 
         BuildPlan plan = unit.buildPlan();
+        boolean manual = plan != null || !Float.isNaN(targetWorldX);
+        if (manual) miner.pause("manual");
+        combat.update(unit, manual, miner);
+        boolean automaticMove = false;
         if (plan != null && unit.canBuild()) {
             float px = plan.drawx();
             float py = plan.drawy();
@@ -62,8 +87,31 @@ public class BotDriver implements ApplicationListener {
             destX = targetWorldX;
             destY = targetWorldY;
             stopDist = 8f;
+            lastAction = "moving";
+        } else if (combat.tracking()) {
+            lastAction = Vars.player.shooting ? "firing" : "tracking";
+        } else if (salvage.active()) {
+            miner.pause("salvage");
+            Building ruin = salvage.approach(unit);
+            lastAction = "salvage";
+            if (ruin != null) {
+                automaticMove = true;
+                destX = ruin.x;
+                destY = ruin.y;
+                stopDist = 0f;
+            }
         } else {
+            Position goal = miner.update(unit);
             lastAction = "idle";
+            if (goal != null) {
+                automaticMove = true;
+                destX = goal.getX();
+                destY = goal.getY();
+                stopDist = 0f;
+                lastAction = "auto_mine_travel";
+            } else if (unit.mineTile != null) {
+                lastAction = "mining";
+            }
         }
 
         if (!Float.isNaN(destX) && !Float.isNaN(destY)) {
@@ -72,7 +120,7 @@ public class BotDriver implements ApplicationListener {
             float dist = Mathf.len(dx, dy);
             if (dist <= stopDist) {
                 unit.vel.setZero();
-                if (plan == null) {
+                if (plan == null && !automaticMove) {
                     clearMoveTarget();
                     lastAction = "arrived";
                 }

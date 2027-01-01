@@ -1,9 +1,7 @@
 package mcp;
 
-import arc.math.geom.*;
 import arc.struct.*;
 import arc.util.serialization.*;
-import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.content.*;
 import mindustry.entities.units.*;
 import mindustry.gen.*;
@@ -21,12 +19,12 @@ import mindustry.world.consumers.*;
 import java.util.*;
 
 import static mindustry.Vars.*;
+import static mcp.JsonText.*;
 
 /**
  * Quantitative engineering & telemetry tools for Mindustry v160.9:
  * - get_recipes: exact runtime block rates, power, and costs from Vars.content
  * - audit_production: live drill/crafter/generator efficiency, bottlenecks, and leak detection
- * - batch_build: atomic multi-block dry_run validation, overlap check, and cost audit
  * - pack_drills: greedy max-coverage ore packing solver with throughput estimation
  */
 public final class ProductionTools {
@@ -38,25 +36,36 @@ public final class ProductionTools {
         boolean first = true;
 
         for (Block b : content.blocks()) {
-            boolean interesting = (b instanceof Drill) || (b instanceof GenericCrafter)
+            var part = Logistics.part(b.name);
+            boolean interesting = part != null || (b instanceof Drill) || (b instanceof GenericCrafter)
                 || (b instanceof PowerGenerator) || (b instanceof Conveyor) || (b instanceof PowerNode);
             if (!interesting) continue;
-            if (!f.isEmpty() && !b.name.toLowerCase(Locale.ROOT).contains(f)) continue;
+            if (f.equals("logistics")) {
+                if (part == null) continue;
+            } else if (!f.isEmpty() && !b.name.toLowerCase(Locale.ROOT).contains(f)) continue;
             if (!b.isVisible() && f.isEmpty()) continue;
             // Focus on Serpulo core logistics by default when unfiltered
             if (f.isEmpty() && !isCoreSerpuloBlock(b.name)) continue;
 
             if (!first) sb.append(",");
             first = false;
-            sb.append("{\"name\":").append(q(b.name))
+            sb.append("{\"name\":").append(quote(b.name))
               .append(",\"size\":").append(b.size)
               .append(",\"cost\":{");
             for (int i = 0; i < b.requirements.length; i++) {
                 if (i > 0) sb.append(",");
-                sb.append(q(b.requirements[i].item.name)).append(":").append(b.requirements[i].amount);
+                sb.append(quote(b.requirements[i].item.name)).append(":").append(b.requirements[i].amount);
             }
             sb.append("}");
 
+            if (part != null) {
+                sb.append(",\"routing\":").append(quote(part.rule()))
+                    .append(",\"instant_transfer\":").append(b.instantTransfer);
+                if (!(b instanceof Conveyor)) sb.append(",\"kind\":\"logistics\"");
+                if (b instanceof ItemBridge bridge) sb.append(",\"range_tiles\":").append(bridge.range);
+                if (b instanceof MassDriver driver) sb.append(",\"range_tiles\":").append(driver.range / tilesize);
+                if (b.consPower != null) sb.append(",\"power_needed_per_sec\":").append(round2(b.consPower.usage * 60f));
+            }
             if (b instanceof Drill d) {
                 sb.append(",\"kind\":\"drill\",\"tier\":").append(d.tier)
                   .append(",\"per_tile_items_per_sec\":{");
@@ -67,7 +76,7 @@ public final class ProductionTools {
                         if (!sf) sb.append(",");
                         sf = false;
                         float rate = 60f / d.getDrillTime(it);
-                        sb.append(q(it.name)).append(":").append(round2(rate));
+                        sb.append(quote(it.name)).append(":").append(round2(rate));
                     }
                 }
                 sb.append("}");
@@ -81,17 +90,17 @@ public final class ProductionTools {
                         for (ItemStack is : ci.items) {
                             if (!inf) sb.append(",");
                             inf = false;
-                            sb.append(q(is.item.name)).append(":").append(round2(is.amount / sec));
+                            sb.append(quote(is.item.name)).append(":").append(round2(is.amount / sec));
                         }
                     }
                 }
                 sb.append("},\"outputs_per_sec\":{");
                 if (c.outputItem != null) {
-                    sb.append(q(c.outputItem.item.name)).append(":").append(round2(c.outputItem.amount / sec));
+                    sb.append(quote(c.outputItem.item.name)).append(":").append(round2(c.outputItem.amount / sec));
                 } else if (c.outputItems != null) {
                     for (int i = 0; i < c.outputItems.length; i++) {
                         if (i > 0) sb.append(",");
-                        sb.append(q(c.outputItems[i].item.name)).append(":").append(round2(c.outputItems[i].amount / sec));
+                        sb.append(quote(c.outputItems[i].item.name)).append(":").append(round2(c.outputItems[i].amount / sec));
                     }
                 }
                 sb.append("}");
@@ -125,6 +134,11 @@ public final class ProductionTools {
         for (Building b : Groups.build) {
             if (b.team != player.team()) continue;
 
+            if (b.block instanceof Conveyor && b.front() == null) {
+                Tile end = b.tile.nearby(b.rotation);
+                String destination = end == null ? "outside map" : "(" + end.x + "," + end.y + ")";
+                warnings.add("belt(" + b.tileX() + "," + b.tileY() + ") has no receiver at " + destination);
+            }
             if (b instanceof DrillBuild db) {
                 Drill d = (Drill) db.block;
                 String oreName = db.dominantItem != null ? db.dominantItem.name : "none";
@@ -133,9 +147,9 @@ public final class ProductionTools {
                 boolean touchingCore = isAdjacentToCore(db);
                 if (!fd) drills.append(",");
                 fd = false;
-                drills.append("{\"block\":").append(q(d.name))
+                drills.append("{\"block\":").append(quote(d.name))
                       .append(",\"x\":").append(db.tileX()).append(",\"y\":").append(db.tileY())
-                      .append(",\"ore\":").append(q(oreName))
+                      .append(",\"ore\":").append(quote(oreName))
                       .append(",\"ore_tiles\":").append(db.dominantItems)
                       .append(",\"max_tiles\":").append(d.size * d.size)
                       .append(",\"est_items_per_sec\":").append(round2(estRate))
@@ -165,7 +179,7 @@ public final class ProductionTools {
 
                 if (!fc) crafters.append(",");
                 fc = false;
-                crafters.append("{\"block\":").append(q(c.name))
+                crafters.append("{\"block\":").append(quote(c.name))
                         .append(",\"x\":").append(cb.tileX()).append(",\"y\":").append(cb.tileY())
                         .append(",\"efficiency_pct\":").append(effPct)
                         .append(",\"power_pct\":").append(Math.round(pwrStatus * 100f))
@@ -181,7 +195,7 @@ public final class ProductionTools {
                 float out = g.powerProduction * gb.productionEfficiency * 60f;
                 if (!fg) gens.append(",");
                 fg = false;
-                gens.append("{\"block\":").append(q(g.name))
+                gens.append("{\"block\":").append(quote(g.name))
                     .append(",\"x\":").append(gb.tileX()).append(",\"y\":").append(gb.tileY())
                     .append(",\"efficiency_pct\":").append(effPct)
                     .append(",\"power_out_per_sec\":").append(round2(out)).append("}");
@@ -195,105 +209,6 @@ public final class ProductionTools {
         gens.append("]");
 
         return "{\"drills\":" + drills + ",\"crafters\":" + crafters + ",\"generators\":" + gens + ",\"warnings\":" + strArray(warnings) + "}";
-    }
-
-    public static String batchBuild(JsonValue args) {
-        JsonValue plansArr = args.get("plans");
-        boolean dryRun = args.getBoolean("dry_run", false);
-        if (plansArr == null || !plansArr.isArray()) return "{\"ok\":false,\"error\":\"missing plans array\"}";
-
-        Map<String, Integer> totalCost = new LinkedHashMap<>();
-        Set<Long> occupiedInBatch = new HashSet<>();
-        List<BuildPlan> validPlans = new ArrayList<>();
-        List<String> errors = new ArrayList<>();
-
-        int idx = 0;
-        for (JsonValue p : plansArr) {
-            String bname = p.getString("block", "");
-            int x = p.getInt("x");
-            int y = p.getInt("y");
-            int rot = p.has("rotation") ? p.getInt("rotation", 0) : p.getInt("rot", 0);
-            Block block = content.blocks().find(b -> b.name.equalsIgnoreCase(bname));
-            if (block == null) {
-                errors.add("plan[" + idx + "]: unknown block " + bname);
-                idx++;
-                continue;
-            }
-            if (!Build.validPlace(block, player.team(), x, y, rot)) {
-                errors.add("plan[" + idx + "]: invalid place " + bname + " at (" + x + "," + y + ")");
-                idx++;
-                continue;
-            }
-            // Check overlap against earlier plans in the same batch
-            int offset = -(block.size - 1) / 2;
-            boolean overlap = false;
-            for (int dx = 0; dx < block.size; dx++) {
-                for (int dy = 0; dy < block.size; dy++) {
-                    long key = (((long) (x + offset + dx)) << 32) | ((y + offset + dy) & 0xFFFFFFFFL);
-                    if (occupiedInBatch.contains(key)) overlap = true;
-                }
-            }
-            if (overlap) {
-                errors.add("plan[" + idx + "]: overlaps another plan in batch at (" + x + "," + y + ")");
-                idx++;
-                continue;
-            }
-            for (int dx = 0; dx < block.size; dx++) {
-                for (int dy = 0; dy < block.size; dy++) {
-                    long key = (((long) (x + offset + dx)) << 32) | ((y + offset + dy) & 0xFFFFFFFFL);
-                    occupiedInBatch.add(key);
-                }
-            }
-            Object config = null;
-            if (p.has("bridge_to")) {
-                JsonValue bt = p.get("bridge_to");
-                if (bt != null && bt.isArray() && bt.size >= 2) {
-                    int tx = bt.getInt(0);
-                    int ty = bt.getInt(1);
-                    config = new Point2(tx - x, ty - y);
-                }
-            } else if (p.has("config_item")) {
-                String itemName = p.getString("config_item", "");
-                if (!itemName.isBlank()) {
-                    config = content.items().find(i -> i.name.equalsIgnoreCase(itemName.trim()));
-                }
-            }
-            for (ItemStack req : block.requirements) {
-                totalCost.merge(req.item.name, req.amount, Integer::sum);
-            }
-            validPlans.add(config != null ? new BuildPlan(x, y, rot, block, config) : new BuildPlan(x, y, rot, block));
-            idx++;
-        }
-
-        // Check resource sufficiency against Core
-        Map<String, Integer> missingCost = new LinkedHashMap<>();
-        CoreBuild core = player.bestCore();
-        if (core != null && !state.rules.infiniteResources) {
-            for (var e : totalCost.entrySet()) {
-                Item it = content.items().find(i -> i.name.equals(e.getKey()));
-                int have = it != null ? core.items.get(it) : 0;
-                if (have < e.getValue()) {
-                    missingCost.put(e.getKey(), e.getValue() - have);
-                }
-            }
-        }
-
-        boolean allValid = errors.isEmpty();
-        int queued = 0;
-        if (!dryRun && allValid) {
-            Unit u = player.unit();
-            if (u == null || !u.canBuild()) return "{\"ok\":false,\"error\":\"bot unit cannot build\"}";
-            for (BuildPlan bp : validPlans) {
-                u.addBuild(bp);
-                queued++;
-            }
-        }
-
-        return "{\"ok\":" + allValid + ",\"dry_run\":" + dryRun
-            + ",\"valid_count\":" + validPlans.size() + ",\"queued\":" + queued
-            + ",\"total_cost\":" + mapToJson(totalCost)
-            + ",\"missing_cost\":" + mapToJson(missingCost)
-            + ",\"errors\":" + strArray(errors) + "}";
     }
 
     public static String packDrills(JsonValue args) {
@@ -382,22 +297,38 @@ public final class ProductionTools {
 
         float ratePerTile = 60f / drill.getDrillTime(target);
         float totalRate = 0f;
+        int coveredInPatch = 0;
+        List<BuildPlan> plans = new ArrayList<>();
         for (int[] c : bestChosen) {
             totalRate += c[2] * ratePerTile;
-            if (autoBuild && player.unit() != null && player.unit().canBuild()) {
-                player.unit().addBuild(new BuildPlan(c[0], c[1], 0, drill));
+            // 钻头可跨越查询边界。产率按整台计算，覆盖率只统计边界内的空矿格。
+            for (int x = Math.max(minX, c[0] + offset); x <= Math.min(maxX, c[0] + offset + s - 1); x++) {
+                for (int y = Math.max(minY, c[1] + offset); y <= Math.min(maxY, c[1] + offset + s - 1); y++) {
+                    Tile t = world.tile(x, y);
+                    if (t.drop() == target && t.block() == Blocks.air) coveredInPatch++;
+                }
             }
+            if (autoBuild) plans.add(new BuildPlan(c[0], c[1], 0, drill));
+        }
+        if (autoBuild) {
+            if (!state.isGame() || player.dead() || !player.unit().canBuild()) {
+                return "{\"ok\":false,\"error\":\"no active builder\"}";
+            }
+            var errors = BuildSafety.check(plans, false);
+            if (!errors.isEmpty()) return "{\"ok\":false,\"errors\":" + strArray(errors) + "}";
+            for (BuildPlan plan : plans) player.unit().addBuild(plan);
         }
 
-        float coveragePct = patchOreTiles > 0 ? round2(100f * bestCovered / patchOreTiles) : 0f;
-        StringBuilder sb = new StringBuilder("{\"ok\":true,\"item\":").append(q(target.name))
-            .append(",\"drill\":").append(q(drill.name))
+        float coveragePct = patchOreTiles > 0 ? round2(100f * coveredInPatch / patchOreTiles) : 0f;
+        StringBuilder sb = new StringBuilder("{\"ok\":true,\"item\":").append(quote(target.name))
+            .append(",\"drill\":").append(quote(drill.name))
             .append(",\"count\":").append(bestChosen.size())
             .append(",\"patch_ore_tiles\":").append(patchOreTiles)
-            .append(",\"covered_ore_tiles\":").append(bestCovered)
+            .append(",\"covered_ore_tiles\":").append(coveredInPatch)
             .append(",\"coverage_pct\":").append(coveragePct)
             .append(",\"total_est_items_per_sec\":").append(round2(totalRate))
-            .append(",\"auto_built\":").append(autoBuild)
+            .append(",\"auto_built\":").append(!plans.isEmpty())
+            .append(",\"queued\":").append(plans.size())
             .append(",\"placements\":[");
         for (int i = 0; i < bestChosen.size(); i++) {
             int[] c = bestChosen.get(i);
@@ -507,23 +438,4 @@ public final class ProductionTools {
     }
 
     private static float round2(float v) { return Math.round(v * 100f) / 100f; }
-    private static String q(String s) { return "\"" + (s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"")) + "\""; }
-    private static String strArray(List<String> list) {
-        StringBuilder sb = new StringBuilder("[");
-        for (int i = 0; i < list.size(); i++) {
-            if (i > 0) sb.append(",");
-            sb.append(q(list.get(i)));
-        }
-        return sb.append("]").toString();
-    }
-    private static String mapToJson(Map<String, Integer> map) {
-        StringBuilder sb = new StringBuilder("{");
-        boolean f = true;
-        for (var e : map.entrySet()) {
-            if (!f) sb.append(",");
-            f = false;
-            sb.append(q(e.getKey())).append(":").append(e.getValue());
-        }
-        return sb.append("}").toString();
-    }
 }

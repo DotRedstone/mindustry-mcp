@@ -1,0 +1,143 @@
+package mcp;
+
+import arc.util.serialization.JsonValue;
+import mindustry.entities.Predict;
+import mindustry.entities.Units;
+import mindustry.game.Team;
+import mindustry.gen.*;
+
+import java.util.*;
+
+import static mindustry.Vars.*;
+import static mcp.JsonText.quote;
+
+/** 只访问客户端已经同步的实体。查询不改变目标，索敌和武器控制只在游戏主线程执行。 */
+final class CombatTools {
+    private boolean enabled, fire;
+    private Unit owner;
+    private Teamc target;
+
+    private static boolean visible(Teamc entity) {
+        return entity.team() != player.team() && entity.team() != Team.derelict
+            && entity instanceof Healthc hp && hp.isValid() && !entity.inFogTo(player.team());
+    }
+
+    private static String describe(Teamc entity, float x, float y) {
+        boolean unit = entity instanceof Unit;
+        Healthc hp = (Healthc)entity;
+        return "{\"id\":" + entity.id() + ",\"team\":" + quote(entity.team().name)
+            + ",\"kind\":" + quote(unit ? (((Unit)entity).isFlying() ? "air" : "ground") : "building")
+            + ",\"type\":" + quote(unit ? ((Unit)entity).type.name : ((Building)entity).block.name)
+            + ",\"tile_x\":" + entity.tileX() + ",\"tile_y\":" + entity.tileY()
+            + ",\"world_x\":" + entity.x() + ",\"world_y\":" + entity.y()
+            + ",\"distance_tiles\":" + Math.round(entity.dst(x, y) * 10f / tilesize) / 10f
+            + ",\"health\":" + hp.health() + ",\"max_health\":" + hp.maxHealth() + "}";
+    }
+
+    static String enemies(JsonValue args) {
+        if (!state.isGame()) return "{\"ok\":false,\"error\":\"not in game\"}";
+        if (args == null) args = new JsonValue(JsonValue.ValueType.object);
+        if (args.has("x") != args.has("y")) return "{\"ok\":false,\"error\":\"supply both x and y\"}";
+        int limit = args.getInt("limit", 24);
+        int radius = args.getInt("radius", -1);
+        if (limit < 1 || limit > 100 || (args.has("radius") && radius < 0)) {
+            return "{\"ok\":false,\"error\":\"limit must be 1..100 and radius nonnegative\"}";
+        }
+        float x = args.has("x") ? args.getInt("x") * (float)tilesize : player.x;
+        float y = args.has("y") ? args.getInt("y") * (float)tilesize : player.y;
+        List<Teamc> seen = new ArrayList<>();
+        for (Unit u : Groups.unit) if (visible(u)) seen.add(u);
+        int units = seen.size();
+        if (args.getBoolean("include_buildings", false)) {
+            for (Building b : Groups.build) if (visible(b)) seen.add(b);
+        }
+        if (radius >= 0) seen.removeIf(e -> !e.within(x, y, radius * (float)tilesize));
+        seen.sort(Comparator.comparingDouble((Teamc e) -> e.dst2(x, y)).thenComparingInt(Teamc::id));
+        var list = new StringJoiner(",", "[", "]");
+        for (int i = 0; i < Math.min(limit, seen.size()); i++) list.add(describe(seen.get(i), x, y));
+        var markers = new StringJoiner(",", "[", "]");
+        for (var t : spawner.getSpawns()) markers.add("[" + t.x + "," + t.y + "]");
+        return "{\"ok\":true,\"spawn_tiles\":" + markers + ",\"scope\":\"client_visible\",\"wave\":" + state.wave
+            + ",\"tick\":" + state.tick + ",\"wave_enemies\":" + state.enemies
+            + ",\"visible_units\":" + units + ",\"matched\":" + seen.size()
+            + ",\"truncated\":" + (seen.size() > limit) + ",\"tile_size\":" + tilesize
+            + ",\"origin_world\":[" + x + "," + y + "],\"enemies\":" + list + "}";
+    }
+
+    String configure(JsonValue args) {
+        if (args == null || !args.has("enabled") || !args.get("enabled").isBoolean()
+            || (args.has("fire") && !args.get("fire").isBoolean())) {
+            return "{\"ok\":false,\"error\":\"enabled and optional fire must be booleans\"}";
+        }
+        reset();
+        if (args.getBoolean("enabled")) {
+            if (!state.isGame() || player.dead()) return "{\"ok\":false,\"error\":\"no active unit\"}";
+            enabled = true;
+            fire = args.getBoolean("fire", false);
+        }
+        return "{\"ok\":true,\"auto_target\":" + status() + "}";
+    }
+
+    String status() {
+        return "{\"enabled\":" + enabled + ",\"fire\":" + fire
+            + ",\"shooting\":" + (owner != null && owner == player.unit() && player.shooting)
+            + ",\"target\":" + (target != null && visible(target) ? describe(target, player.x, player.y) : "null") + "}";
+    }
+
+    void reset() {
+        enabled = fire = false;
+        release();
+    }
+
+    void release() {
+        if (owner != null && player != null) {
+            player.shooting = false;
+            if (player.unit() == owner) owner.controlWeapons(false);
+        }
+        owner = null;
+        target = null;
+    }
+
+    boolean tracking() {
+        return target != null;
+    }
+
+    void update(Unit u, boolean moving, AutoMiner miner) {
+        if (!enabled) return;
+        if (owner != u) release();
+        var type = u.type;
+        if (moving || u.buildPlan() != null || !state.isPlaying() || state.isEditor()
+            || !type.canAttack || !u.hasWeapons() || u instanceof BlockUnitc
+            || !u.canShoot() || type.weapons.contains(w -> w.bullet.killShooter)) {
+            release();
+            return;
+        }
+        owner = u;
+        // 复用 MobileInput 的候选筛选与提前量计算，避开触屏、摄像机及移动控制。
+        if (Units.invalidateTarget(target, u, u.range()) || !visible(target)
+            || (target instanceof Unit other && !other.checkTarget(type.targetAir, type.targetGround))) {
+            target = Units.closestTarget(u.team, u.x, u.y, u.range(),
+                other -> visible(other) && other.checkTarget(type.targetAir, type.targetGround),
+                b -> type.targetGround && type.targetBuildingsMobile && visible(b));
+        }
+        if (target != null) {
+            miner.pause("combat");
+            if (u.mineTile != null || !control.input.canShoot()) {
+                release();
+                return;
+            }
+            float x = target.x(), y = target.y();
+            if (type.weapons.contains(w -> w.predictTarget)) {
+                var aim = Predict.intercept(u, target, type.weapons.first().bullet);
+                x = aim.x;
+                y = aim.y;
+            }
+            player.mouseX = x;
+            player.mouseY = y;
+            u.aim(x, y, true);
+            if (type.omniMovement && type.faceTarget) u.lookAt(x, y);
+        }
+        player.shooting = fire && target != null;
+        u.controlWeapons(player.shooting);
+    }
+}
