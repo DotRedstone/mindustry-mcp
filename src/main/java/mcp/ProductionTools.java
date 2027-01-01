@@ -212,7 +212,7 @@ public final class ProductionTools {
             String bname = p.getString("block", "");
             int x = p.getInt("x");
             int y = p.getInt("y");
-            int rot = p.getInt("rotation", 0);
+            int rot = p.has("rotation") ? p.getInt("rotation", 0) : p.getInt("rot", 0);
             Block block = content.blocks().find(b -> b.name.equalsIgnoreCase(bname));
             if (block == null) {
                 errors.add("plan[" + idx + "]: unknown block " + bname);

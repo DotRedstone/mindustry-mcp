@@ -17,7 +17,10 @@ import mindustry.net.Net;
 import mindustry.type.*;
 import mindustry.ui.*;
 import mindustry.world.*;
+import mindustry.world.blocks.distribution.Conveyor;
 import mindustry.world.blocks.power.*;
+import mindustry.world.blocks.production.Drill;
+import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.blocks.storage.CoreBlock.*;
 
 import java.io.*;
@@ -175,7 +178,7 @@ public class MindustryMcpServer implements ApplicationListener {
             httpServer = HttpServer.create(new InetSocketAddress(bindHost, mcpPort), 0);
             httpServer.createContext("/mcp", this::handleMcpRequest);
             httpServer.createContext("/health", ex -> {
-                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.2-v160.9\"}");
+                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.3-v160.9\"}");
             });
             httpServer.setExecutor(Executors.newCachedThreadPool());
             httpServer.start();
@@ -237,7 +240,7 @@ public class MindustryMcpServer implements ApplicationListener {
                 String res = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{"
                     + "\"protocolVersion\":\"2025-03-26\","
                     + "\"capabilities\":{\"tools\":{}},"
-                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.2-v160.9\"}"
+                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.3-v160.9\"}"
                     + "}}";
                 sendJson(ex, 200, res);
                 return;
@@ -272,7 +275,7 @@ public class MindustryMcpServer implements ApplicationListener {
                         "{\"plans\":{\"type\":\"array\"},\"dry_run\":{\"type\":\"boolean\"}}") + ","
                     + toolDef("queue_deconstruct", "Queue deconstruction of a tile",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
-                    + toolDef("route_conveyor", "Auto-route and queue a conveyor belt from (from_x,from_y) to (to_x,to_y)",
+                    + toolDef("route_conveyor", "Auto-route and queue a conveyor belt from (from_x,from_y) to (to_x,to_y); avoids existing belts/buildings and auto-places junctions on perpendicular crossings",
                         "{\"from_x\":{\"type\":\"integer\"},\"from_y\":{\"type\":\"integer\"},\"to_x\":{\"type\":\"integer\"},\"to_y\":{\"type\":\"integer\"}}") + ","
                     + toolDef("move_to", "Fly the bot unit smoothly to a tile coordinate",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
@@ -608,54 +611,175 @@ public class MindustryMcpServer implements ApplicationListener {
         int tx = args.getInt("to_x"), ty = args.getInt("to_y");
         Block belt = Blocks.conveyor;
         int w = world.width(), h = world.height();
+        if (sx < 0 || sx >= w || sy < 0 || sy >= h || tx < 0 || tx >= w || ty < 0 || ty >= h) {
+            return "{\"ok\":false,\"error\":\"coordinates out of bounds\"}";
+        }
+        Tile startTile = world.tile(sx, sy);
+        Tile targetTile = world.tile(tx, ty);
+        if (startTile == null || targetTile == null) return "{\"ok\":false,\"error\":\"invalid tile\"}";
+        if (startTile.build != null && !(startTile.build.block instanceof Conveyor)) {
+            return "{\"ok\":false,\"error\":\"start tile occupied by non-conveyor building\"}";
+        }
+        boolean targetIsOccupied = targetTile.build != null;
+
         int[] dx = {1, 0, -1, 0};
         int[] dy = {0, 1, 0, -1};
+        int[][] dist = new int[w][h];
         int[][] prev = new int[w][h];
+        for (int[] row : dist) Arrays.fill(row, Integer.MAX_VALUE);
         for (int[] row : prev) Arrays.fill(row, -1);
-        ArrayDeque<Integer> q = new ArrayDeque<>();
+
+        // Dijkstra state: {cost, idx, incomingDir}
+        PriorityQueue<int[]> pq = new PriorityQueue<>(Comparator.comparingInt(a -> a[0]));
         int start = sx + sy * w;
+        dist[sx][sy] = 0;
         prev[sx][sy] = start;
-        q.add(start);
+        pq.add(new int[]{0, start, -1});
+
         int reached = -1;
-        int limit = 20000, visited = 0;
-        while (!q.isEmpty() && visited++ < limit) {
-            int cur = q.poll();
+        int limit = 80000, visited = 0;
+        while (!pq.isEmpty() && visited++ < limit) {
+            int[] top = pq.poll();
+            int cost = top[0], cur = top[1], inDir = top[2];
             int x = cur % w, y = cur / w;
-            if (Math.abs(x - tx) + Math.abs(y - ty) == 1) {
-                reached = cur;
-                break;
+            if (cost > dist[x][y]) continue;
+            if (targetIsOccupied) {
+                if (Math.abs(x - tx) + Math.abs(y - ty) == 1 || (x == tx && y == ty)) {
+                    reached = cur;
+                    break;
+                }
+            } else {
+                if (x == tx && y == ty) {
+                    reached = cur;
+                    break;
+                }
             }
+
             for (int d = 0; d < 4; d++) {
                 int nx = x + dx[d], ny = y + dy[d];
-                if (nx < 0 || nx >= w || ny < 0 || ny >= h || prev[nx][ny] != -1) continue;
+                if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
                 Tile nt = world.tile(nx, ny);
-                if (nt == null || (nx == tx && ny == ty)) continue;
-                if (Build.validPlace(belt, player.team(), nx, ny, d)) {
-                    prev[nx][ny] = cur;
-                    q.add(nx + ny * w);
+                if (nt == null) continue;
+                int turnPen = (inDir != -1 && d != inDir) ? 1 : 0;
+
+                // Case 1: Empty buildable tile
+                if (nt.build == null) {
+                    if (targetIsOccupied && nx == tx && ny == ty) continue;
+                    if (Build.validPlace(belt, player.team(), nx, ny, d)) {
+                        int hugPen = 0;
+                        if (Math.abs(nx - sx) + Math.abs(ny - sy) > 1 && Math.abs(nx - tx) + Math.abs(ny - ty) > 1) {
+                            for (int ad = 0; ad < 4; ad++) {
+                                Tile adj = world.tile(nx + dx[ad], ny + dy[ad]);
+                                if (adj != null && adj.build != null
+                                    && (adj.build.block instanceof Drill || adj.build.block instanceof GenericCrafter)) {
+                                    hugPen = 6;
+                                    break;
+                                }
+                            }
+                        }
+                        int nc = cost + 1 + turnPen + hugPen;
+                        if (nc < dist[nx][ny]) {
+                            dist[nx][ny] = nc;
+                            prev[nx][ny] = cur;
+                            pq.add(new int[]{nc, nx + ny * w, d});
+                        }
+                    }
+                    continue;
+                }
+
+                // Case 2: Perpendicular crossing over 1..2 existing Conveyor tiles -> auto-place Junction(s)
+                if (nt.build.block instanceof Conveyor && (nt.build.rotation % 2) != (d % 2)) {
+                    for (int k = 1; k <= 2; k++) {
+                        int cx = x + dx[d] * k, cy = y + dy[d] * k;
+                        if (cx < 0 || cx >= w || cy < 0 || cy >= h) break;
+                        Tile ct = world.tile(cx, cy);
+                        if (ct == null || ct.build == null || !(ct.build.block instanceof Conveyor)
+                            || (ct.build.rotation % 2) == (d % 2)
+                            || !Build.validPlace(Blocks.junction, player.team(), cx, cy, 0)) {
+                            break;
+                        }
+                        int ax = x + dx[d] * (k + 1), ay = y + dy[d] * (k + 1);
+                        if (ax < 0 || ax >= w || ay < 0 || ay >= h) break;
+                        Tile at = world.tile(ax, ay);
+                        if (at == null) break;
+                        boolean landIsTarget = (ax == tx && ay == ty);
+                        if ((at.build == null && Build.validPlace(belt, player.team(), ax, ay, d)) || (targetIsOccupied && landIsTarget)) {
+                            int nc = cost + 25 * k + 1 + turnPen;
+                            if (nc < dist[ax][ay]) {
+                                dist[ax][ay] = nc;
+                                prev[ax][ay] = cur;
+                                pq.add(new int[]{nc, ax + ay * w, d});
+                            }
+                            break;
+                        }
+                    }
                 }
             }
         }
         if (reached == -1) return "{\"ok\":false,\"error\":\"no path found\"}";
-        List<int[]> path = new ArrayList<>();
+
+        List<int[]> waypoints = new ArrayList<>();
         int cur = reached;
         while (true) {
             int x = cur % w, y = cur / w;
-            path.add(new int[]{x, y});
+            waypoints.add(new int[]{x, y});
             if (cur == start) break;
             cur = prev[x][y];
         }
-        Collections.reverse(path);
+        Collections.reverse(waypoints);
+
         Unit u = player.unit();
         if (u == null || !u.canBuild()) return "{\"ok\":false,\"error\":\"unit cannot build\"}";
-        for (int i = 0; i < path.size(); i++) {
-            int x = path.get(i)[0], y = path.get(i)[1];
-            int nx = (i + 1 < path.size()) ? path.get(i + 1)[0] : tx;
-            int ny = (i + 1 < path.size()) ? path.get(i + 1)[1] : ty;
-            int rot = nx > x ? 0 : ny > y ? 1 : nx < x ? 2 : 3;
+
+        int builtCount = 0;
+        int junctionCount = 0;
+        for (int i = 0; i < waypoints.size(); i++) {
+            int x = waypoints.get(i)[0], y = waypoints.get(i)[1];
+            boolean isLast = (i + 1 >= waypoints.size());
+            if (targetIsOccupied && x == tx && y == ty) break;
+
+            int nx, ny;
+            if (!isLast) {
+                nx = waypoints.get(i + 1)[0];
+                ny = waypoints.get(i + 1)[1];
+            } else if (targetIsOccupied) {
+                nx = tx; ny = ty;
+            } else {
+                // Empty target tile: orient into adjacent team Core if present, else continue arrival dir
+                int coreDir = -1;
+                for (int d = 0; d < 4; d++) {
+                    Tile adj = world.tile(x + dx[d], y + dy[d]);
+                    if (adj != null && adj.build instanceof CoreBuild && adj.build.team == player.team()) {
+                        coreDir = d; break;
+                    }
+                }
+                if (coreDir != -1) {
+                    nx = x + dx[coreDir]; ny = y + dy[coreDir];
+                } else if (i > 0) {
+                    int px = waypoints.get(i - 1)[0], py = waypoints.get(i - 1)[1];
+                    nx = x + Integer.signum(x - px); ny = y + Integer.signum(y - py);
+                } else {
+                    nx = x + 1; ny = y;
+                }
+            }
+
+            int stepX = Integer.signum(nx - x), stepY = Integer.signum(ny - y);
+            int rot = stepX > 0 ? 0 : stepY > 0 ? 1 : stepX < 0 ? 2 : 3;
             u.addBuild(new BuildPlan(x, y, rot, belt));
+            builtCount++;
+
+            if (!isLast) {
+                int gap = Math.abs(nx - x) + Math.abs(ny - y);
+                for (int k = 1; k < gap; k++) {
+                    int jx = x + stepX * k, jy = y + stepY * k;
+                    u.addBuild(new BuildPlan(jx, jy, 0, Blocks.junction));
+                    junctionCount++;
+                    builtCount++;
+                }
+            }
         }
-        return "{\"ok\":true,\"length\":" + path.size() + ",\"start\":[" + sx + "," + sy + "],\"end\":[" + tx + "," + ty + "]}";
+        return "{\"ok\":true,\"length\":" + builtCount + ",\"junctions\":" + junctionCount
+            + ",\"start\":[" + sx + "," + sy + "],\"end\":[" + tx + "," + ty + "]}";
     }
 
     private static String toolDef(String name, String desc, String propsJson) {
