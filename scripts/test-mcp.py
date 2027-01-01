@@ -112,7 +112,9 @@ def verify(port, token):
     field = schemas["plan_production"]
     check(set(field["required"]) == {"product", "x", "y"}, field)
     check("coal" in field["properties"]["product"]["enum"] and field["properties"]["max_drills"]["default"] == 24, field)
-    check("dry_run" in schemas["pack_drills"]["properties"], "packing preview")
+    packing = schemas["pack_drills"]["properties"]
+    check("dry_run" in packing and packing["require_exit"]["default"] is True
+          and packing["auto_build"]["default"] is False, "packing preview")
     check(not call("pack_drills", {"auto_build": True, "dry_run": True})["ok"], "packing while disconnected")
     check(call("audit_production", {})["ore_patches"] == [], "no ore patches in standby")
     capacity = schemas["analyze_capacity"]

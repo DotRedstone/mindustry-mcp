@@ -137,7 +137,7 @@ final class ToolCatalog {
 
     private static void mining(ToolRegistry.Builder tools) {
         tools.add("pack_drills", DrillPacking::pack,
-            "Pack drill sites, including edge tiles. Check uncovered_ore_tiles and limit_reached. Does not build belts. Prefer plan_production without target_per_sec for routed field extraction.",
+            "Prefer paired rows of fully productive drills with open exits. Add at most two partial drills, each at least half productive and near an outlet. Check full_drills, partial_drills, efficiency_pct, coverage_pct and stop_reason. Does not build belts. Use plan_production without target_per_sec for routed extraction.",
             """
             {"item":{"type":"string"},"drill":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":0,"maximum":35,"default":18},
