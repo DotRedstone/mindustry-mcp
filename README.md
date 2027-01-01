@@ -108,10 +108,10 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 ### 从目标产量到现场验收
 
 1. 用 `analyze_capacity` 估算目标需求。已知供料时传入每秒速率。未知供给不参与限速。
-2. 用 `plan_production` 指定选区中心、产品与每秒目标。支持铜、铅、石墨、硅和钢化玻璃。它只在空地规划，不改旧线或铺电网。检查 `batch_ready`、`executable` 及外部供电和收料条件。
+2. 用 `plan_production` 指定选区中心和产品。开发矿区时省略 `target_per_sec`，按[整片直采](docs/planner.md#整片直采)规划钻位和多条出货线。按需生产铜、铅、石墨、硅和钢化玻璃时传入每秒目标。它只在空地规划，不改旧线或铺电网。检查 `batch_ready`、`executable` 及外部供电和收料条件。
 3. 用 `analyze_logistics` 或 `trace_item_flow` 叠加预览最多 512 项计划，注意截断和未知出口。静态连通不能保证实际吞吐。
-4. 取规划结果的 `plans` 数组，先用 `validate_plan` 检查整单，再用 `execute_plan` 提交。直接转发整个规划结果会保留 `dry_run: true`。用返回的 `task_id` 查询或取消。取消会保留已建成的建筑，续建需重新提交原计划。
-5. 用 `sample_production` 的 `start` 和 `status` 区分短期缓存、持续缺料、欠电和成品积压。实际交货另查收料端。
+4. 取规划结果的 `plans` 和 `allow_merge`，先用 `validate_plan` 检查整单，再用 `execute_plan` 提交。直接转发整个规划结果会保留 `dry_run: true`。用返回的 `task_id` 查询或取消。取消会保留已建成的建筑，续建需重新提交原计划。
+5. 用 `audit_production` 检查 `ore_patches` 中仍可扩建的矿脉。用 `sample_production` 的 `start` 和 `status` 区分短期缓存、持续缺料、欠电和成品积压。实际交货另查收料端。
 
 ### 手工建造
 
