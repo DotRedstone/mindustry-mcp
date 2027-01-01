@@ -29,6 +29,8 @@ public final class ConstructionTask {
     private final int batchSize;
     private final boolean allowMerge;
     private long id, lastProgress;
+    private long pausedAt, pausedMillis;
+    private boolean paused;
     private String status = "running", reason, failure;
     private int retries;
 
@@ -177,8 +179,14 @@ public final class ConstructionTask {
             if (player.dead() || player.unit() != current.owner || current.owner.id != current.ownerId
                 || current.owner.team != current.team || !current.owner.canBuild()) {
                 current.stop("invalidated", "builder changed or unavailable");
+            } else if (!current.owner.updateBuilding) {
+                if (!current.paused) current.pausedAt = time;
+                current.paused = true;
             } else {
-                current.update(time);
+                // 进度、配置同步和重试共用有效施工时间，暂停不能重置已花费的预算。
+                if (current.paused) current.pausedMillis += time - current.pausedAt;
+                current.paused = false;
+                current.update(time - current.pausedMillis);
             }
         }
     }
@@ -311,6 +319,7 @@ public final class ConstructionTask {
             details.add(p.describe(inQueue));
         }
         return "{\"ok\":true,\"task_id\":" + id + ",\"state\":" + quote(status) + ",\"reason\":" + quote(reason)
+            + ",\"construction_paused\":" + (running() && !owner.updateBuilding)
             + ",\"failure\":" + failure + ",\"total\":" + plans.size() + ",\"completed\":" + completed
             + ",\"remaining\":" + (plans.size() - completed) + ",\"batch_size\":" + batchSize
             + ",\"queued\":" + queued + ",\"retries\":" + retries + ",\"plans\":" + details + "}";

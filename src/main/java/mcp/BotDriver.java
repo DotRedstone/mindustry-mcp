@@ -58,6 +58,10 @@ public class BotDriver implements ApplicationListener {
 
     private void suspend(String reason) {
         combat.release();
+        pauseLogistics(reason);
+    }
+
+    private void pauseLogistics(String reason) {
         miner.pause(reason);
         supply.pause();
         salvage.pause();
@@ -118,6 +122,7 @@ public class BotDriver implements ApplicationListener {
             reset();
             return;
         }
+        combat.beforeLogic();
         salvage.validate();
         if (!salvage.active()) return;
         var plans = player.unit().plans;
@@ -155,13 +160,21 @@ public class BotDriver implements ApplicationListener {
         boolean moving = !Float.isNaN(targetWorldX);
         Position fallback = null;
         boolean withdrawing = false;
-        if (building || moving || autonomy.paused()) {
+        if (moving || autonomy.paused() || building && !combat.interceptEnabled()) {
             suspend(autonomy.paused() ? "paused" : "manual");
         } else {
             fallback = retreat.update(unit);
             withdrawing = retreat.retreating();
-            if (withdrawing) suspend("retreat");
-            else combat.update(unit, false, miner, duty.anchor(), duty.radiusWorld());
+            if (withdrawing) {
+                combat.withdraw(unit);
+                pauseLogistics("retreat");
+            } else {
+                combat.update(unit, false, miner, duty.anchor(), duty.radiusWorld());
+            }
+            // 只在显式回援或相应的低血撤退期间让位，解除时重新读取经复核的队首。
+            plan = unit.buildPlan();
+            building = !withdrawing && !combat.tracking() && plan != null && !salvage.owns(plan);
+            if (building) pauseLogistics("manual");
         }
         boolean held = supply.reservesCargo(unit);
         // 监测空闲时不占用机体。手工订单与回执保护优先于新补弹行程。
@@ -195,7 +208,8 @@ public class BotDriver implements ApplicationListener {
                 salvage.pause();
                 supply.pause();
                 goal = combat.movement();
-                lastAction = player.shooting ? "firing" : "tracking";
+                if (combat.interceptEnabled()) lastAction = player.shooting ? "intercept_firing" : "intercepting";
+                else lastAction = player.shooting ? "firing" : "tracking";
             }
             case DUTY -> {
                 miner.pause("duty");

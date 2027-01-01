@@ -68,7 +68,10 @@ def verify(port, token):
         check(call(name, {"enabled": False}).get("ok"), name)
         check(call(name, {"enabled": True}).get("ok") is False, name)
     check("targets" in schemas["set_auto_mine"]["properties"], "mining targets")
-    check("chase" in schemas["set_auto_target"]["properties"], "chase")
+    check({"chase", "intercept", "fire", "x", "y", "protect_radius"}
+          <= schemas["set_auto_target"]["properties"].keys(), "targeting")
+    check(call("set_auto_target", {"enabled": True, "intercept": True, "fire": True}).get("ok") is False,
+          "intercept requires a live unit")
     for name in ("supply_items", "salvage_ruins", "rearm_turrets"):
         check("status" in schemas[name]["properties"]["action"]["enum"], name)
         check(call(name, {"action": "status"})["ok"], name)

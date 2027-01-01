@@ -58,11 +58,14 @@ public final class RearmTest implements AutoSupply.Requests {
         System.out.println("RearmTest OK");
     }
 
-    public static AutoRearm driverFixture() {
-        var test = new RearmTest();
-        test.setup();
-        test.command("action:start," + AREA, true);
-        return test.rearm;
+    public AutoRearm driverFixture() {
+        setup();
+        command("action:start," + AREA, true);
+        return rearm;
+    }
+
+    public int withdrawals() {
+        return takes;
     }
 
     private void setup() {

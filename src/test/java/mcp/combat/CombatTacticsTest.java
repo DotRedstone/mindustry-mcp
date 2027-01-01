@@ -27,8 +27,56 @@ public final class CombatTacticsTest {
         test.boundaries();
         test.priorityAndLoss();
         test.filters();
+        test.intercept();
         test.respawn();
         System.out.println("CombatTacticsTest OK");
+    }
+
+    private void intercept() {
+        var left = world.tile(4, 5);
+        var right = world.tile(26, 24);
+        var ground = enemy(10 * tilesize, 5 * tilesize);
+        var air = enemy(26 * tilesize, 27 * tilesize);
+        air.elevation = 1;
+        var bait = UnitTypes.mono.create(Team.crux);
+        bait.elevation = 0;
+        bait.set(5 * tilesize, 5 * tilesize);
+        bait.add();
+        state.teams.updateTeamStats();
+        boolean targetGround = u.type.targetGround;
+        var bullet = u.mounts[0].weapon.bullet;
+        boolean hitsAir = bullet.collidesAir;
+        try {
+            configure("{enabled:true,intercept:true,fire:true,protect_radius:8}");
+            combat.update(u, false, miner);
+            idle();
+            left.setBlock(Blocks.coreShard, u.team, 0);
+            right.setBlock(Blocks.coreShard, u.team, 0);
+            for (int i = 0; i < 8; i++) combat.update(u, false, miner);
+            check(status().get("target").getInt("id") == air.id, "all friendly cores");
+            bullet.collidesAir = false;
+            combat.update(u, false, miner);
+            check(status().get("target").getInt("id") == ground.id, "attackers before unarmed units");
+            u.type.targetGround = false;
+            combat.update(u, false, miner);
+            idle();
+            bullet.collidesAir = hitsAir;
+            combat.release();
+            combat.update(u, false, miner);
+            check(status().get("target").getInt("id") == air.id, "air only");
+            right.setAir();
+            combat.update(u, false, miner);
+            idle();
+        } finally {
+            combat.reset();
+            bullet.collidesAir = hitsAir;
+            u.type.targetGround = targetGround;
+            ground.remove();
+            air.remove();
+            bait.remove();
+            left.setAir();
+            right.setAir();
+        }
     }
 
     private Unit enemy(float x, float y) {
