@@ -1,5 +1,18 @@
 package mcp;
 
+import mcp.combat.CombatTools;
+import mcp.construction.BuildTools;
+import mcp.construction.ConstructionTask;
+import mcp.defense.CoastalDefense;
+import mcp.defense.EnemyRoutes;
+import mcp.logistics.ConveyorRouter;
+import mcp.logistics.FlowAnalysis;
+import mcp.production.CapacityAnalysis;
+import mcp.production.ProductionPlanner;
+import mcp.production.ProductionSampler;
+import mcp.production.ProductionTools;
+import mcp.world.WorldTools;
+
 /** 按原有 tools/list 顺序注册。每个名称、处理方法和参数声明在同一处维护。 */
 final class ToolCatalog {
     private ToolCatalog() {}

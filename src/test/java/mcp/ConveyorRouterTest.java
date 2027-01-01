@@ -1,5 +1,35 @@
 package mcp;
 
+import mcp.autonomy.AutoRetreatTest;
+import mcp.autonomy.AutonomyControlTest;
+import mcp.autonomy.FlightControlTest;
+import mcp.autonomy.GuardPatrolTest;
+import mcp.combat.CombatTacticsTest;
+import mcp.combat.NavalContactTest;
+import mcp.construction.BuildConfigTest;
+import mcp.construction.BuildSafety;
+import mcp.construction.BuildTools;
+import mcp.construction.ConstructionTaskTest;
+import mcp.construction.SalvageTest;
+import mcp.defense.CoastalDefenseTest;
+import mcp.defense.EnemyFlowTest;
+import mcp.defense.EnemyRoutesTest;
+import mcp.defense.PathSnapshotTest;
+import mcp.defense.TurretCoverageTest;
+import mcp.logistics.BridgeRouteTest;
+import mcp.logistics.ConveyorRouter;
+import mcp.logistics.FlowAnalysisTest;
+import mcp.logistics.SupplyTest;
+import mcp.mining.DrillPackingTest;
+import mcp.mining.MiningTest;
+import mcp.mining.OreAuditTest;
+import mcp.production.CapacityAnalysisTest;
+import mcp.production.OreFieldTest;
+import mcp.production.ProductionPlannerTest;
+import mcp.production.ProductionSamplerTest;
+import mcp.production.ProductionTools;
+import mcp.world.CoastSurveyTest;
+
 import arc.ApplicationListener;
 import arc.backend.headless.HeadlessApplication;
 import arc.util.serialization.JsonReader;

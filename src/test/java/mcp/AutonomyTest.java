@@ -1,5 +1,7 @@
 package mcp;
 
+import mcp.combat.CombatTools;
+
 import arc.util.serialization.JsonReader;
 import mindustry.content.Blocks;
 import mindustry.content.UnitTypes;

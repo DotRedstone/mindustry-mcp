@@ -9,5 +9,9 @@ fi
 [[ "$jar" == /* ]] || jar="$PWD/$jar"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-javac --release 17 -cp "$jar" -d "$tmp/classes" src/main/java/mcp/*.java src/test/java/mcp/*.java
+sources=()
+while IFS= read -r -d '' file; do
+    sources+=("$file")
+done < <(find src/main/java src/test/java -type f -name '*.java' -print0)
+javac --release 17 -cp "$jar" -d "$tmp/classes" "${sources[@]}"
 (cd "$tmp" && java -cp "classes:$jar" mcp.ConveyorRouterTest)

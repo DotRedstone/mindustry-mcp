@@ -1,5 +1,16 @@
 package mcp;
 
+import mcp.autonomy.AutoRetreat;
+import mcp.autonomy.AutonomyControl;
+import mcp.autonomy.FlightControl;
+import mcp.autonomy.GuardPatrol;
+import mcp.combat.CombatTools;
+import mcp.construction.AutoSalvage;
+import mcp.construction.ConstructionTask;
+import mcp.logistics.AutoSupply;
+import mcp.mining.AutoMiner;
+import mcp.production.ProductionSampler;
+
 import arc.ApplicationListener;
 import arc.Core;
 import arc.math.geom.Position;

@@ -15,5 +15,9 @@ if [ ! -f "$JAR" ]; then
 fi
 
 echo "[setup] Compiling sources with JDK 17..."
-javac -cp "$JAR" -d build/classes src/main/java/mcp/*.java
+sources=()
+while IFS= read -r -d '' file; do
+    sources+=("$file")
+done < <(find src/main/java -type f -name '*.java' -print0)
+javac --release 17 -cp "$JAR" -d build/classes "${sources[@]}"
 echo "[setup] Done! Run ./scripts/run.sh to start the MCP server."

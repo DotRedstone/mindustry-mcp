@@ -1,5 +1,7 @@
 package mcp;
 
+import mcp.construction.ConstructionTask;
+
 import arc.*;
 import arc.backend.headless.*;
 import arc.graphics.*;

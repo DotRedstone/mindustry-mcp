@@ -1,0 +1,88 @@
+package mcp.construction;
+
+import arc.math.geom.Point2;
+import arc.util.serialization.JsonValue;
+import mindustry.entities.units.BuildPlan;
+import mindustry.type.Item;
+import mindustry.world.Tile;
+import mindustry.world.blocks.distribution.ItemBridge;
+import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
+
+import java.util.Collection;
+import java.util.Map;
+
+import static mindustry.Vars.*;
+
+/** 先把单项配置写入尚未入队的计划，再按完整布局校验桥的接收端。 */
+public final class BuildConfig {
+    private final Map<Tile, BuildPlan> layout;
+
+    BuildConfig(Collection<BuildPlan> plans) {
+        if (plans.stream().noneMatch(p -> p.config instanceof Point2)) {
+            layout = Map.of();
+            return;
+        }
+        layout = BuildSafety.reservations(player.unit());
+        for (BuildPlan plan : plans) {
+            plan.tile().getLinkedTilesAs(plan.block, tile -> layout.put(tile, plan));
+        }
+    }
+
+    // JsonValue.getInt 会把布尔值、小数、数字字符串转换成整数，并截断过大的 long。
+    public static boolean integer(JsonValue value) {
+        return value != null && value.isLong() && value.asLong() == value.asInt();
+    }
+
+    static String apply(BuildPlan plan, JsonValue args) {
+        JsonValue target = args.get("bridge_to");
+        JsonValue item = args.get("config_item");
+        if (target != null && item != null) return "bridge_to and config_item are mutually exclusive";
+        if (item != null) {
+            if (!plan.block.configurations.containsKey(Item.class)) return plan.block.name + " does not support config_item";
+            if (!item.isString() || item.asString().isBlank()) return "config_item must be a non-empty item name";
+            String name = item.asString().trim();
+            Item selected = content.items().find(i -> i.name.equalsIgnoreCase(name));
+            if (selected == null) return "unknown config_item";
+            // 与原版 ItemSelection 的可选物品范围一致。
+            if (!selected.unlockedNow() || !selected.isOnPlanet(state.getPlanet()) || selected.isHidden()) {
+                return "config_item unavailable: " + selected.name;
+            }
+            plan.config = selected;
+        }
+        if (target != null) {
+            if (!(plan.block instanceof ItemBridge bridge)) return plan.block.name + " does not support bridge_to";
+            if (!target.isArray() || target.size != 2 || !integer(target.get(0)) || !integer(target.get(1))) {
+                return "bridge_to must be an array of two integer coordinates";
+            }
+            int x = target.getInt(0), y = target.getInt(1);
+            if (world.tile(x, y) == null) return "bridge_to outside map";
+            if (x == plan.x && y == plan.y) return "bridge_to cannot link to itself";
+            if (!bridge.positionsValid(plan.x, plan.y, x, y)) {
+                return "bridge_to must be in the same row or column within range " + bridge.range;
+            }
+            plan.config = new Point2(x - plan.x, y - plan.y);
+        }
+        return null;
+    }
+
+    String linkError(BuildPlan plan) {
+        if (!(plan.config instanceof Point2 offset)) return null;
+        Tile target = world.tile(plan.x + offset.x, plan.y + offset.y);
+        BuildPlan receiver = layout.get(target);
+        // 原版 linkValid 读取当前地图，发送端尚未建成时无法据此判定阵营或同批接收端。
+        boolean reverse = false;
+        if (receiver != null) {
+            if (receiver.breaking || receiver.block != plan.block) return "bridge_to requires a matching bridge plan";
+            reverse = receiver.config instanceof Point2 back && back.x == -offset.x && back.y == -offset.y
+                || receiver.config instanceof Integer pos && pos == plan.tile().pos();
+        }
+        // 旧队列可能尚未清理，不能让计划掩盖已建成的敌方桥或已失效的落点。
+        if (target.block() == plan.block && target.build instanceof ItemBridgeBuild bridge) {
+            if (target.team() != player.team()) return "bridge_to must target a friendly bridge";
+            reverse |= bridge.link == plan.tile().pos();
+        } else if (receiver == null || !receiver.placeable(player.team())) {
+            return "bridge_to requires an existing or planned " + plan.block.name;
+        }
+        return reverse ? "bridge_to cannot link two bridges to each other" : null;
+    }
+}
