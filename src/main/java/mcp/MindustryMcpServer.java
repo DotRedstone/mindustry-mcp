@@ -52,6 +52,7 @@ public class MindustryMcpServer implements ApplicationListener {
 
     private final CopyOnWriteArrayList<String> chatLog = new CopyOnWriteArrayList<>();
     private final BotDriver driver = new BotDriver();
+    private final MatchOutcome outcome = new MatchOutcome();
     private final ToolRegistry tools;
     private final String sessionId = UUID.randomUUID().toString();
     private HttpServer httpServer;
@@ -141,6 +142,7 @@ public class MindustryMcpServer implements ApplicationListener {
         Core.app.addListener(logic = new Logic());
         netServer = new NetServer();
         Core.app.addListener(netClient = new NetClient());
+        outcome.install();
         Core.app.addListener(driver);
         Core.app.addListener(new ApplicationListener() { public void update() { asyncCore.end(); } });
 
@@ -363,7 +365,7 @@ public class MindustryMcpServer implements ApplicationListener {
             sb.append("}");
         }
 
-        CoreBuild core = player.bestCore();
+        CoreBuild core = outcome.appendTo(sb);
         if (core != null) {
             sb.append(",\"core\":{\"tile_x\":").append(core.tileX()).append(",\"tile_y\":").append(core.tileY()).append(",\"items\":{");
             boolean first = true;

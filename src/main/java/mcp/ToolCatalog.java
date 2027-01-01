@@ -47,7 +47,7 @@ final class ToolCatalog {
         tools.add("disconnect", args -> server.toolDisconnect(),
             "Disconnect from the current Mindustry server", "{}");
         tools.add("get_status", args -> server.toolGetStatus(),
-            "Get connection status, wave, map, bot & all players' real-time coordinates/cursor, core items, power summary, and build queue size", "{}");
+            "Get connection, wave, map, bot and player coordinates/cursor, core_count, core items, power, queue size and game_over. Result is ongoing, victory, defeat or unknown. Pause and missing cores alone do not prove defeat.", "{}");
     }
 
     private static void combat(ToolRegistry.Builder tools) {

@@ -86,6 +86,8 @@ def verify(port, token):
         check(call(name, {"action": "status"})["ok"], name)
     check(call("control_autonomy", {"action": "stop"})["autonomy"]["stop_pending"] is False, "stop")
     status = call("get_status", {})
+    check(status["game_over"] is False and status["result"] == "unknown"
+          and status["winner_team"] is None and status["core_count"] is None, "standby outcome")
     check(not status["rearm"]["enabled"] and not status["rearm"]["active"], status["rearm"])
     check(not call("rearm_turrets", {"action": "start", "x": 1, "y": 1, "items": ["copper"]})["ok"], "no carrier")
     repair = schemas["plan_repairs"]["properties"]

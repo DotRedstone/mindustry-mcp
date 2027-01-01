@@ -74,7 +74,8 @@ public final class RegressionSuite implements ApplicationListener {
 
     @Override
     public void init() {
-        new MindustryMcpServer("127.0.0.1", 0, "", "Test", "", 0, List.of()).init();
+        var server = new MindustryMcpServer("127.0.0.1", 0, "", "Test", "", 0, List.of());
+        server.init();
         state.set(GameState.State.playing);
         Runnable[] tests = {
             ConveyorRouterTest::run,
@@ -119,7 +120,8 @@ public final class RegressionSuite implements ApplicationListener {
             SupplyTest::run,
             RearmTest::run,
             DriverIntegrationTest::run,
-            InterceptTest::run
+            InterceptTest::run,
+            () -> MatchOutcomeTest.run(server)
         };
         for (var test : tests) {
             reset();
