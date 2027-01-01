@@ -8,6 +8,7 @@ import mcp.combat.CombatTacticsTest;
 import mcp.combat.NavalContactTest;
 import mcp.combat.WaveForecastTest;
 import mcp.construction.BuildConfigTest;
+import mcp.construction.ConstructionResumeTest;
 import mcp.construction.ConstructionTaskTest;
 import mcp.construction.RepairPlannerTest;
 import mcp.construction.SalvageTest;
@@ -99,6 +100,7 @@ public final class RegressionSuite implements ApplicationListener {
             DrillPackingTest::run,
             ProductionSamplerTest::run,
             ConstructionTaskTest::run,
+            ConstructionResumeTest::run,
             RepairPlannerTest::run,
             AutonomyTest::run,
             AutonomyControlTest::run,

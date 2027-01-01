@@ -32,7 +32,7 @@ public final class ConstructionTask {
     private long pausedAt, pausedMillis;
     private boolean paused;
     private String status = "running", reason, failure;
-    private int retries;
+    private int retries, resumes;
 
     private ConstructionTask(JsonValue args) {
         batchSize = args.has("batch_size") ? ConstructionPlan.integer(args.get("batch_size")) : 8;
@@ -49,7 +49,16 @@ public final class ConstructionTask {
                 throw new IllegalArgumentException("plan[" + plans.size() + "]: " + e.getMessage());
             }
         }
-        validateBridges();
+    }
+
+    // 验证成功后才替换 current。沿用原目标及其场地快照，不把中断期间的变化当成新基线。
+    private ConstructionTask(ConstructionTask previous) {
+        id = previous.id;
+        batchSize = previous.batchSize;
+        allowMerge = previous.allowMerge;
+        plans.addAll(previous.plans);
+        retries = previous.retries;
+        resumes = previous.resumes + 1;
     }
 
     private void validateBridges() {
@@ -75,9 +84,9 @@ public final class ConstructionTask {
     }
 
     // 同批中的原版计划可能被重排，发送端必须等接收端实际落成后才能入队。
-    private void selectBatch() {
-        for (var p : plans) {
-            if (!p.verified && p.receiverReady()) batch.add(p);
+    private void selectBatch(List<ConstructionPlan> pending) {
+        for (var p : pending) {
+            if (p.receiverReady()) batch.add(p);
             if (batch.size() == batchSize) break;
         }
     }
@@ -90,6 +99,18 @@ public final class ConstructionTask {
         return prepare(args, false);
     }
 
+    public static String resume(JsonValue args) {
+        if (current == null || !current.resumable() || !current.sameGame()) return error("no resumable construction");
+        if (args == null || !args.isObject() || args.size != 1 || !args.has("task_id") || !current.matches(args)) {
+            return error("expected only the interrupted task_id");
+        }
+        if (!BuildTools.activeBuilder()) return error("requires an active builder");
+        if (player.bestCore() == null && !state.rules.infiniteResources && !current.team.rules().infiniteResources) {
+            return error("requires a core to resume construction");
+        }
+        return start(new ConstructionTask(current), false);
+    }
+
     private static String prepare(JsonValue args, boolean preview) {
         if (args == null || !args.isObject()) return error("expected arguments");
         if (args.has("config_item") || args.has("bridge_to")) return error("configuration belongs inside individual plans");
@@ -98,16 +119,26 @@ public final class ConstructionTask {
         }
         preview |= args.getBoolean("dry_run", false);
         if (!preview && current != null && current.running()) return error("construction already running");
-        if (!state.isGame() || player == null || player.dead() || !player.unit().canBuild()) {
-            return error("requires an active builder");
+        if (!preview && current != null && current.resumable()) {
+            return error("construction interrupted; resume or cancel task " + current.id + " first");
         }
+        if (!BuildTools.activeBuilder()) return error("requires an active builder");
         ConstructionTask task;
         try {
             task = new ConstructionTask(args);
         } catch (IllegalArgumentException e) {
             return error(e.getMessage());
         }
-        List<ConstructionPlan> pending = task.plans.stream().filter(p -> !p.verified).toList();
+        return start(task, preview);
+    }
+
+    private static String start(ConstructionTask task, boolean preview) {
+        try {
+            task.validateBridges();
+        } catch (IllegalArgumentException e) {
+            return error(e.getMessage());
+        }
+        List<ConstructionPlan> pending = task.plans.stream().filter(p -> !p.built()).toList();
         for (var p : pending) {
             String issue = p.conflict();
             if (issue != null) {
@@ -122,7 +153,7 @@ public final class ConstructionTask {
         }
         JsonValue check = task.submit(pending, true);
         if (!check.getBoolean("ok")) return json(check);
-        task.selectBatch();
+        task.selectBatch(pending);
         if (task.batch.isEmpty() && !pending.isEmpty()) return error("bridge_to receiver unavailable");
         if (preview) {
             if (task.batch.size() < pending.size()) {
@@ -140,8 +171,9 @@ public final class ConstructionTask {
             JsonValue result = task.submit(task.batch, false);
             if (!result.getBoolean("ok")) return json(result);
         }
+        for (var p : task.plans) p.checkpoint();
         task.lastProgress = now();
-        task.id = ++sequence;
+        if (task.id == 0) task.id = ++sequence;
         current = task;
         return task.report();
     }
@@ -172,12 +204,12 @@ public final class ConstructionTask {
 
     static void tick(long time) {
         if (current == null) return;
-        if (!state.isGame() || player == null || world.tile(0, 0) != current.origin
-            || player.team() != current.team || (current.networked && !net.client())) {
+        if (!current.sameGame()) {
             reset();
         } else if (current.running()) {
             if (player.dead() || player.unit() != current.owner || current.owner.id != current.ownerId
                 || current.owner.team != current.team || !current.owner.canBuild()) {
+                for (var p : current.plans) p.checkpoint();
                 current.stop("invalidated", "builder changed or unavailable");
             } else if (!current.owner.updateBuilding) {
                 if (!current.paused) current.pausedAt = time;
@@ -189,6 +221,11 @@ public final class ConstructionTask {
                 current.update(time - current.pausedMillis);
             }
         }
+    }
+
+    private boolean sameGame() {
+        return state.isGame() && !state.gameOver && player != null && player.team() == team
+            && world.tile(0, 0) == origin && net.client() == networked;
     }
 
     private void update(long time) {
@@ -217,6 +254,7 @@ public final class ConstructionTask {
                 return;
             }
             if (p.tile.build instanceof ConstructBuild c && c.progress > p.progress) {
+                p.checkpoint();
                 p.progress = c.progress;
                 lastProgress = time;
             }
@@ -257,7 +295,7 @@ public final class ConstructionTask {
             stop("completed", null);
             return;
         }
-        selectBatch();
+        selectBatch(plans.stream().filter(p -> !p.verified).toList());
         if (batch.isEmpty()) stop("blocked", "bridge_to receiver unavailable");
         else enqueue(batch);
     }
@@ -286,13 +324,17 @@ public final class ConstructionTask {
         return status.equals("running");
     }
 
+    private boolean resumable() {
+        return status.equals("invalidated");
+    }
+
     public static void reset() {
         if (current != null) current.stop("cancelled", "reset");
         current = null;
     }
 
     public static String inspect(JsonValue args) {
-        if (current == null) return "{\"ok\":true,\"state\":\"idle\",\"queued\":0}";
+        if (current == null || !current.sameGame()) return "{\"ok\":true,\"state\":\"idle\",\"queued\":0}";
         if (!current.matches(args)) return error("task_id mismatch");
         return current.report();
     }
@@ -303,7 +345,9 @@ public final class ConstructionTask {
     }
 
     public static String cancel(JsonValue args) {
-        if (current == null || !current.running()) return error("no running construction");
+        if (current == null || !current.sameGame() || !(current.running() || current.resumable())) {
+            return error("no active construction");
+        }
         if (!current.matches(args)) return error("task_id mismatch");
         current.stop("cancelled", "cancelled by caller");
         return current.report();
@@ -319,6 +363,8 @@ public final class ConstructionTask {
             details.add(p.describe(inQueue));
         }
         return "{\"ok\":true,\"task_id\":" + id + ",\"state\":" + quote(status) + ",\"reason\":" + quote(reason)
+            + ",\"unit_id\":" + ownerId + ",\"current_unit_id\":" + (player.dead() ? "null" : player.unit().id)
+            + ",\"resumable\":" + resumable() + ",\"resumes\":" + resumes
             + ",\"construction_paused\":" + (running() && !owner.updateBuilding)
             + ",\"failure\":" + failure + ",\"total\":" + plans.size() + ",\"completed\":" + completed
             + ",\"remaining\":" + (plans.size() - completed) + ",\"batch_size\":" + batchSize

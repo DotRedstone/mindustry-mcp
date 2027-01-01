@@ -113,6 +113,11 @@ def verify(port, token):
     check(not offline["ok"] and offline["dry_run"] and not offline["batch_ready"]
           and offline["queued"] == 0 and not offline["plans"] and not offline["steps"], offline)
     check(call("inspect_task", {})["state"] == "idle", "inspect_task")
+    resume = schemas["resume_task"]
+    check(resume["required"] == ["task_id"] and resume["properties"] ==
+          {"task_id": {"type": "integer", "minimum": 1}}, resume)
+    check(not call("resume_task", {"task_id": 1})["ok"], "cannot resume without a task")
+    check(call("inspect_task", {})["state"] == "idle", "failed resume left a task")
     check(call("sample_production", {})["status"] == "idle", "sample_production")
     for name in ("validate_plan", "execute_plan", "cancel_task", "plan_production",
                  "analyze_logistics", "trace_item_flow"):

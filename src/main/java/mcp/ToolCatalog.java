@@ -220,16 +220,18 @@ final class ToolCatalog {
             "Validate and queue one plan. Specify either bridge_to (absolute tile) or config_item when applicable.",
             SINGLE_PROPS, "x", "y", "block");
         tools.add("batch_build", BuildTools::batchBuild,
-            "Check placement, cost, belt inputs and producer side dumps. Keep input belts off the factory until the final inward step. allow_merge does not override factory feedback or mixed producer outputs. Each plan accepts either bridge_to or config_item.",
+            "Append to the current unit only. Check unit_id, queue_before, queue_after and queued. Use execute_plan for recoverable construction. Keep inputs off the factory until the final inward step. allow_merge cannot override feedback or mixed outputs. Each plan accepts either bridge_to or config_item.",
             BATCH_PROPS, "plans");
         tools.add("validate_plan", ConstructionTask::validate,
             "Check placement, costs, producer side dumps and first construction batch without queuing. Skips matching buildings.", TASK_PROPS, "plans");
         tools.add("execute_plan", ConstructionTask::execute,
-            "Build in batches and verify each batch. Resubmit original plans to resume. dry_run only previews.", TASK_PROPS, "plans");
+            "Build and verify in batches. Save task_id. After a unit change check inspect_task, then resume_task or cancel_task before starting another task. dry_run only previews.", TASK_PROPS, "plans");
         tools.add("inspect_task", ConstructionTask::inspect,
-            "Check current or last construction task, progress and conflicts.", TASK_ID_PROPS);
+            "Check construction progress and conflicts. A paused running task continues automatically. For invalidated tasks check resumable and current_unit_id.", TASK_ID_PROPS);
+        tools.add("resume_task", ConstructionTask::resume,
+            "Revalidate and continue the interrupted execute_plan task on the current builder in this match. Requires its task_id. Does not replay batch_build.", TASK_ID_PROPS, "task_id");
         tools.add("cancel_task", ConstructionTask::cancel,
-            "Cancel pending construction for this task. Built structures remain. Pass task_id to guard against stale requests.", TASK_ID_PROPS);
+            "Cancel a running or interrupted construction task. Built structures remain. Pass task_id to guard against stale requests.", TASK_ID_PROPS);
         tools.add("queue_deconstruct", BuildTools::queueDeconstruct,
             "Queue deconstruction of a tile",
             "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}");

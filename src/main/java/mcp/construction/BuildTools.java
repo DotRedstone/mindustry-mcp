@@ -82,6 +82,11 @@ public final class BuildTools {
         return checkBatch(args, false);
     }
 
+    static boolean activeBuilder() {
+        return state.isGame() && !state.gameOver && player != null && !player.dead()
+            && player.unit().team == player.team() && player.unit().canBuild();
+    }
+
     // 规划时即使当前单位无法施工，也要返回蓝图、造价与缺料情况。
     public static String previewLayout(JsonValue args) {
         return checkBatch(args, true);
@@ -97,6 +102,7 @@ public final class BuildTools {
         Map<Integer, BuildPlan> candidates = new LinkedHashMap<>();
         List<BuildPlan> validPlans = new ArrayList<>();
         List<String> errors = new ArrayList<>();
+        if (!dryRun && plansArr.size == 0) errors.add("expected at least one plan");
         if (args.has("bridge_to") || args.has("config_item")) {
             errors.add("bridge_to and config_item belong inside individual plans");
         }
@@ -158,19 +164,28 @@ public final class BuildTools {
         }
 
         if (!missingCost.isEmpty()) errors.add("insufficient core resources");
-        boolean allValid = errors.isEmpty();
         Unit u = player.unit();
-        if (allValid && !layoutOnly && (u == null || !u.canBuild())) return "{\"ok\":false,\"error\":\"bot unit cannot build\"}";
-        int queued = 0;
-        if (!dryRun && allValid) {
-            for (BuildPlan bp : validPlans) {
-                u.addBuild(bp);
-                queued++;
+        boolean unavailable = !layoutOnly && !activeBuilder();
+        if (unavailable) errors.add("bot unit cannot build");
+        int before = u == null ? 0 : u.plans.size;
+        if (!dryRun && errors.isEmpty()) {
+            // 原版 addBuild 无返回值，且同坐标会替换旧单。跟踪任务只认按顺序追加的原对象。
+            for (BuildPlan plan : validPlans) u.addBuild(plan);
+            boolean appended = u.plans.size == before + validPlans.size();
+            for (int i = 0; appended && i < validPlans.size(); i++) {
+                appended = u.plans.get(before + i) == validPlans.get(i);
+            }
+            if (!appended) {
+                for (BuildPlan plan : validPlans) u.plans.remove(plan, true);
+                errors.add("builder did not append the complete batch");
             }
         }
-
-        return "{\"ok\":" + allValid + ",\"dry_run\":" + dryRun
-            + ",\"valid_count\":" + validPlans.size() + ",\"queued\":" + queued
+        int after = u == null ? 0 : u.plans.size;
+        return "{\"ok\":" + errors.isEmpty() + ",\"dry_run\":" + dryRun
+            + (unavailable ? ",\"error\":\"bot unit cannot build\"" : "")
+            + ",\"valid_count\":" + validPlans.size() + ",\"queued\":" + (errors.isEmpty() ? after - before : 0)
+            + ",\"unit_id\":" + (u == null ? "null" : u.id)
+            + ",\"queue_before\":" + before + ",\"queue_after\":" + after
             + ",\"total_cost\":" + mapToJson(totalCost)
             + ",\"missing_cost\":" + mapToJson(missingCost)
             + ",\"errors\":" + strArray(errors) + "}";
