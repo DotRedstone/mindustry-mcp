@@ -65,6 +65,20 @@ mcp.yourdomain.com {
 }
 ```
 
+## 整局指挥
+
+在有游戏操作权限的 Codex 指挥会话中使用 [`mindustry-commander`](skills/mindustry-commander/SKILL.md)。例如「用 `$mindustry-commander` 接管本局，守到第 30 波清场」。会话按来路选择出生冲击区外的前沿，在波间持续扩采、加工和核验回库。只读观察、单项任务和用户指定的范围优先。
+
+在仓库根目录执行以下命令可供本机 Codex 发现该 Skill。已安装时无需重复执行。
+
+```bash
+skill_dir="${CODEX_HOME:-$HOME/.codex}/skills"
+mkdir -p "$skill_dir"
+ln -s "$PWD/skills/mindustry-commander" "$skill_dir/"
+```
+
+已打开的会话若未刷新技能列表，可直接指定读取 `skills/mindustry-commander/SKILL.md`。整局规划由指挥会话推进，结束会话后仅客户端已启用的自主行为可继续运行。
+
 ## 模块与工具
 
 [模块导航](docs/architecture.md)按职责列出 38 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，八个业务包分别处理地图、采矿、物流、生产、施工、防御、战斗和机体调度。
@@ -129,7 +143,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 
 ## 陆路防线与战损抢修
 
-用 `plan_ground_defense` 的 `action: "audit"` 检查核心附近的预估来路、运输线缺口和炮台就绪状态。需要前移时传入防区中心 `x,y`。用 `action: "plan"` 取得[陆防蓝图与首批弹药清单](docs/ground-defense.md)。先验收施工，再装弹并复查。射程覆盖无法保证拦住来敌。
+用 `plan_ground_defense` 的 `action: "audit"` 检查核心和交通线。用 `action: "plan"` 并指定出生冲击区外的可守出口为防区中心 `x,y`，取得[陆防蓝图与首批弹药清单](docs/ground-defense.md)。陆防和岸防默认 `forward: true`，在选区内优先争取较早的连续火力覆盖，设为 `false` 可对照原评分。该开关不会移动选区，省略陆防中心仍以核心为中心。建成装弹后分别复查前沿与后方，核对漏防和实际战果。
 
 战后用 `plan_repairs` 预览[战损重建清单](docs/repair.md)。有必要时传入本局已建成并验收的旧 `plans` 辅助定位断带。只将返回的缺口及 `allow_merge` 交给施工工具复核，完工后检查收料端。
 

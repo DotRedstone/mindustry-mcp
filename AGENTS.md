@@ -2,6 +2,8 @@
 
 先运行 `git status --short`，阅读 [README](README.md)。依赖固定为 Mindustry v160.9 和 JDK 17。Java 源码位于 `src/main/java/mcp/`，按[模块导航](docs/architecture.md)选择业务包。编译时递归收集源码。
 
+用户委托角色自主发展、守到指定波次或通关时，先读[整局指挥 Skill](skills/mindustry-commander/SKILL.md)，按用户授权和在线工具能力执行。单项命令、只读观察和研发任务不启动整局指挥。
+
 - `MindustryMcpServer` 负责客户端初始化、连接、HTTP 与工具分派。所有读写游戏对象的调用均在游戏主线程执行。在 `ToolCatalog` 或 `AutonomyTools` 中一并注册参数和处理器，由 `ToolRegistry` 生成工具清单与分派表。工具变化同步更新模块导航、README 和回归用例。
 - `WorldTools` 负责地图查询，`ProductionTools` 负责配方查询和生产审计。`BuildTools` 处理手工建造与拆除，`ConveyorRouter` 规划线路，二者复用 `BuildSafety` 的占地和物流检查。预览与失败路径不得改变队列。
 - `BotDriver` 负责移动和施工跟随。`HeadlessStubs` 适配原版无图形运行环境，升级上游时需验证入服和实际建造。

@@ -2,6 +2,8 @@
 
 38 个 MCP 工具按主要职责分为九组。点击包名可进入源码目录。在线实例提供的工具和参数以该实例的 `tools/list` 为准。
 
+[整局指挥 Skill](../skills/mindustry-commander/SKILL.md) 在会话中协调各分区的工具。陆防和岸防共用 `forward` 参数语义，默认在调用者选定的防区内优先提前接敌。选区中心、跨区复查和波间扩建由指挥会话决定。
+
 | 分区与 Java 包 | 工具 | 职责与协作边界 |
 | --- | --- | --- |
 | 运行接入 [`mcp`](../src/main/java/mcp/) | `connect`、`disconnect`、`get_status`、`send_chat` | `MindustryMcpServer` 初始化客户端、提供 HTTP 接口并分派请求。根包维护工具注册、无图形适配、JSON 输出和 `BotDriver`。 |
