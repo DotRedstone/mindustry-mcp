@@ -1,0 +1,9 @@
+# Mindustry-MCP 维护指南
+
+先运行 `git status --short`，阅读 [README](README.md)。依赖固定为 Mindustry v160.9 和 JDK 17。Java 源码位于 `src/main/java/mcp/`。
+
+- `MindustryMcpServer` 负责客户端初始化、连接、HTTP 与工具分派。所有读写游戏对象的调用均在游戏主线程执行。工具行为变化时同步更新 `tools/list`、README 和回归用例。
+- `WorldTools` 负责地图查询，`ProductionTools` 负责配方、生产审计和钻头布局。`BuildTools` 处理手工建造与拆除，`ConveyorRouter` 规划线路，二者复用 `BuildSafety` 的占地和物流检查。预览与失败路径不得改变队列。
+- `BotDriver` 负责移动和施工跟随。`HeadlessStubs` 适配原版无图形运行环境，升级上游时需验证入服和实际建造。
+- 验证使用 `./scripts/test.sh` 和 `git diff --check`。联机测试使用[独立开发实例](README.md#本地开发和回归测试)，先核对自身角色和地图。不要用生产实例执行开发测试。实建前记录区域，结束后只清理本次测试建筑并复查。开发目录、令牌与个人部署值不得提交。
+- `CombatTools`、`AutoMiner` 和 `AutoSalvage` 由 `BotDriver` 协调。自动拆除应在游戏逻辑消费计划前再次确认目标，取消时仅删除原计划。行为变化补充 `AutonomyTest`。物流策略及证据边界见[物流指南](docs/logistics.md)。

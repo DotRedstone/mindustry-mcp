@@ -65,7 +65,7 @@ mcp.yourdomain.com {
 }
 ```
 
-## 已内置 MCP 工具（14 个）
+## 已内置 MCP 工具（18 个）
 
 | 分类 | 工具名 | 作用 |
 | :--- | :--- | :--- |
@@ -73,4 +73,47 @@ mcp.yourdomain.com {
 | 态势感知 | `get_status` / `find_ores` / `inspect_region` | 读取波次、库存、电网、矿脉聚簇与区域 ASCII 地图 |
 | 量化工程 | `get_recipes` / `audit_production` / `pack_drills` | 导出精确配方速率、实时体检开工率与漏料、矿脉满铺打包 |
 | 建造与移动 | `queue_build` / `batch_build` / `queue_deconstruct` / `route_conveyor` / `move_to` | 单格/批量原子校验建造、拆除、自动寻路拉传送带、平滑飞行 |
+| 自主行为 | `get_enemies` / `set_auto_target` / `set_auto_mine` / `salvage_ruins` | 敌情、索敌、单位采矿和中立遗迹回收 |
 | 互动 | `send_chat` | 游戏内公屏发言 |
+
+## 本地开发和回归测试
+
+使用 JDK 17 和 v160.9 的 `server-release.jar`。执行过 `./scripts/setup.sh` 后可直接运行以下命令，也可通过 `MINDUSTRY_JAR` 指定已有依赖。
+
+```bash
+./scripts/test.sh
+DEV_BOT_NAME=DevBot ./scripts/dev.py run
+```
+
+`test.sh` 在临时目录编译并生成固定测试地图，不连接游戏服。覆盖自动绕行、交叉器、建造队列、合流、资源校验与矿区覆盖率。
+
+`dev.py` 需要 Python 3，每次启动重新编译并连接本机游戏服。默认游戏端口 6567，MCP 仅监听回环地址，默认端口 8767。可用 `DEV_GAME_PORT`、`DEV_MCP_PORT` 和 `DEV_MODS` 覆盖端口与模组声明。开发实例使用 `build/dev/` 内的独立配置和随机令牌。停止时退出前台进程，重新运行即可加载源码变更。开发实例与其他玩家共享同一局的建筑和库存。
+
+另开终端调用开发实例，使用自定义 MCP 端口时同步设置 `DEV_MCP_PORT`。
+
+```bash
+./scripts/dev.py call get_status
+./scripts/dev.py call route_conveyor '{"from_x":10,"from_y":10,"to_x":20,"to_y":10,"dry_run":true}'
+```
+
+## 建造与物流约定
+
+参阅[物流布局与排障](docs/logistics.md)，了解分流、桥接、供弹与配方平衡。
+
+- `route_conveyor` 的起点是空取料格或已有己方传送带。已有起点保留原朝向。向核心或工厂供料时，终点应指定建筑占地内的坐标。空终点沿到达方向出料，不自动向核心转向。
+- `dry_run: true` 只预览，返回的 `plans` 按起点至终点排列。默认允许在一至两条直线上放交叉器，`allow_junctions: false` 禁止替换旧带。无法避开侧向来料时可能无解。
+- `queue_build` 和 `batch_build` 接受 `rotation` 或 `rot`，0、1、2、3 分别表示东、北、西、南。两字段同时出现时必须一致。多条带向同一条带输入默认拒绝，有意合流时在工具参数顶层传 `allow_merge: true`。对顶和当前单位队列占地冲突始终拒绝。批量建造在核心库存不足时返回 `missing_cost`，整批不入队。
+- 校验使用调用时的地图与当前单位队列。手工铺带只检查直接相邻的带子，无法推断桥接网络中传送的物品，也不能锁定其他玩家的计划。`queued` 表示已入队，施工完成后用 `inspect_region` 回读。
+
+## 自主行为
+
+默认关闭。用 `get_status` 查看 `auto_target`、`auto_mine`、`salvage` 及单位货物。切换地图或断线会清空模式。同一局内重生后恢复索敌和采矿，回收任务随原单位失效。建造和指定移动优先，其次是射程内索敌、遗迹回收和采矿。已开始的拆除按建造任务处理。
+
+| 工具 | 参数与范围 |
+| --- | --- |
+| `get_enemies` | 默认按离本机角色的距离排序。可指定格坐标 `x,y`、格半径 `radius`、`limit`（1–100）及 `include_buildings`。返回格坐标、世界坐标、阵营、血量和空地类型。`spawn_tiles` 是地图刷怪标记。`wave_enemies` 是服务端同步的波次敌人数，`visible_units` 只计当前客户端可见的敌方单位。 |
+| `set_auto_target` | `{"enabled":true}` 只瞄准，另传 `"fire":true` 才开火。采用原版目标筛选和弹道预判，不自动追击或操控自爆武器。 |
+| `set_auto_mine` | `{"enabled":true,"item":"copper"}` 指定矿种。省略 `item` 时优先补充单位默认矿种里库存较低且可采的资源。仅支持能采矿的飞行单位，满载后向核心交货，仓储不足时保留货物。 |
+| `salvage_ruins` | 默认 `action: "preview"`，可指定中心格 `x,y`、`radius`（默认 32，最大 128）和 `limit`（默认 20，最大 64）。`start` 在调用时重新选定一批可回收中立建筑，逐个接近并复核身份，跳过库存非空、无预期收益及未列入白名单的建筑。`stop` 取消剩余任务。已拆除的建筑不会复原，`removed` 只计目标消失，实际收益需核对核心。 |
+
+索敌和采矿各自通过 `{"enabled":false}` 关闭。启用后由客户端主循环执行，无需持续调用 MCP。
