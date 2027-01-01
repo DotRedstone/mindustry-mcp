@@ -175,7 +175,7 @@ public class MindustryMcpServer implements ApplicationListener {
             httpServer = HttpServer.create(new InetSocketAddress(bindHost, mcpPort), 0);
             httpServer.createContext("/mcp", this::handleMcpRequest);
             httpServer.createContext("/health", ex -> {
-                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.1-v160.9\"}");
+                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.2-v160.9\"}");
             });
             httpServer.setExecutor(Executors.newCachedThreadPool());
             httpServer.start();
@@ -236,7 +236,7 @@ public class MindustryMcpServer implements ApplicationListener {
                 String res = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{"
                     + "\"protocolVersion\":\"2025-03-26\","
                     + "\"capabilities\":{\"tools\":{}},"
-                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.1-v160.9\"}"
+                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.2-v160.9\"}"
                     + "}}";
                 sendJson(ex, 200, res);
                 return;
@@ -255,19 +255,19 @@ public class MindustryMcpServer implements ApplicationListener {
                     + toolDef("connect", "Connect headless bot to a Mindustry v160.9 server (supports optional client mod strings like ['zoom+:1.0'])",
                         "{\"host\":{\"type\":\"string\"},\"port\":{\"type\":\"integer\"},\"bot_name\":{\"type\":\"string\"},\"mods\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}") + ","
                     + toolDef("disconnect", "Disconnect from the current Mindustry server", "{}") + ","
-                    + toolDef("get_status", "Get connection status, wave, map, unit position, core items, power summary, and build queue size", "{}") + ","
-                    + toolDef("find_ores", "Find ore clusters on the map (copper, lead, coal, titanium, thorium, scrap, sand)",
-                        "{\"item\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}}") + ","
+                    + toolDef("get_status", "Get connection status, wave, map, bot & all players' real-time coordinates/cursor, core items, power summary, and build queue size", "{}") + ","
+                    + toolDef("find_ores", "Find ore clusters on the map (copper, lead, coal, titanium, thorium, scrap, sand), sorted by distance to (x,y) or Core",
+                        "{\"item\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
                     + toolDef("inspect_region", "Inspect tiles, ores, walls, and buildings in a region as a compact ASCII grid",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"}}") + ","
                     + toolDef("get_recipes", "Get exact v160.9 drill rates, crafter inputs/outputs, conveyor speed, power usage, and build costs",
                         "{\"filter\":{\"type\":\"string\"}}") + ","
                     + toolDef("audit_production", "Audit live efficiency, power status, missing inputs, blocked outputs, and core leaks for all player buildings", "{}") + ","
-                    + toolDef("pack_drills", "Compute maximum non-overlapping drill placements on an ore patch with estimated items/sec",
-                        "{\"item\":{\"type\":\"string\"},\"drill\":{\"type\":\"string\"},\"max_drills\":{\"type\":\"integer\"},\"avoid_core\":{\"type\":\"boolean\"},\"auto_build\":{\"type\":\"boolean\"}}") + ","
+                    + toolDef("pack_drills", "Phase-aligned max-coverage drill packing solver with exit-tile guarantee, ore coverage %, and estimated items/sec",
+                        "{\"item\":{\"type\":\"string\"},\"drill\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"max_drills\":{\"type\":\"integer\"},\"require_exit\":{\"type\":\"boolean\"},\"avoid_core\":{\"type\":\"boolean\"},\"auto_build\":{\"type\":\"boolean\"}}") + ","
                     + toolDef("queue_build", "Validate and queue a single block build plan",
                         "{\"block\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"rotation\":{\"type\":\"integer\"},\"dry_run\":{\"type\":\"boolean\"}}") + ","
-                    + toolDef("batch_build", "Validate (with intra-batch overlap & cost check) and optionally queue multiple BuildPlans atomically",
+                    + toolDef("batch_build", "Validate (overlap & cost) and queue BuildPlans atomically; supports optional bridge_to:[tx,ty] and config_item per plan",
                         "{\"plans\":{\"type\":\"array\"},\"dry_run\":{\"type\":\"boolean\"}}") + ","
                     + toolDef("queue_deconstruct", "Queue deconstruction of a tile",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
@@ -413,6 +413,24 @@ public class MindustryMcpServer implements ApplicationListener {
         sb.append(",\"power\":{\"grids\":").append(graphs)
           .append(",\"produced_per_sec\":").append(Math.round(produced))
           .append(",\"needed_per_sec\":").append(Math.round(needed)).append("}");
+        sb.append(",\"players\":[");
+        boolean firstPlayer = true;
+        for (Player pl : Groups.player) {
+            if (!firstPlayer) sb.append(",");
+            firstPlayer = false;
+            Unit pu = pl.unit();
+            sb.append("{")
+              .append("\"name\":").append(quote(pl.plainName()))
+              .append(",\"team\":").append(quote(pl.team().name))
+              .append(",\"is_self\":").append(pl == Vars.player)
+              .append(",\"tile_x\":").append(pl.tileX())
+              .append(",\"tile_y\":").append(pl.tileY())
+              .append(",\"mouse_x\":").append(Math.round(pl.mouseX / tilesize))
+              .append(",\"mouse_y\":").append(Math.round(pl.mouseY / tilesize))
+              .append(",\"unit\":").append(quote(pu != null && !pl.dead() ? pu.type.name : "none"))
+              .append("}");
+        }
+        sb.append("]");
         sb.append(",\"recent_chat\":[");
         int start = Math.max(0, chatLog.size() - 5);
         for (int i = start; i < chatLog.size(); i++) {
@@ -474,8 +492,10 @@ public class MindustryMcpServer implements ApplicationListener {
             }
         }
         CoreBuild core = player.bestCore();
-        int refX = core != null ? core.tileX() : (player.unit() != null ? player.unit().tileX() : 0);
-        int refY = core != null ? core.tileY() : (player.unit() != null ? player.unit().tileY() : 0);
+        int defaultX = core != null ? core.tileX() : (player.unit() != null ? player.unit().tileX() : 0);
+        int defaultY = core != null ? core.tileY() : (player.unit() != null ? player.unit().tileY() : 0);
+        int refX = (args != null && args.has("x")) ? args.getInt("x") : defaultX;
+        int refY = (args != null && args.has("y")) ? args.getInt("y") : defaultY;
         clusters.sort(Comparator.comparingInt(c -> (c[0] - refX) * (c[0] - refX) + (c[1] - refY) * (c[1] - refY)));
 
         StringBuilder sb = new StringBuilder("{\"item\":").append(quote(target.name)).append(",\"clusters\":[");
