@@ -1,8 +1,8 @@
 package mcp;
 
+import arc.math.geom.Position;
 import arc.util.serialization.JsonValue;
 import mindustry.entities.Predict;
-import mindustry.entities.Units;
 import mindustry.game.Team;
 import mindustry.gen.*;
 
@@ -15,10 +15,10 @@ import static mcp.JsonText.quote;
 final class CombatTools {
     private boolean enabled, fire;
     private Unit owner;
-    private Teamc target;
+    private final CombatTactics tactics = new CombatTactics();
 
-    private static boolean visible(Teamc entity) {
-        return entity.team() != player.team() && entity.team() != Team.derelict
+    static boolean visible(Teamc entity) {
+        return player != null && entity.team() != player.team() && entity.team() != Team.derelict
             && entity instanceof Healthc hp && hp.isValid() && !entity.inFogTo(player.team());
     }
 
@@ -65,28 +65,46 @@ final class CombatTools {
     }
 
     String configure(JsonValue args) {
-        if (args == null || !args.has("enabled") || !args.get("enabled").isBoolean()
-            || (args.has("fire") && !args.get("fire").isBoolean())) {
-            return "{\"ok\":false,\"error\":\"enabled and optional fire must be booleans\"}";
+        if (args == null || !args.isObject() || !args.has("enabled") || !args.get("enabled").isBoolean()
+            || (args.has("fire") && !args.get("fire").isBoolean())
+            || (args.has("chase") && !args.get("chase").isBoolean())) {
+            return "{\"ok\":false,\"error\":\"enabled and optional fire and chase must be booleans\"}";
+        }
+        if (!numberInRange(args.get("chase_radius"), 1, 128)
+            || !numberInRange(args.get("standoff"), 0.25, 0.95)) {
+            return "{\"ok\":false,\"error\":\"chase_radius must be 1..128 tiles and standoff 0.25..0.95\"}";
+        }
+        boolean on = args.getBoolean("enabled");
+        if (on && (!state.isGame() || player == null || player.dead() || !player.unit().isValid())) {
+            return "{\"ok\":false,\"error\":\"no active unit\"}";
         }
         reset();
-        if (args.getBoolean("enabled")) {
-            if (!state.isGame() || player.dead()) return "{\"ok\":false,\"error\":\"no active unit\"}";
+        if (on) {
             enabled = true;
             fire = args.getBoolean("fire", false);
+            tactics.configure(player.unit(), args.getBoolean("chase", false),
+                args.getFloat("chase_radius", CombatTactics.defaultRadius),
+                args.getFloat("standoff", CombatTactics.defaultStandoff));
         }
         return "{\"ok\":true,\"auto_target\":" + status() + "}";
     }
 
+    private static boolean numberInRange(JsonValue value, double min, double max) {
+        return value == null || (value.isNumber() && value.asDouble() >= min && value.asDouble() <= max);
+    }
+
     String status() {
+        Teamc target = tactics.target();
         return "{\"enabled\":" + enabled + ",\"fire\":" + fire
-            + ",\"shooting\":" + (owner != null && owner == player.unit() && player.shooting)
+            + tactics.status(enabled, owner != null)
+            + ",\"shooting\":" + (owner != null && player != null && owner == player.unit() && player.shooting)
             + ",\"target\":" + (target != null && visible(target) ? describe(target, player.x, player.y) : "null") + "}";
     }
 
     void reset() {
         enabled = fire = false;
         release();
+        tactics.reset();
     }
 
     void release() {
@@ -95,16 +113,29 @@ final class CombatTools {
             if (player.unit() == owner) owner.controlWeapons(false);
         }
         owner = null;
-        target = null;
+        tactics.release();
     }
 
     boolean tracking() {
-        return target != null;
+        return tactics.target() != null;
+    }
+
+    Position movement() {
+        return tactics.movement();
     }
 
     void update(Unit u, boolean moving, AutoMiner miner) {
+        update(u, moving, miner, null, 0f);
+    }
+
+    void update(Unit u, boolean moving, AutoMiner miner, Position anchor, float radiusWorld) {
         if (!enabled) return;
         if (owner != u) release();
+        if (u == null || !u.isValid() || player == null || player.unit() != u || player.dead()) {
+            release();
+            return;
+        }
+        tactics.bind(u);
         var type = u.type;
         if (moving || u.buildPlan() != null || !state.isPlaying() || state.isEditor()
             || !type.canAttack || !u.hasWeapons() || u instanceof BlockUnitc
@@ -113,13 +144,7 @@ final class CombatTools {
             return;
         }
         owner = u;
-        // 复用 MobileInput 的候选筛选与提前量计算，避开触屏、摄像机及移动控制。
-        if (Units.invalidateTarget(target, u, u.range()) || !visible(target)
-            || (target instanceof Unit other && !other.checkTarget(type.targetAir, type.targetGround))) {
-            target = Units.closestTarget(u.team, u.x, u.y, u.range(),
-                other -> visible(other) && other.checkTarget(type.targetAir, type.targetGround),
-                b -> type.targetGround && type.targetBuildingsMobile && visible(b));
-        }
+        Teamc target = tactics.update(u, anchor, radiusWorld);
         if (target != null) {
             miner.pause("combat");
             if (u.mineTile != null || !control.input.canShoot()) {
@@ -137,7 +162,7 @@ final class CombatTools {
             u.aim(x, y, true);
             if (type.omniMovement && type.faceTarget) u.lookAt(x, y);
         }
-        player.shooting = fire && target != null;
+        player.shooting = fire && tactics.inRange();
         u.controlWeapons(player.shooting);
     }
 }
