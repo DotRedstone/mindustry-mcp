@@ -15,7 +15,7 @@ import static mindustry.Vars.*;
 /** 仅在游戏主线程使用。每次原版 Logic 消费队列前核对本批目标。 */
 final class ConstructionTask {
     private static final int MAX_RETRIES = 2;
-    private static final long RETRY_MS = 1_000, TIMEOUT_MS = 60_000;
+    private static final long RETRY_MS = 1_000, CONFIG_SYNC_MS = 2_000, TIMEOUT_MS = 60_000;
     private static ConstructionTask current;
     private static long sequence;
 
@@ -47,6 +47,37 @@ final class ConstructionTask {
                 throw new IllegalArgumentException("plan[" + plans.size() + "]: " + e.getMessage());
             }
         }
+        validateBridges();
+    }
+
+    private void validateBridges() {
+        if (plans.stream().noneMatch(p -> p.receiver != null)) return;
+        var config = new BuildConfig(plans.stream().map(p -> p.goal).toList());
+        Map<Tile, ConstructionPlan> byTile = new HashMap<>();
+        for (var p : plans) byTile.put(p.tile, p);
+        Set<ConstructionPlan> checked = new HashSet<>();
+        for (var start : plans) {
+            if (start.receiver == null || checked.contains(start)) continue;
+            Set<ConstructionPlan> path = new HashSet<>();
+            for (var p = start; p != null && p.receiver != null && !checked.contains(p);) {
+                if (!path.add(p)) throw new IllegalArgumentException("plan[" + p.index + "]: cyclic bridge_to");
+                String error = config.linkError(p.goal);
+                if (error != null) throw new IllegalArgumentException("plan[" + p.index + "]: " + error);
+                if (!byTile.containsKey(p.receiver) && !p.receiverReady()) {
+                    throw new IllegalArgumentException("plan[" + p.index + "]: bridge_to requires a built or in-task receiver");
+                }
+                p = byTile.get(p.receiver);
+            }
+            checked.addAll(path);
+        }
+    }
+
+    // 同批中的原版计划可能被重排，发送端必须等接收端实际落成后才能入队。
+    private void selectBatch() {
+        for (var p : plans) {
+            if (!p.verified && p.receiverReady()) batch.add(p);
+            if (batch.size() == batchSize) break;
+        }
     }
 
     static String validate(JsonValue args) {
@@ -59,6 +90,7 @@ final class ConstructionTask {
 
     private static String prepare(JsonValue args, boolean preview) {
         if (args == null || !args.isObject()) return error("expected arguments");
+        if (args.has("config_item") || args.has("bridge_to")) return error("configuration belongs inside individual plans");
         for (String flag : List.of("dry_run", "allow_merge")) {
             if (args.has(flag) && !args.get(flag).isBoolean()) return error("expected boolean " + flag);
         }
@@ -76,7 +108,10 @@ final class ConstructionTask {
         List<ConstructionPlan> pending = task.plans.stream().filter(p -> !p.verified).toList();
         for (var p : pending) {
             String issue = p.conflict();
-            if (issue != null) return error("plan[" + p.index + "]: " + issue);
+            if (issue != null) {
+                return "{\"ok\":false,\"queued\":0,\"error\":" + quote("plan[" + p.index + "]: " + issue)
+                    + ",\"plan\":" + p.describe(false) + "}";
+            }
         }
         // 已建目标不再计费，但仍参与整单占地和物流冲突检查。
         if (pending.size() != task.plans.size()) {
@@ -85,7 +120,8 @@ final class ConstructionTask {
         }
         JsonValue check = task.submit(pending, true);
         if (!check.getBoolean("ok")) return json(check);
-        task.batch.addAll(pending.subList(0, Math.min(task.batchSize, pending.size())));
+        task.selectBatch();
+        if (task.batch.isEmpty() && !pending.isEmpty()) return error("bridge_to receiver unavailable");
         if (preview) {
             if (task.batch.size() < pending.size()) {
                 JsonValue first = task.submit(task.batch, true);
@@ -152,10 +188,20 @@ final class ConstructionTask {
             var p = it.next();
             if (p.built()) {
                 p.verified = true;
+                p.configSince = -1;
                 release(p);
                 it.remove();
                 lastProgress = time;
                 continue;
+            }
+            if (p.placed()) {
+                // 地图落成和配置可能分帧同步。撤下原计划，等待期间禁止重建或改写配置。
+                release(p);
+                if (p.configSince == -1) p.configSince = lastProgress = time;
+                if (time - p.configSince < CONFIG_SYNC_MS) continue;
+            } else if (!p.receiverReady()) {
+                stop("blocked", "plan[" + p.index + "]: bridge_to receiver changed");
+                return;
             }
             String issue = p.conflict();
             if (issue != null) {
@@ -186,19 +232,25 @@ final class ConstructionTask {
             return;
         }
         // 批次交接和最终验收时重新核对前面已建的目标。
+        boolean complete = true;
         for (var p : plans) {
             if (p.built()) {
                 p.verified = true;
-            } else if (p.verified || batch.size() < batchSize) {
+            } else {
+                complete = false;
                 String issue = p.conflict();
                 if (issue != null) {
                     stop("blocked", "plan[" + p.index + "]: " + issue);
                     return;
                 }
-                batch.add(p);
             }
         }
-        if (batch.isEmpty()) stop("completed", null);
+        if (complete) {
+            stop("completed", null);
+            return;
+        }
+        selectBatch();
+        if (batch.isEmpty()) stop("blocked", "bridge_to receiver unavailable");
         else enqueue(batch);
     }
 
