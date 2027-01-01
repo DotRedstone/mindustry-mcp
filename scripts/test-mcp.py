@@ -82,6 +82,11 @@ def verify(port, token):
                  "analyze_logistics", "trace_item_flow"):
         result = call(name, {})
         check(result.get("ok") is False and result.get("queued", 0) == 0, (name, result))
+    coast = schemas["plan_coastal_defense"]
+    check(set(coast["required"]) == {"x", "y"} and coast["properties"]["max_turrets"]["maximum"] == 12, coast)
+    check(coast["properties"]["action"]["enum"] == ["plan", "audit"], coast)
+    offline = call("plan_coastal_defense", {"x": 10, "y": 10})
+    check(not offline["ok"] and offline["dry_run"] and offline["queued"] == 0 and offline["plans"] == [], offline)
     field = schemas["plan_production"]
     check(set(field["required"]) == {"product", "x", "y"}, field)
     check("coal" in field["properties"]["product"]["enum"] and field["properties"]["max_drills"]["default"] == 24, field)

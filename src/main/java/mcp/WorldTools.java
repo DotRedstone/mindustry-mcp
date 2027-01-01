@@ -77,6 +77,7 @@ final class WorldTools {
         int cx = args.getInt("x");
         int cy = args.getInt("y");
         int r = Math.min(args.getInt("radius", 10), 18);
+        StringJoiner terrain = new StringJoiner(",", "[", "]");
         StringBuilder rows = new StringBuilder("[");
         StringBuilder blds = new StringBuilder("[");
         ObjectSet<Building> seen = new ObjectSet<>();
@@ -84,10 +85,12 @@ final class WorldTools {
         for (int y = cy + r; y >= cy - r; y--) {
             if (!firstRow) rows.append(",");
             firstRow = false;
-            StringBuilder line = new StringBuilder();
+            StringBuilder line = new StringBuilder(), ground = new StringBuilder();
             for (int x = cx - r; x <= cx + r; x++) {
                 Tile t = world.tile(x, y);
-                if (t == null) { line.append('?'); continue; }
+                if (t == null) { line.append('?'); ground.append('?'); continue; }
+                ground.append(t.solid() ? '#' : CoastSurvey.water(t) ? (t.floor().isDeep() ? '~' : 'w')
+                    : t.floor().isLiquid ? '!' : '.');
                 if (t.build != null) {
                     if (seen.add(t.build)) {
                         if (!firstB) blds.append(",");
@@ -121,10 +124,13 @@ final class WorldTools {
                     line.append('.');
                 }
             }
+            terrain.add(quote(ground.toString()));
             rows.append(quote(line.toString()));
         }
         rows.append("]");
         blds.append("]");
-        return "{\"center\":[" + cx + "," + cy + "],\"radius\":" + r + ",\"legend\":\"K=core,D=drill,>^<v=conveyor,R=router,A=distributor,+=junction,O=overflow,U=underflow,S=sorter,I=inverted-sorter,H=bridge,M=mass-driver,L=unloader,B=building,#=wall,c=copper,l=lead,o=coal,s=sand,t=titanium\",\"grid\":" + rows + ",\"buildings\":" + blds + "}";
+        return "{\"center\":[" + cx + "," + cy + "],\"radius\":" + r + ",\"terrain\":" + terrain
+            + ",\"terrain_legend\":\"~=deep water,w=shallow water,!=other liquid,#=solid,.=land,?=outside\""
+            + ",\"legend\":\"K=core,D=drill,>^<v=conveyor,R=router,A=distributor,+=junction,O=overflow,U=underflow,S=sorter,I=inverted-sorter,H=bridge,M=mass-driver,L=unloader,B=building,#=wall,c=copper,l=lead,o=coal,s=sand,t=titanium\",\"grid\":" + rows + ",\"buildings\":" + blds + "}";
     }
 }

@@ -22,11 +22,27 @@ final class CombatTools {
             && entity instanceof Healthc hp && hp.isValid() && !entity.inFogTo(player.team());
     }
 
+    // v160.9 按水上移动组件标记 naval。悬浮、涉水或站在水面上都不足以判定为舰艇。
+    static boolean naval(Unit u) {
+        return u.type.naval && !u.isFlying();
+    }
+
+    private static String capabilities(Unit u) {
+        String domain = u.isFlying() ? "air" : naval(u) ? "naval" : "ground";
+        // 无攻击武器时原版 range() 可能回退到采矿距离，维修挂载也会使 hasWeapons() 为真。
+        boolean attack = u.hasWeapons() && u.type.canAttack;
+        return ",\"domain\":" + quote(domain) + ",\"has_weapons\":" + u.hasWeapons()
+            + ",\"can_attack\":" + attack + ",\"weapon_range_tiles\":" + (attack ? u.range() / tilesize : 0f)
+            + ",\"can_target_air\":" + (attack && u.type.targetAir)
+            + ",\"can_target_ground\":" + (attack && u.type.targetGround);
+    }
+
     private static String describe(Teamc entity, float x, float y) {
         boolean unit = entity instanceof Unit;
         Healthc hp = (Healthc)entity;
         return "{\"id\":" + entity.id() + ",\"team\":" + quote(entity.team().name)
             + ",\"kind\":" + quote(unit ? (((Unit)entity).isFlying() ? "air" : "ground") : "building")
+            + (entity instanceof Unit u ? capabilities(u) : "")
             + ",\"type\":" + quote(unit ? ((Unit)entity).type.name : ((Building)entity).block.name)
             + ",\"tile_x\":" + entity.tileX() + ",\"tile_y\":" + entity.tileY()
             + ",\"world_x\":" + entity.x() + ",\"world_y\":" + entity.y()
@@ -46,7 +62,12 @@ final class CombatTools {
         float x = args.has("x") ? args.getInt("x") * (float)tilesize : player.x;
         float y = args.has("y") ? args.getInt("y") * (float)tilesize : player.y;
         List<Teamc> seen = new ArrayList<>();
-        for (Unit u : Groups.unit) if (visible(u)) seen.add(u);
+        int navalUnits = 0;
+        for (Unit u : Groups.unit) {
+            if (!visible(u)) continue;
+            seen.add(u);
+            if (naval(u)) navalUnits++;
+        }
         int units = seen.size();
         if (args.getBoolean("include_buildings", false)) {
             for (Building b : Groups.build) if (visible(b)) seen.add(b);
@@ -59,7 +80,7 @@ final class CombatTools {
         for (var t : spawner.getSpawns()) markers.add("[" + t.x + "," + t.y + "]");
         return "{\"ok\":true,\"spawn_tiles\":" + markers + ",\"scope\":\"client_visible\",\"wave\":" + state.wave
             + ",\"tick\":" + state.tick + ",\"wave_enemies\":" + state.enemies
-            + ",\"visible_units\":" + units + ",\"matched\":" + seen.size()
+            + ",\"visible_units\":" + units + ",\"visible_naval\":" + navalUnits + ",\"matched\":" + seen.size()
             + ",\"truncated\":" + (seen.size() > limit) + ",\"tile_size\":" + tilesize
             + ",\"origin_world\":[" + x + "," + y + "],\"enemies\":" + list + "}";
     }

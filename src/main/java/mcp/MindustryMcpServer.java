@@ -180,7 +180,7 @@ public class MindustryMcpServer implements ApplicationListener {
             httpServer = HttpServer.create(new InetSocketAddress(bindHost, mcpPort), 0);
             httpServer.createContext("/mcp", this::handleMcpRequest);
             httpServer.createContext("/health", ex -> {
-                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.7-dev-v160.9\"}");
+                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.8-dev-v160.9\"}");
             });
             httpServer.setExecutor(Executors.newCachedThreadPool());
             httpServer.start();
@@ -242,7 +242,7 @@ public class MindustryMcpServer implements ApplicationListener {
                 String res = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{"
                     + "\"protocolVersion\":\"2025-03-26\","
                     + "\"capabilities\":{\"tools\":{}},"
-                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.7-dev-v160.9\"}"
+                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.8-dev-v160.9\"}"
                     + "}}";
                 sendJson(ex, 200, res);
                 return;
@@ -262,13 +262,20 @@ public class MindustryMcpServer implements ApplicationListener {
                         "{\"host\":{\"type\":\"string\"},\"port\":{\"type\":\"integer\"},\"bot_name\":{\"type\":\"string\"},\"mods\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}") + ","
                     + toolDef("disconnect", "Disconnect from the current Mindustry server", "{}") + ","
                     + toolDef("get_status", "Get connection status, wave, map, bot & all players' real-time coordinates/cursor, core items, power summary, and build queue size", "{}") + ","
-                    + toolDef("get_enemies", "List client-visible enemies nearest to the bot or tile (x,y), with tile and world coordinates. Optional radius in tiles. Wave count is separate.",
+                    + toolDef("get_enemies", "List client-visible enemies nearest to the bot or tile (x,y), with domain (naval, air, ground), weapon range, target types and tile/world coordinates. Optional radius in tiles. Wave count is separate.",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100},\"include_buildings\":{\"type\":\"boolean\"}}") + ","
                     + AutonomyTools.definitions() + ","
                     + toolDef("find_ores", "Find ore clusters on the map (copper, lead, coal, titanium, thorium, scrap, sand), sorted by distance to (x,y) or Core",
                         "{\"item\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
-                    + toolDef("inspect_region", "Inspect a region as an ASCII grid with logistics symbols, bridge endpoints and item filter settings",
+                    + toolDef("inspect_region", "Inspect ASCII grid and terrain including shallow and deep water, logistics symbols, bridge endpoints and item filters",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"include_items\":{\"type\":\"boolean\"}}") + ","
+                    + toolDef("plan_coastal_defense", "Audit the coast before building. Compare ready naval and air coverage over water with gaps. Plan guns, seaward walls and initial ammo deliveries outside known drop zones. Preview only. Load each turret after building and audit again.",
+                        """
+                        {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
+                         "x":{"type":"integer"},"y":{"type":"integer"},
+                         "radius":{"type":"integer","minimum":6,"maximum":40,"default":24},
+                         "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6}}
+                        """, "x", "y") + ","
                     + toolDef("analyze_logistics", "Inspect nearby item flow and possible conflicts. Optional plans overlay only, without queuing.",
                         "{" + FLOW_FIELDS + ",\"radius\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":32,\"default\":10}}", "x", "y") + ","
                     + toolDef("trace_item_flow", "Trace possible outputs from a friendly building, optionally for a specific item. Does not measure throughput.",
@@ -372,6 +379,7 @@ public class MindustryMcpServer implements ApplicationListener {
             case "salvage_ruins": return driver.salvage.command(args);
             case "find_ores": return WorldTools.findOres(args);
             case "inspect_region": return WorldTools.inspectRegion(args);
+            case "plan_coastal_defense": return CoastalDefense.plan(args);
             case "analyze_logistics": return FlowAnalysis.analyze(args);
             case "trace_item_flow": return FlowAnalysis.trace(args);
             case "get_recipes": return ProductionTools.getRecipes(args);
