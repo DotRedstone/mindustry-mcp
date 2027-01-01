@@ -209,6 +209,7 @@ final class SupplyTest implements AutoSupply.Requests {
             supply.update(unit);
         }
         check(!supply.active() && unit.stack.amount == 5 && deposits == 2, "target filled");
+        check(supply.reservesCargo(unit), "protect cargo from resumed mining");
         unit.clearItem();
         press.items.clear();
         start();

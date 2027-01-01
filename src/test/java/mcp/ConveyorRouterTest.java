@@ -177,6 +177,24 @@ public final class ConveyorRouterTest implements ApplicationListener {
         ConstructionTaskTest.run();
         reset();
         AutonomyTest.run();
+        reset();
+        AutonomyControlTest.run();
+        reset();
+        GuardPatrolTest.run();
+        reset();
+        FlightControlTest.run();
+        reset();
+        CombatTacticsTest.run();
+        reset();
+        AutoRetreatTest.run();
+        reset();
+        MiningTest.run();
+        reset();
+        SalvageTest.run();
+        reset();
+        SupplyTest.run();
+        reset();
+        DriverIntegrationTest.run();
         System.exit(0);
     }
 }

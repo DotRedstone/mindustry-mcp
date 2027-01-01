@@ -1,144 +1,211 @@
 package mcp;
 
-import arc.*;
-import arc.math.*;
-import arc.math.geom.*;
-import arc.util.*;
-import mindustry.*;
-import mindustry.entities.units.*;
-import mindustry.gen.*;
+import arc.ApplicationListener;
+import arc.Core;
+import arc.math.geom.Position;
+import arc.util.serialization.JsonValue;
+import mindustry.entities.units.BuildPlan;
+import mindustry.game.Team;
+import mindustry.gen.Unit;
 
-/**
- * Main-thread unit driver that keeps Core.camera synced to the bot unit
- * and smoothly flies the unit toward active BuildPlans or explicit waypoints
- * while respecting unit.speed() so NetServer anti-cheat never flags movement.
- */
+import static mindustry.Vars.*;
+
+/** 统一处理手动指令、重生与自主任务，只有当前选中的模式能驱动单位移动。 */
 public class BotDriver implements ApplicationListener {
     final AutoSalvage salvage = new AutoSalvage();
     final AutoMiner miner = new AutoMiner();
     final CombatTools combat = new CombatTools();
+    final AutonomyControl autonomy = new AutonomyControl();
+    final GuardPatrol duty = new GuardPatrol();
+    final AutoRetreat retreat = new AutoRetreat();
+    final AutoSupply supply = new AutoSupply();
+    private Unit owner;
+    private int ownerId;
+    private Team team;
+    private boolean online;
     public volatile float targetWorldX = Float.NaN;
     public volatile float targetWorldY = Float.NaN;
     public volatile String lastAction = "idle";
 
     public void setMoveTargetTile(int tileX, int tileY) {
-        this.targetWorldX = tileX * Vars.tilesize;
-        this.targetWorldY = tileY * Vars.tilesize;
-        this.lastAction = "moving_to(" + tileX + "," + tileY + ")";
+        suspend("manual");
+        targetWorldX = tileX * tilesize;
+        targetWorldY = tileY * tilesize;
+        lastAction = "moving_to(" + tileX + "," + tileY + ")";
+    }
+
+    public void clearMoveTarget() {
+        targetWorldX = targetWorldY = Float.NaN;
+    }
+
+    private void suspend(String reason) {
+        combat.release();
+        miner.pause(reason);
+        supply.pause();
+        salvage.pause();
+    }
+
+    private void stopAutomatic() {
+        combat.reset();
+        duty.reset();
+        retreat.reset();
+        miner.reset();
+        supply.stop();
+        salvage.stop();
+    }
+
+    String controlAutonomy(JsonValue args) {
+        boolean wasPaused = autonomy.paused();
+        String result = autonomy.command(args);
+        if (autonomy.consumeStop()) {
+            stopAutomatic();
+            result = "{\"ok\":true,\"autonomy\":" + autonomy.status() + "}";
+        } else if (!wasPaused && autonomy.paused()) {
+            suspend("paused");
+        }
+        return result;
     }
 
     void reset() {
         ConstructionTask.reset();
         ProductionSampler.reset();
-        combat.reset();
-        miner.reset();
-        salvage.stop();
+        stopAutomatic();
+        supply.reset();
+        salvage.reset();
+        autonomy.reset();
+        owner = null;
+        team = null;
+        online = false;
         clearMoveTarget();
         lastAction = "idle";
     }
 
-    public void clearMoveTarget() {
-        this.targetWorldX = Float.NaN;
-        this.targetWorldY = Float.NaN;
+    private void loseUnit() {
+        combat.release();
+        miner.respawn();
+        retreat.respawn();
+        duty.respawn();
+        supply.pause();
+        salvage.stop();
+        owner = null;
+        clearMoveTarget();
+    }
+
+    // 拆除计划只有坐标，必须在原版 Logic 消费队列之前处理抢占和身份变化。
+    void beforeLogic() {
+        if (team != null && (!state.isGame() || player == null || player.team() != team || online && !net.client())) {
+            reset();
+            return;
+        }
+        salvage.validate();
+        if (!salvage.active()) return;
+        var plans = player.unit().plans;
+        boolean manual = plans.size > 1 || (!plans.isEmpty() && !salvage.owns(plans.first()));
+        if (manual || autonomy.paused() || !Float.isNaN(targetWorldX) || duty.active() || supply.active()) salvage.pause();
     }
 
     @Override
     public void update() {
-        if (!Vars.state.isGame() || Vars.player == null) {
+        if (!state.isGame() || player == null || team != null && team != player.team() || online && !net.client()) {
             reset();
             return;
         }
-
+        team = player.team();
+        online = net.client();
         ProductionSampler.tick();
-        if (Vars.player.dead()) {
-            combat.release();
-            miner.pause("respawning");
-            clearMoveTarget();
+        Unit unit = player.unit();
+        if (owner != null && (owner != unit || ownerId != unit.id || player.dead())) loseUnit();
+        if (player.dead()) {
             lastAction = "respawning";
             return;
         }
-
-        Unit unit = Vars.player.unit();
-
-        // Keep virtual camera locked onto our unit so NetServer syncs nearby entities
+        owner = unit;
+        ownerId = unit.id;
         Core.camera.position.set(unit.x, unit.y);
-        Vars.player.set(unit.x, unit.y);
-
-        // Determine movement target: active BuildPlan takes priority if outside build range
-        float destX = Float.NaN;
-        float destY = Float.NaN;
-        float stopDist = 8f;
-
-        BuildPlan plan = unit.buildPlan();
-        boolean manual = plan != null || !Float.isNaN(targetWorldX);
-        if (manual) miner.pause("manual");
-        combat.update(unit, manual, miner);
-        boolean automaticMove = false;
-        if (plan != null && unit.canBuild()) {
-            float px = plan.drawx();
-            float py = plan.drawy();
-            float buildRange = Vars.state.rules.infiniteResources ? Float.MAX_VALUE : unit.type.buildRange;
-            if (!unit.within(px, py, buildRange * 0.72f)) {
-                destX = px;
-                destY = py;
-                stopDist = buildRange * 0.65f;
-                lastAction = "approaching_build(" + plan.x + "," + plan.y + ")";
-            } else {
-                lastAction = "building(" + plan.x + "," + plan.y + ")";
-            }
-        } else if (!Float.isNaN(targetWorldX) && !Float.isNaN(targetWorldY)) {
-            destX = targetWorldX;
-            destY = targetWorldY;
-            stopDist = 8f;
-            lastAction = "moving";
-        } else if (combat.tracking()) {
-            lastAction = Vars.player.shooting ? "firing" : "tracking";
-        } else if (salvage.active()) {
-            miner.pause("salvage");
-            Building ruin = salvage.approach(unit);
-            lastAction = "salvage";
-            if (ruin != null) {
-                automaticMove = true;
-                destX = ruin.x;
-                destY = ruin.y;
-                stopDist = 0f;
-            }
-        } else {
-            Position goal = miner.update(unit);
-            lastAction = "idle";
-            if (goal != null) {
-                automaticMove = true;
-                destX = goal.getX();
-                destY = goal.getY();
-                stopDist = 0f;
-                lastAction = "auto_mine_travel";
-            } else if (unit.mineTile != null) {
-                lastAction = "mining";
-            }
+        player.set(unit.x, unit.y);
+        if (!state.isPlaying() || state.isEditor() || state.gameOver) {
+            suspend("inactive");
+            return;
         }
 
-        if (!Float.isNaN(destX) && !Float.isNaN(destY)) {
-            float dx = destX - unit.x;
-            float dy = destY - unit.y;
-            float dist = Mathf.len(dx, dy);
-            if (dist <= stopDist) {
-                unit.vel.setZero();
-                if (plan == null && !automaticMove) {
+        BuildPlan plan = unit.buildPlan();
+        boolean building = plan != null && !salvage.owns(plan);
+        boolean moving = !Float.isNaN(targetWorldX);
+        Position fallback = null;
+        boolean withdrawing = false;
+        if (building || moving || autonomy.paused()) {
+            suspend(autonomy.paused() ? "paused" : "manual");
+        } else {
+            fallback = retreat.update(unit);
+            withdrawing = retreat.retreating();
+            if (withdrawing) suspend("retreat");
+            else combat.update(unit, false, miner, duty.anchor(), duty.radiusWorld());
+        }
+        boolean held = supply.reservesCargo(unit);
+        if (held) miner.pause("supply_cargo");
+        var mode = autonomy.select(building, moving, withdrawing, combat.tracking(),
+            duty.active(), supply.active(), salvage.active(), miner.enabled() && !held);
+        Position goal = null;
+        switch (mode) {
+            case BUILD -> {
+                followBuild(unit, plan);
+                return;
+            }
+            case MOVE -> {
+                lastAction = "moving";
+                if (FlightControl.move(unit, targetWorldX, targetWorldY, tilesize, false)) {
                     clearMoveTarget();
                     lastAction = "arrived";
                 }
-            } else {
-                // Smooth velocity capped at 90% of unit.speed() to stay well within NetServer maxMove
-                float speed = unit.speed() * 0.90f;
-                float vx = (dx / dist) * speed;
-                float vy = (dy / dist) * speed;
-                unit.vel.set(vx, vy);
-                unit.moveAt(Tmp.v1.set(vx, vy));
-                unit.lookAt(destX, destY);
-                unit.aim(destX, destY);
+                return;
             }
+            case PAUSED -> lastAction = "paused";
+            case RETREAT -> {
+                goal = fallback;
+                lastAction = "retreat";
+            }
+            case COMBAT -> {
+                salvage.pause();
+                supply.pause();
+                goal = combat.movement();
+                lastAction = player.shooting ? "firing" : "tracking";
+            }
+            case DUTY -> {
+                miner.pause("duty");
+                salvage.pause();
+                supply.pause();
+                goal = duty.update(unit);
+                lastAction = "duty";
+            }
+            case SUPPLY -> {
+                miner.pause("supply");
+                salvage.pause();
+                goal = supply.update(unit);
+                lastAction = "supply";
+            }
+            case SALVAGE -> {
+                miner.pause("salvage");
+                goal = salvage.approach(unit);
+                lastAction = "salvage";
+            }
+            case MINE -> {
+                goal = miner.update(unit);
+                lastAction = goal != null ? "auto_mine_travel" : unit.mineTile != null ? "mining" : "idle";
+            }
+            case IDLE -> lastAction = "idle";
+        }
+        if (goal == null) FlightControl.idle(unit);
+        else FlightControl.move(unit, goal.getX(), goal.getY(), 0f, mode == AutonomyControl.Mode.COMBAT);
+    }
+
+    private void followBuild(Unit unit, BuildPlan plan) {
+        float range = state.rules.infiniteResources ? Float.MAX_VALUE : unit.type.buildRange;
+        if (!unit.within(plan.drawx(), plan.drawy(), range * 0.72f)) {
+            FlightControl.move(unit, plan.drawx(), plan.drawy(), range * 0.65f, false);
+            lastAction = "approaching_build(" + plan.x + "," + plan.y + ")";
         } else {
-            unit.vel.scl(0.8f);
+            FlightControl.idle(unit);
+            lastAction = "building(" + plan.x + "," + plan.y + ")";
         }
     }
 }

@@ -46,7 +46,7 @@ final class AutoSupply {
     private SupplyOrder order;
     private Phase phase = Phase.idle;
     private String reason;
-    private boolean paused;
+    private boolean paused, protectCargo;
     private int delivered, cargo, requested, stockBefore, rechecks;
     private long deadline, feedbackUntil, nextRequest;
 
@@ -61,7 +61,7 @@ final class AutoSupply {
         switch (action) {
             case "status", "stop" -> {
                 if (args.size != 1) return error("unexpected_arguments");
-                if (action.equals("stop") && active()) finish(Phase.stopped, null);
+                if (action.equals("stop")) stop();
                 return status();
             }
             case "start", "preview" -> {
@@ -78,6 +78,7 @@ final class AutoSupply {
                         .put("active", active()).toString(Jval.Jformat.plain);
                 }
                 order = plan;
+                protectCargo = false;
                 deadline = requests.now() + TIMEOUT;
                 delivered = cargo = requested = rechecks = 0;
                 reason = null;
@@ -105,9 +106,20 @@ final class AutoSupply {
         };
     }
 
+    void stop() {
+        if (active()) finish(Phase.stopped, null);
+    }
+
+    // 取货请求在取消后仍可能到达。确认当前机体空载且反馈等待期已过，才交回采矿模块。
+    boolean reservesCargo(Unit u) {
+        if (protectCargo && (order.unit != u || order.unitId != u.id
+            || (u.stack.amount == 0 && requests.now() >= nextRequest))) protectCargo = false;
+        return protectCargo;
+    }
+
     String status() {
         Jval result = order == null ? Jval.newObject() : order.describe();
-        result.put("ok", true).put("active", active()).put("phase", phase.name())
+        result.put("ok", true).put("active", active()).put("phase", phase.name()).put("cargo_protected", protectCargo)
             .put("paused", paused).put("delivered", delivered).put("rechecks", rechecks);
         if (reason != null) result.put("reason", reason);
         if (order != null) result.put("remaining", order.amount - delivered);
@@ -117,6 +129,7 @@ final class AutoSupply {
     }
 
     void reset() {
+        protectCargo = false;
         order = null;
         phase = Phase.idle;
         reason = null;
@@ -126,6 +139,7 @@ final class AutoSupply {
     }
 
     private void finish(Phase end, String why) {
+        protectCargo = phase == Phase.withdrawing || phase == Phase.depositing || order.unit.stack.amount > 0;
         // 原版没有撤销或去重键。停止后也不要紧接着再取一批。
         if (phase == Phase.withdrawing || phase == Phase.depositing) {
             nextRequest = Math.max(nextRequest, feedbackUntil);

@@ -1,0 +1,71 @@
+package mcp;
+
+import static mcp.MindustryMcpServer.toolDef;
+
+/** 自主行为工具的公开参数。具体启用条件由各行为模块校验。 */
+final class AutonomyTools {
+    private AutonomyTools() {}
+
+    static String definitions() {
+        return String.join(",",
+            toolDef("control_autonomy", "Query, pause, resume or stop autonomous modes. Manual movement and construction are preserved.",
+                """
+                { "action": { "type": "string", "enum": [ "status", "pause", "resume", "stop" ] } }
+                """),
+            toolDef("set_guard", "Hold a tile and return on respawn. Requires x,y when enabled. Replaces patrol. Configure targeting and firing separately.",
+                """
+                { "enabled": { "type": "boolean" },
+                 "x": { "type": "integer" },
+                 "y": { "type": "integer" },
+                 "radius": { "type": "integer", "minimum": 1, "maximum": 64, "default": 12 } }
+                """, "enabled"),
+            toolDef("set_patrol", "Cycle between 2-16 tile pairs. Replaces guard. Does not enable firing.",
+                """
+                { "enabled": { "type": "boolean" },
+                 "points": { "type": "array", "minItems": 2, "maxItems": 16,
+                            "items": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 } },
+                 "radius": { "type": "integer", "minimum": 1, "maximum": 64, "default": 12 },
+                 "dwell_ticks": { "type": "integer", "minimum": 0, "maximum": 2147483647, "default": 0 } }
+                """, "enabled"),
+            toolDef("set_auto_target", "Aim at visible enemies. Fire and bounded flying pursuit are separate opt-ins. Standoff is a fraction of weapon range.",
+                """
+                { "enabled": { "type": "boolean" },
+                 "fire": { "type": "boolean" },
+                 "chase": { "type": "boolean" },
+                 "chase_radius": { "type": "number", "minimum": 1, "maximum": 128, "default": 32 },
+                 "standoff": { "type": "number", "minimum": 0.25, "maximum": 0.95, "default": 0.8 } }
+                """, "enabled"),
+            toolDef("set_auto_retreat", "Withdraw a damaged flyer to a repair site, core or specified tile pair. Resume above the higher threshold.",
+                """
+                { "enabled": { "type": "boolean" },
+                 "retreat_pct": { "type": "number", "minimum": 0, "maximum": 100, "default": 30 },
+                 "resume_pct": { "type": "number", "minimum": 0, "maximum": 100, "default": 80 },
+                 "x": { "type": "integer" },
+                 "y": { "type": "integer" } }
+                """, "enabled"),
+            toolDef("set_auto_mine", "Mine as a flyer. Specify one item, stock targets, or neither for automatic selection.",
+                """
+                { "enabled": { "type": "boolean" },
+                 "item": { "type": "string" },
+                 "targets": { "type": "object", "minProperties": 1,
+                 "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 2147483647 } } }
+                """, "enabled"),
+            toolDef("supply_items", "Preview or start a finite core delivery. Supply x,y,item,amount and optional reserve. For status or stop send only action.",
+                """
+                { "action": { "type": "string", "enum": [ "preview", "start", "status", "stop" ] },
+                 "x": { "type": "integer" },
+                 "y": { "type": "integer" },
+                 "item": { "type": "string" },
+                 "amount": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                 "reserve": { "type": "integer", "minimum": 0, "maximum": 2147483647, "default": 0 } }
+                """),
+            toolDef("salvage_ruins", "Preview neutral low-risk ruins. Start dismantles one fixed batch. Status reads progress. Stop cancels pending salvage.",
+                """
+                { "action": { "type": "string", "enum": [ "preview", "start", "status", "stop" ] },
+                 "x": { "type": "integer" },
+                 "y": { "type": "integer" },
+                 "radius": { "type": "integer", "minimum": 0, "maximum": 128, "default": 32 },
+                 "limit": { "type": "integer", "minimum": 1, "maximum": 64, "default": 20 } }
+                """));
+    }
+}

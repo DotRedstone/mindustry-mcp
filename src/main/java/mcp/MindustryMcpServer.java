@@ -129,7 +129,7 @@ public class MindustryMcpServer implements ApplicationListener {
         Core.app.addListener(new ApplicationListener() { public void update() { asyncCore.begin(); } });
         Core.app.addListener(new ApplicationListener() {
             public void update() {
-                driver.salvage.validate();
+                driver.beforeLogic();
                 ConstructionTask.tick();
             }
         });
@@ -180,7 +180,7 @@ public class MindustryMcpServer implements ApplicationListener {
             httpServer = HttpServer.create(new InetSocketAddress(bindHost, mcpPort), 0);
             httpServer.createContext("/mcp", this::handleMcpRequest);
             httpServer.createContext("/health", ex -> {
-                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.5-dev-v160.9\"}");
+                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.6-dev-v160.9\"}");
             });
             httpServer.setExecutor(Executors.newCachedThreadPool());
             httpServer.start();
@@ -242,7 +242,7 @@ public class MindustryMcpServer implements ApplicationListener {
                 String res = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{"
                     + "\"protocolVersion\":\"2025-03-26\","
                     + "\"capabilities\":{\"tools\":{}},"
-                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.5-dev-v160.9\"}"
+                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.6-dev-v160.9\"}"
                     + "}}";
                 sendJson(ex, 200, res);
                 return;
@@ -264,12 +264,7 @@ public class MindustryMcpServer implements ApplicationListener {
                     + toolDef("get_status", "Get connection status, wave, map, bot & all players' real-time coordinates/cursor, core items, power summary, and build queue size", "{}") + ","
                     + toolDef("get_enemies", "List client-visible enemies nearest to the bot or tile (x,y), with tile and world coordinates. Optional radius in tiles. Wave count is separate.",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100},\"include_buildings\":{\"type\":\"boolean\"}}") + ","
-                    + toolDef("set_auto_target", "Require enabled true/false. Track enemies in range while idle. Only shoot if fire is explicitly true. Resumes after respawn, resets on map change or disconnect.",
-                        "{\"enabled\":{\"type\":\"boolean\"},\"fire\":{\"type\":\"boolean\"}}") + ","
-                    + toolDef("set_auto_mine", "Enable autonomous player mining on flying miners. Optional item, otherwise choose the least stocked available native ore. Pauses for manual tasks and combat.",
-                        "{\"enabled\":{\"type\":\"boolean\"},\"item\":{\"type\":\"string\"}}") + ","
-                    + toolDef("salvage_ruins", "Preview neutral low-risk ruins around tile x,y or the bot. Explicit start flies to and dismantles a fixed list one at a time. Stop cancels pending salvage.",
-                        "{\"action\":{\"type\":\"string\",\"enum\":[\"preview\",\"start\",\"stop\"]},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":128},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":64}}") + ","
+                    + AutonomyTools.definitions() + ","
                     + toolDef("find_ores", "Find ore clusters on the map (copper, lead, coal, titanium, thorium, scrap, sand), sorted by distance to (x,y) or Core",
                         "{\"item\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
                     + toolDef("inspect_region", "Inspect a region as an ASCII grid with logistics symbols, bridge endpoints and item filter settings",
@@ -360,6 +355,11 @@ public class MindustryMcpServer implements ApplicationListener {
             case "disconnect": return toolDisconnect();
             case "get_status": return toolGetStatus();
             case "get_enemies": return CombatTools.enemies(args);
+            case "control_autonomy": return driver.controlAutonomy(args);
+            case "set_guard": return driver.duty.guard(args);
+            case "set_patrol": return driver.duty.patrol(args);
+            case "set_auto_retreat": return driver.retreat.configure(args);
+            case "supply_items": return driver.supply.command(args);
             case "set_auto_target": return driver.combat.configure(args);
             case "set_auto_mine": return driver.miner.configure(args);
             case "salvage_ruins": return driver.salvage.command(args);
@@ -433,6 +433,10 @@ public class MindustryMcpServer implements ApplicationListener {
         sb.append(",\"map_size\":[").append(world.width()).append(",").append(world.height()).append("]");
         sb.append(",\"team\":").append(quote(player.team().name));
         sb.append(",\"wave_enemies\":").append(state.enemies);
+        sb.append(",\"autonomy\":").append(driver.autonomy.status());
+        sb.append(",\"duty\":").append(driver.duty.status());
+        sb.append(",\"auto_retreat\":").append(driver.retreat.status());
+        sb.append(",\"supply\":").append(driver.supply.status());
         sb.append(",\"salvage\":").append(driver.salvage.status());
         sb.append(",\"auto_mine\":").append(driver.miner.status());
         sb.append(",\"auto_target\":").append(driver.combat.status());
@@ -555,7 +559,7 @@ public class MindustryMcpServer implements ApplicationListener {
     private static final String TASK_PROPS = "{\"plans\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":1024,\"items\":" + PLAN_ITEM
         + "},\"batch_size\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":64,\"default\":8}," + BUILD_FLAGS + "}";
 
-    private static String toolDef(String name, String desc, String propsJson, String... required) {
+    static String toolDef(String name, String desc, String propsJson, String... required) {
         return "{\"name\":" + quote(name) + ",\"description\":" + quote(desc)
             + ",\"inputSchema\":{\"type\":\"object\",\"properties\":" + propsJson
             + (required.length == 0 ? "" : ",\"required\":" + JsonText.strArray(List.of(required))) + "}}";

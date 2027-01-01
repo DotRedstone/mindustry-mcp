@@ -63,6 +63,19 @@ def verify(port, token):
         fields = schema["properties"]["plans"]["items"]["properties"]
         check({"bridge_to", "config_item"} <= fields.keys(), name)
     check("allow_bridges" in schemas["route_conveyor"]["properties"], "allow_bridges")
+    for name in ("set_guard", "set_patrol", "set_auto_target", "set_auto_retreat", "set_auto_mine"):
+        check(schemas[name]["required"] == ["enabled"], name)
+        check(call(name, {"enabled": False}).get("ok"), name)
+        check(call(name, {"enabled": True}).get("ok") is False, name)
+    check("targets" in schemas["set_auto_mine"]["properties"], "mining targets")
+    check("chase" in schemas["set_auto_target"]["properties"], "chase")
+    for name in ("supply_items", "salvage_ruins"):
+        check("status" in schemas[name]["properties"]["action"]["enum"], name)
+        check(call(name, {"action": "status"})["ok"], name)
+    check(call("control_autonomy", {"action": "stop"})["autonomy"]["stop_pending"] is False, "stop")
+    status = call("get_status", {})
+    check({"autonomy", "duty", "auto_retreat", "supply", "auto_mine", "auto_target", "salvage"} <= status.keys(), "modes")
+    check(not status["connected"] and not status["duty"]["enabled"], "standby")
     check(call("inspect_task", {})["state"] == "idle", "inspect_task")
     check(call("sample_production", {})["status"] == "idle", "sample_production")
     for name in ("validate_plan", "execute_plan", "cancel_task", "plan_production",
