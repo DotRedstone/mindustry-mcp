@@ -67,7 +67,7 @@ mcp.yourdomain.com {
 
 ## 模块与工具
 
-[模块导航](docs/architecture.md)按职责列出 37 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，八个业务包分别处理地图、采矿、物流、生产、施工、防御、战斗和机体调度。
+[模块导航](docs/architecture.md)按职责列出 38 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，八个业务包分别处理地图、采矿、物流、生产、施工、防御、战斗和机体调度。
 
 入口类仍为 `mcp.MindustryMcpServer`。外部打包脚本需像 [setup.sh](scripts/setup.sh) 一样递归编译 `src/main/java` 下的 Java 文件，仅匹配 `src/main/java/mcp/*.java` 会漏掉业务包。
 
@@ -95,6 +95,16 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 ## 建造与物流约定
 
 参阅[物流布局与排障](docs/logistics.md)和[运输机制与受阻流向](docs/mechanics/transport.md)，了解分流、桥接、供弹与配方平衡。
+
+### 选择规划方式
+
+| 目标 | 工具与输入 | 需要另行处理 |
+| --- | --- | --- |
+| 从采矿到交货 | [`plan_production`](docs/factory-layout.md) 指定选区、产品和每秒产量，优先把加工区放在矿区与交付点之间 | 接电，核实原料与成品的实际吞吐 |
+| 只排工厂 | [`plan_factory_array`](docs/factory-array.md) 指定首排外侧原料入口、产品、台数和带型 | 逐排接通原料、成品和所需电力，保留门背面的空格 |
+| 整片矿区出货 | [`plan_production`](docs/planner.md#整片直采) 指定原矿并省略每秒产量 | 复核分线和剩余矿格 |
+
+例如预览三台共线硅厂，传入 `{"x":8,"y":8,"product":"silicon","count":3,"belt":"titanium-conveyor"}`。沿 `groups` 中每排端口的 `extension` 延伸。满载每秒需 9 沙和 4.5 煤。缺沙时先检查末台，前两台运转正常也可能掩盖末台停工。
 
 ### 从目标产量到现场验收
 
