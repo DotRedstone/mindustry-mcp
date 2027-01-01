@@ -85,6 +85,10 @@ def verify(port, token):
     coast = schemas["plan_coastal_defense"]
     check(set(coast["required"]) == {"x", "y"} and coast["properties"]["max_turrets"]["maximum"] == 12, coast)
     check(coast["properties"]["action"]["enum"] == ["plan", "audit"], coast)
+    check(coast["properties"]["use_routes"]["default"] is True, coast)
+    routes = schemas["predict_enemy_routes"]["properties"]
+    check(routes["domain"]["enum"] == ["naval", "ground"] and "from_x" in routes and "to_y" in routes, routes)
+    check(not call("predict_enemy_routes", {})["ok"], "route query without game")
     offline = call("plan_coastal_defense", {"x": 10, "y": 10})
     check(not offline["ok"] and offline["dry_run"] and offline["queued"] == 0 and offline["plans"] == [], offline)
     field = schemas["plan_production"]

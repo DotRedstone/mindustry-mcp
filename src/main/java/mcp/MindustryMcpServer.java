@@ -180,7 +180,7 @@ public class MindustryMcpServer implements ApplicationListener {
             httpServer = HttpServer.create(new InetSocketAddress(bindHost, mcpPort), 0);
             httpServer.createContext("/mcp", this::handleMcpRequest);
             httpServer.createContext("/health", ex -> {
-                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.8-dev-v160.9\"}");
+                sendJson(ex, 200, "{\"ok\":true,\"version\":\"0.2.9-dev-v160.9\"}");
             });
             httpServer.setExecutor(Executors.newCachedThreadPool());
             httpServer.start();
@@ -242,7 +242,7 @@ public class MindustryMcpServer implements ApplicationListener {
                 String res = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{"
                     + "\"protocolVersion\":\"2025-03-26\","
                     + "\"capabilities\":{\"tools\":{}},"
-                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.8-dev-v160.9\"}"
+                    + "\"serverInfo\":{\"name\":\"mindustry-mcp\",\"version\":\"0.2.9-dev-v160.9\"}"
                     + "}}";
                 sendJson(ex, 200, res);
                 return;
@@ -269,11 +269,18 @@ public class MindustryMcpServer implements ApplicationListener {
                         "{\"item\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
                     + toolDef("inspect_region", "Inspect ASCII grid and terrain including shallow and deep water, logistics symbols, bridge endpoints and item filters",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"include_items\":{\"type\":\"boolean\"}}") + ","
-                    + toolDef("plan_coastal_defense", "Audit the coast before building. Compare ready naval and air coverage over water with gaps. Plan guns, seaward walls and initial ammo deliveries outside known drop zones. Preview only. Load each turret after building and audit again.",
+                    + toolDef("predict_enemy_routes", "Trace static wave-team ground or naval flow from visible units and hypothetical spawn offsets. Optional coordinate pairs override start or destination. No aircraft, crowd avoidance or live damage simulation.",
+                        """
+                        {"domain":{"type":"string","enum":["naval","ground"],"default":"naval"},
+                         "from_x":{"type":"integer"},"from_y":{"type":"integer"},
+                         "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
+                        """) + ","
+                    + toolDef("plan_coastal_defense", "Prioritize projected naval routes, inspect first covered tiles and audit the coast before building. Compare ready naval and air coverage over water with gaps. Plan guns, seaward walls and initial ammo deliveries outside known drop zones. Preview only. Load each turret after building and audit again.",
                         """
                         {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
                          "x":{"type":"integer"},"y":{"type":"integer"},
                          "radius":{"type":"integer","minimum":6,"maximum":40,"default":24},
+                         "use_routes":{"type":"boolean","default":true},
                          "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6}}
                         """, "x", "y") + ","
                     + toolDef("analyze_logistics", "Inspect nearby item flow and possible conflicts. Optional plans overlay only, without queuing.",
@@ -379,6 +386,7 @@ public class MindustryMcpServer implements ApplicationListener {
             case "salvage_ruins": return driver.salvage.command(args);
             case "find_ores": return WorldTools.findOres(args);
             case "inspect_region": return WorldTools.inspectRegion(args);
+            case "predict_enemy_routes": return EnemyRoutes.predict(args);
             case "plan_coastal_defense": return CoastalDefense.plan(args);
             case "analyze_logistics": return FlowAnalysis.analyze(args);
             case "trace_item_flow": return FlowAnalysis.trace(args);

@@ -198,6 +198,12 @@ public final class ConveyorRouterTest implements ApplicationListener {
         reset();
         CoastalDefenseTest.run();
         reset();
+        PathSnapshotTest.run();
+        reset();
+        EnemyFlowTest.run();
+        reset();
+        EnemyRoutesTest.run();
+        reset();
         CombatTacticsTest.run();
         reset();
         AutoRetreatTest.run();

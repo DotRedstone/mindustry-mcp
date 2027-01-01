@@ -16,6 +16,7 @@ import static mindustry.Vars.*;
 final class CoastalDefense {
     private static final int MAX_SHORE = 128;
     private final CoastSurvey coast;
+    private final RouteDefense lanes;
     private final TurretCoverage coverage;
     private final int x, y, radius;
     private final int[] sea, air, weights;
@@ -38,7 +39,8 @@ final class CoastalDefense {
             if (args.has("action") && !args.get("action").isString()) throw new IllegalArgumentException("expected plan or audit");
             String action = args.getString("action", "plan");
             if (!"plan".equals(action) && !"audit".equals(action)) throw new IllegalArgumentException("expected plan or audit");
-            return new CoastalDefense(x, y, r).run(action, n).toString(Jformat.plain);
+            if (args.has("use_routes") && !args.get("use_routes").isBoolean()) throw new IllegalArgumentException("expected boolean use_routes");
+            return new CoastalDefense(x, y, r, args.getBoolean("use_routes", true)).run(action, n).toString(Jformat.plain);
         } catch (IllegalArgumentException e) {
             return base().put("ok", false).put("error", e.getMessage()).toString(Jformat.plain);
         }
@@ -54,13 +56,14 @@ final class CoastalDefense {
         return args.getInt(key);
     }
 
-    private CoastalDefense(int x, int y, int radius) {
+    private CoastalDefense(int x, int y, int radius, boolean useRoutes) {
         this.x = x;
         this.y = y;
         this.radius = radius;
         coast = new CoastSurvey(x, y, radius);
         coverage = new TurretCoverage(x, y, radius);
         int n = coast.water().size();
+        lanes = useRoutes && n > 0 ? new RouteDefense(x, y, radius, coverage) : null;
         sea = new int[n];
         air = new int[n];
         weights = new int[n];
@@ -153,6 +156,7 @@ final class CoastalDefense {
             }
             if (best == null) break;
             selected.add(best);
+            if (lanes != null) lanes.add(best);
             occupied.addAll(best.footprint());
             best.gun().reserve(spent);
             for (int i = 0; i < sea.length; i++) {
@@ -169,7 +173,7 @@ final class CoastalDefense {
     }
 
     private int gain(CoastalBattery site) {
-        int score = 0;
+        int score = lanes == null ? 0 : lanes.gain(site);
         var block = site.gun().block();
         // 对舰优先填补空白，再补第二层。对空单独评分，避免纯对地炮阵被算作完整防线。
         for (int i = 0; i < sea.length; i++) {
@@ -197,8 +201,10 @@ final class CoastalDefense {
             .put("drop_zone_radius_tiles", state.rules.dropZoneRadius / tilesize)
             .put("current", snapshot());
         if (sea.length == 0) return result.put("ok", false).put("error", "no navigable water samples");
-        if (action.equals("audit")) return result.put("ok", true);
-        choose(limit);
+        boolean plan = action.equals("plan");
+        if (plan) choose(limit);
+        if (lanes != null) result.put("naval_routes", lanes.report(plan));
+        if (!plan) return result.put("ok", true);
         for (var threat : threats) {
             int covering = 0, exposed = 0;
             for (var site : selected) {
