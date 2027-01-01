@@ -4,6 +4,7 @@ import mcp.combat.CombatTools;
 import mcp.construction.BuildTools;
 import mcp.construction.ConstructionTask;
 import mcp.construction.RepairPlanner;
+import mcp.defense.AirDefense;
 import mcp.defense.CoastalDefense;
 import mcp.defense.EnemyRoutes;
 import mcp.defense.GroundDefense;
@@ -89,6 +90,17 @@ final class ToolCatalog {
              "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6},
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """);
+        tools.add("plan_air_defense", AirDefense::plan,
+            "Audit continuous anti-air coverage across land and water between two distinct tiles. Check continuous, gaps and inner_uncovered near core, generators and factories. Preview scatter sites and first loads, then build, supply lead and audit again.",
+            """
+            {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
+             "from_x":{"type":"integer"},"from_y":{"type":"integer"},"to_x":{"type":"integer"},"to_y":{"type":"integer"},
+             "inner_x":{"type":"integer"},"inner_y":{"type":"integer"},
+             "inner_radius":{"type":"integer","minimum":1,"maximum":80,"default":40},
+             "inner_points":{"type":"array","maxItems":32,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}},
+             "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6},
+             "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
+            """, "from_x", "from_y", "to_x", "to_y");
         tools.add("plan_coastal_defense", CoastalDefense::plan,
             "Preview shore guns, walls and ammo. Check ground_current and ground_routes for land flanks before building. Preserve sampled land corridors. Audit naval outside_routes and first_distance_tiles. Air coverage is over water only. Load and audit again.",
             """

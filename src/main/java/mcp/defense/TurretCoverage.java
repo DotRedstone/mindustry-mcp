@@ -8,6 +8,8 @@ import mindustry.world.blocks.defense.turrets.Turret.TurretBuild;
 import mindustry.world.consumers.ConsumeLiquid;
 
 import java.util.*;
+import java.util.function.BiPredicate;
+import java.util.function.Consumer;
 
 import static mcp.JsonText.quote;
 import static mindustry.Vars.*;
@@ -23,6 +25,28 @@ final class TurretCoverage {
         bottom = y - radius;
         size = 2 * radius + 1;
         counts = new int[4][size * size];
+        scan((b, max) -> {
+            float dx = Math.max(0, Math.abs(b.x / tilesize - x) - radius);
+            float dy = Math.max(0, Math.abs(b.y / tilesize - y) - radius);
+            return dx * dx + dy * dy <= max * max;
+        }, fire -> {
+            Turret t = (Turret) fire.build.block;
+            float cx = fire.build.x / tilesize - left, cy = fire.build.y / tilesize - bottom;
+            mark(cx, cy, t.minRange / tilesize, fire.max, t.targetGround, t.targetAir, 2);
+            if (fire.ground || fire.air) mark(cx, cy, fire.min, fire.range, fire.ground, fire.air, 0);
+            report.add(fire.report);
+        });
+        for (int[] layer : counts) {
+            for (int row = 0; row < layer.length; row += size) {
+                for (int i = row + 1; i < row + size; i++) layer[i] += layer[i - 1];
+            }
+        }
+    }
+
+    // 防空截线在连续坐标上求交，直接复用弹种和就绪判定，避免为分散的目标分配整图栅格。
+    record Fire(TurretBuild build, float min, float range, float max, boolean ground, boolean air, String report) {}
+
+    static void scan(BiPredicate<TurretBuild, Float> relevant, Consumer<Fire> visit) {
         // 原版远程炮可能位于选区之外，不按固定外扩圈裁切。
         Map<Turret, Float> ranges = new HashMap<>();
         for (var build : Groups.build) {
@@ -30,14 +54,7 @@ final class TurretCoverage {
                 || world.build(b.tileX(), b.tileY()) != b) continue;
             Turret t = (Turret) b.block;
             float max = ranges.computeIfAbsent(t, TurretCoverage::maxRange);
-            float dx = Math.max(0, Math.abs(b.x / tilesize - x) - radius);
-            float dy = Math.max(0, Math.abs(b.y / tilesize - y) - radius);
-            if (dx * dx + dy * dy <= max * max) add(b, t, max);
-        }
-        for (int[] layer : counts) {
-            for (int row = 0; row < layer.length; row += size) {
-                for (int i = row + 1; i < row + size; i++) layer[i] += layer[i - 1];
-            }
+            if (relevant.test(b, max)) visit.accept(inspect(b, t, max));
         }
     }
 
@@ -105,11 +122,9 @@ final class TurretCoverage {
         return new Load(bullet, null, 0, 0, bullet == null ? "no_ammo" : null);
     }
 
-    private void add(TurretBuild b, Turret t, float max) {
+    private static Fire inspect(TurretBuild b, Turret t, float max) {
         Load load = load(b, t);
         float min = t.minRange / tilesize, range = t.range / tilesize;
-        float x = b.x / tilesize - left, y = b.y / tilesize - bottom;
-        mark(x, y, min, max, t.targetGround, t.targetAir, 2);
         if (load.bullet != null) {
             range += load.bullet.rangeChange / tilesize;
             min = Math.max(0, min + load.bullet.minRangeChange / tilesize);
@@ -121,10 +136,9 @@ final class TurretCoverage {
         boolean powered = t.consPower == null || b.power != null && b.power.status > 0;
         String reason = !b.enabled ? "disabled" : !powered ? "no_power" : missing != null ? "no_liquid"
             : t.heatRequirement > 0 && b.heatReq <= 0 ? "no_heat" : load.problem;
-        if (reason == null) {
-            mark(x, y, min, range, t.targetGround && load.bullet.collidesGround, t.targetAir && load.bullet.collidesAir, 0);
-        }
-        report.add("{\"x\":" + b.tileX() + ",\"y\":" + b.tileY() + ",\"block\":" + quote(t.name)
+        return new Fire(b, min, range, max, reason == null && t.targetGround && load.bullet.collidesGround,
+            reason == null && t.targetAir && load.bullet.collidesAir,
+            "{\"x\":" + b.tileX() + ",\"y\":" + b.tileY() + ",\"block\":" + quote(t.name)
             + ",\"target_ground\":" + t.targetGround + ",\"target_air\":" + t.targetAir
             + ",\"ready\":" + (reason == null) + ",\"reason\":" + quote(reason)
             + ",\"ammo\":" + quote(load.ammo) + ",\"ammo_amount\":" + load.amount

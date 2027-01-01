@@ -109,6 +109,16 @@ def verify(port, token):
                  "analyze_logistics", "trace_item_flow"):
         result = call(name, {})
         check(result.get("ok") is False and result.get("queued", 0) == 0, (name, result))
+    air = schemas["plan_air_defense"]
+    endpoints = {"from_x": 1, "from_y": 2, "to_x": 18, "to_y": 4}
+    check(set(air["required"]) == endpoints.keys(), air)
+    props = air["properties"]
+    check(props["action"]["enum"] == ["plan", "audit"] and props["inner_radius"]["default"] == 40, air)
+    points = props["inner_points"]
+    check(points["maxItems"] == 32 and points["items"]["minItems"] == points["items"]["maxItems"] == 2, air)
+    offline = call("plan_air_defense", dict(endpoints, dry_run=False, inner_points=[[2, 4]]))
+    check(not offline["ok"] and offline["dry_run"] and not offline["batch_ready"]
+          and offline["queued"] == 0 and not offline["plans"] and not offline["supply_items"], offline)
     coast = schemas["plan_coastal_defense"]
     check(set(coast["required"]) == {"x", "y"} and coast["properties"]["max_turrets"]["maximum"] == 12, coast)
     check(coast["properties"]["action"]["enum"] == ["plan", "audit"], coast)
