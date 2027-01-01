@@ -36,7 +36,7 @@ public final class ProductionScaleTest {
         var result = reader.parse(ProductionPlanner.plan(reader.parse("{x:14,y:16,radius:14," + args + "}")));
         check(player.unit().plans.isEmpty(), "planner queued");
         if (!result.getBoolean("ok")) {
-            check(item == Items.silicon && machines > 2 && result.get("plans").size == 0
+            check(item == Items.silicon && machines == 4 && result.get("plans").size == 0
                 && result.getString("error").contains("connected "), result.toString());
             System.out.println(args + " " + result.getString("error"));
             return;

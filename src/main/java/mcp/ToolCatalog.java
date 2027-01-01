@@ -123,7 +123,7 @@ final class ToolCatalog {
              "limit":{"type":"integer","minimum":1,"maximum":32,"default":16}}
             """);
         tools.add("plan_production", ProductionPlanner::plan,
-            "Omit target_per_sec to plan rows of full drills with shared output lines to core/storage and up to two adjacent partial drills. Inspect coverage, lanes and stop_reason. For rate targets use copper, lead or a crafted product. Only matching items bound for the same destination may share new belts. Preserve allow_merge when validating plans. Preview only.",
+            "Omit target_per_sec to plan rows of full drills with shared output lines to core/storage and up to two adjacent partial drills. Inspect coverage, lanes and stop_reason. For rate targets use copper, lead or a crafted product. Prefer parallel factories between ore and destination with room for input belts. Only matching items bound for the same destination may share new belts. Preserve allow_merge when validating plans. Preview only.",
             """
             {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead","coal","titanium","thorium","scrap","sand"]},
              "target_per_sec":{"type":"number","exclusiveMinimum":0,"maximum":24,"description":"Required for crafted products. Omit to expand ore production."},

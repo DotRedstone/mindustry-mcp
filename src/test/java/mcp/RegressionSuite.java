@@ -25,6 +25,7 @@ import mcp.mining.DrillPackingTest;
 import mcp.mining.MiningTest;
 import mcp.mining.OreAuditTest;
 import mcp.production.CapacityAnalysisTest;
+import mcp.production.FactoryLayoutTest;
 import mcp.production.OreFieldTest;
 import mcp.production.ProductionPlannerTest;
 import mcp.production.ProductionScaleTest;
@@ -78,6 +79,8 @@ public final class RegressionSuite implements ApplicationListener {
             ProductionPlannerTest::run,
             OreFieldTest::run,
             ProductionScaleTest::run,
+            FactoryLayoutTest::run,
+            FactoryLayoutTest::parallelSilicon,
             OreAuditTest::run,
             DrillPackingTest::run,
             ProductionSamplerTest::run,
