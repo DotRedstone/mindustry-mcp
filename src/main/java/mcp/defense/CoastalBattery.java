@@ -86,10 +86,12 @@ record CoastalBattery(Gun gun, Tile anchor, List<Tile> walls, Tile port, List<Ti
 
     static final class Sites {
         private final int x, y, radius;
+        private final GroundRoutes ground;
         private final Set<Tile> queued = BuildSafety.reservations(player.unit()).keySet();
         private final Map<Tile, Boolean> free = new HashMap<>();
 
-        Sites(int x, int y, int radius) {
+        Sites(int x, int y, int radius, GroundRoutes ground) {
+            this.ground = ground;
             this.x = x;
             this.y = y;
             this.radius = radius;
@@ -97,7 +99,8 @@ record CoastalBattery(Gun gun, Tile anchor, List<Tile> walls, Tile port, List<Ti
 
         private boolean safe(Tile t) {
             if (Math.abs(t.x - x) > radius || Math.abs(t.y - y) > radius || t.block() != Blocks.air
-                || !t.floor().hasSurface() || t.floor().isLiquid || queued.contains(t)) return false;
+                || !t.floor().hasSurface() || t.floor().isLiquid || queued.contains(t)
+                || ground != null && ground.inCorridor(t)) return false;
             // 出生冲击波按世界单位计算。对每个占地格另留一格余量。
             for (Tile spawn : spawner.getSpawns()) {
                 if (t.within(spawn, state.rules.dropZoneRadius + tilesize)) return false;

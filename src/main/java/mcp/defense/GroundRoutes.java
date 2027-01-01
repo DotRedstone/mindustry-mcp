@@ -27,15 +27,12 @@ final class GroundRoutes {
     GroundRoutes(int x, int y, int radius, Tile core, TurretCoverage coverage) {
         this.core = core;
         var flow = new EnemyRoutes(false, null, null);
-        prediction = flow.report(false);
+        prediction = flow.zoneReport(x, y, radius);
         Map<Tile, Boolean> transport = new HashMap<>();
         int index = 0;
         for (var route : flow.routes) {
             var row = prediction.get("routes").asArray().get(index++);
-            if (route.stop().equals("unreachable")) {
-                row.put("zone_visits", 0);
-                continue;
-            }
+            if (row.getInt("zone_visits", 0) == 0) continue;
             int start = visits.size();
             Tile prev = route.tiles().get(0);
             double distance = 0;
@@ -56,9 +53,16 @@ final class GroundRoutes {
                 if (transport.computeIfAbsent(t, GroundRoutes::nearTransport)) nearLine.set(i);
                 if (coverage.ready(t, false) > 0) covered.set(i);
             }
-            row.put("zone_visits", visits.size() - start);
-            if (start < visits.size()) lanes.add(new Lane(start, visits.size(), row));
+            lanes.add(new Lane(start, visits.size(), row));
         }
+    }
+
+    boolean inCorridor(Tile tile) {
+        if (path.contains(tile)) return true;
+        for (int d = 0; d < 4; d++) {
+            if (path.contains(tile.nearby(d))) return true;
+        }
+        return false;
     }
 
     private static boolean nearTransport(Tile t) {
@@ -157,6 +161,7 @@ final class GroundRoutes {
             lane.row.put(phase, row);
         }
         return newObject().put("routes", lanes.size()).put("uncovered_routes", missed)
+            .put("outside_routes", prediction.getInt("outside_routes", 0))
             .put("visits", visits.size()).put("covered", covered.cardinality())
             .put("core_visits", nearCore.cardinality()).put("core_covered", count(covered, nearCore))
             .put("transport_visits", nearLine.cardinality()).put("transport_covered", count(covered, nearLine));

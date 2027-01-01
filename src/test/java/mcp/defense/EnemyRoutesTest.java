@@ -106,6 +106,14 @@ public final class EnemyRoutesTest {
             var guided = defense("");
             check(plain.getBoolean("ok") && guided.getBoolean("ok") && !plain.has("naval_routes"), "route switch");
             var summary = guided.get("naval_routes");
+            check(summary.getInt("outside_routes") == 0, "missing ship in zone");
+            var south = new JsonReader().parse(CoastalDefense.plan(new JsonReader().parse(
+                "{action:audit,x:42,y:14,radius:10}"))).get("naval_routes");
+            check(south.getInt("outside_routes") == 4 && south.getInt("zone_visits") == 0, "bypassed coast");
+            for (var row : south.get("routes")) {
+                check(row.get("nearest_to_zone").getInt(1) > 24 && row.getString("zone_relation").equals("outside"),
+                    "wrong outside route");
+            }
             check(summary.getInt("current_covered_visits") == 0, "empty coast");
             check(!defense(",use_routes:1").getBoolean("ok"), "invalid switch");
             for (String invalid : List.of("domain:air", "domain:null", "domain:[]", "from_x:1", "to_y:3",

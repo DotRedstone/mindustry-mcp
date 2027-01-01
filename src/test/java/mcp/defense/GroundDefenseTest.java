@@ -195,6 +195,19 @@ public final class GroundDefenseTest {
             var r = query(AREA + ",max_turrets:3");
             int missed = r.get("current").getInt("uncovered_routes");
             check(missed == 8 && r.get("after_loading").getInt("uncovered_routes") == 0, "multiple origins");
+            var flank = query("x:28,y:28,radius:10,max_turrets:2");
+            var prediction = flank.get("ground_routes");
+            check(prediction.getInt("outside_routes") == 4 && prediction.getInt("unreachable_routes") == 0
+                && flank.get("after_loading").getInt("outside_routes") == 4
+                && flank.get("after_loading").getInt("uncovered_routes") == 0, "local coverage hid a flank");
+            for (var row : prediction.get("routes")) {
+                if (row.get("start").getInt(0) > 52) {
+                    check(row.getString("zone_relation").equals("outside") && row.getInt("zone_visits") == 0
+                        && row.get("nearest_to_zone").getInt(0) > 38, "missing bypass coordinates");
+                } else {
+                    check(row.getString("zone_relation").equals("crosses") && row.getInt("zone_visits") > 0, "in zone");
+                }
+            }
             check(query(AREA + ",max_turrets:1").get("after_loading").getInt("uncovered_routes") == 0,
                 "one gun must keep both flanks");
             place(r);
@@ -320,7 +333,10 @@ public final class GroundDefenseTest {
             }
             check(query("x:90,y:10,radius:6").getString("error").equals("no_ground_route_in_zone"), "outside");
             for (int y = 0; y < world.height(); y++) world.tile(19, y).setBlock(Blocks.stoneWall);
-            check(query(AREA).getString("error").equals("no_ground_route_in_zone"), "sealed");
+            var sealed = query(AREA);
+            check(sealed.getString("error").equals("no_ground_route_in_zone")
+                && sealed.get("ground_routes").getInt("unreachable_routes") == 4
+                && sealed.get("ground_routes").getInt("outside_routes") == 0, "sealed");
             for (int y = 0; y < world.height(); y++) world.tile(19, y).setAir();
             check(query(AREA).getBoolean("stock_limited"), "empty stock");
             state.rules.onlyDepositCore = true;

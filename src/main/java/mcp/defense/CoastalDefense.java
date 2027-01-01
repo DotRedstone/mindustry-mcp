@@ -134,8 +134,8 @@ public final class CoastalDefense {
         return newObject().put("naval", summary(sea, false)).put("air", summary(air, true));
     }
 
-    private void choose(int limit) {
-        var sites = new CoastalBattery.Sites(x, y, radius);
+    private void choose(int limit, GroundRoutes ground) {
+        var sites = new CoastalBattery.Sites(x, y, radius, ground);
         var options = CoastalBattery.options();
         var candidates = new ArrayList<CoastalBattery>();
         int size = coast.shore().size(), samples = Math.min(MAX_SHORE, size);
@@ -214,7 +214,16 @@ public final class CoastalDefense {
             .put("current", snapshot());
         if (sea.length == 0) return result.put("ok", false).put("error", "no navigable water samples");
         boolean plan = action.equals("plan");
-        if (plan) choose(limit);
+        // 岸炮、挡墙和补给口都要给同一片海岸上的陆军留路，独立于海军评分开关。
+        var core = player.bestCore();
+        GroundRoutes ground = null;
+        if (core != null) {
+            ground = new GroundRoutes(x, y, radius, core.tile, coverage);
+            result.put("ground_routes", ground.prediction).put("ground_current", ground.snapshot("current"));
+        } else {
+            result.put("ground_routes", newObject().put("ok", false).put("error", "no_core"));
+        }
+        if (plan) choose(limit, ground);
         if (lanes != null) result.put("naval_routes", lanes.report(plan));
         if (!plan) return result.put("ok", true);
         for (var threat : threats) {

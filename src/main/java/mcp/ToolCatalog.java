@@ -70,7 +70,7 @@ final class ToolCatalog {
              "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
             """);
         tools.add("plan_ground_defense", GroundDefense::plan,
-            "Preview ground interception. Set x,y near a safe exit from each spawn zone for front-line positions. Omitting both centers the search on the core. Compare first_distance_tiles, route gaps and coverage of supply lines. Build separately, supply ammo and audit again.",
+            "Preview ground interception. Set x,y near each safe spawn exit, default core. Check outside_routes even if uncovered_routes is zero. Inspect nearest_to_zone on each bypass, compare first_distance_tiles and supply coverage, load and audit again.",
             """
             {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
              "x":{"type":"integer"},"y":{"type":"integer"},
@@ -80,7 +80,7 @@ final class ToolCatalog {
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """);
         tools.add("plan_coastal_defense", CoastalDefense::plan,
-            "Preview shore guns, walls and ammo outside known drop zones. Center on a shore near the naval approach. Compare first_distance_tiles and gaps in naval and air coverage. Build separately, load each turret and audit again.",
+            "Preview shore guns, walls and ammo. Check ground_current and ground_routes for land flanks before building. Preserve sampled land corridors. Audit naval outside_routes and first_distance_tiles. Air coverage is over water only. Load and audit again.",
             """
             {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
              "x":{"type":"integer"},"y":{"type":"integer"},

@@ -52,7 +52,7 @@ final class RouteDefense {
     RouteDefense(int x, int y, int radius, TurretCoverage coverage, boolean forward) {
         this.forward = forward;
         var routes = new EnemyRoutes(true, null, null);
-        prediction = routes.report(false);
+        prediction = routes.zoneReport(x, y, radius);
         Map<Tile, Point> grid = new LinkedHashMap<>();
         for (var route : routes.routes) {
             var segment = new Lane();

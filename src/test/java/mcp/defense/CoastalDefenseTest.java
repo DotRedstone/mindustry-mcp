@@ -117,6 +117,35 @@ public final class CoastalDefenseTest {
         }
     }
 
+    private static void landApproach() {
+        var spawn = world.tile(45, 12);
+        spawner.getSpawns().add(spawn);
+        try {
+            var ground = new EnemyRoutes(false, null, null);
+            check(ground.routes.size() == 4, "mixed coast missing land samples");
+            for (boolean routes : new boolean[]{false, true}) {
+                var r = plan("x:42,y:48,radius:40,max_turrets:8,use_routes:" + routes);
+                check(r.getBoolean("ok") && r.get("ground_current").getInt("routes") == 4
+                    && r.get("ground_current").getInt("uncovered_routes") > 0, "ground warning");
+                for (var route : ground.routes) {
+                    for (var tile : route.tiles()) {
+                        for (var p : r.get("plans")) {
+                            var t = world.tile(p.getInt("x"), p.getInt("y"));
+                            t.getLinkedTilesAs(content.block(p.getString("block")), part ->
+                                check(Math.abs(part.x - tile.x) + Math.abs(part.y - tile.y) > 1, "blocked ground corridor"));
+                        }
+                        for (var s : r.get("stations")) {
+                            var port = s.get("feed_tile");
+                            check(Math.abs(port.getInt("x") - tile.x) + Math.abs(port.getInt("y") - tile.y) > 1, "feed on path");
+                        }
+                    }
+                }
+            }
+        } finally {
+            spawner.getSpawns().remove(spawn);
+        }
+    }
+
     public static void run() {
         check(!plan("x:10,y:10").getBoolean("ok"), "dry land");
         check(!plan("x:10,y:10,radius:41").getBoolean("ok"), "radius");
@@ -128,7 +157,7 @@ public final class CoastalDefenseTest {
             for (var t : tiles) t.setFloor((t.x < 41 ? Blocks.deepwater : t.x < 43 ? Blocks.water : Blocks.stone).asFloor());
         });
         // 四个朝向都验证偶数边长炮台的偏移、挡墙和补给口。
-        var sites = new CoastalBattery.Sites(65, 48, 20);
+        var sites = new CoastalBattery.Sites(65, 48, 20, null);
         var scatter = CoastalBattery.Gun.of(Blocks.scatter, mindustry.content.Items.lead);
         for (int d = 0; d < 4; d++) {
             var site = sites.find(world.tile(65, 48), d, scatter);
@@ -163,6 +192,7 @@ public final class CoastalDefenseTest {
             check(inland.get("turrets").size == 8 && covered(inland, "current", "naval") == 0, "inland arc row");
             check(plan(area).getBoolean("stock_limited"), "empty stock");
             for (var item : content.items()) core.items.set(item, 1000);
+            landApproach();
             var reserved = new BuildPlan(43, 24, 0, Blocks.copperWallLarge);
             player.unit().addBuild(reserved);
             var r = plan(area + ",max_turrets:8,dry_run:false");

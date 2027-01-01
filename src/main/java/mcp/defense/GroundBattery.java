@@ -90,14 +90,14 @@ final class GroundBattery {
 
     private boolean safe(Tile t) {
         if (t == null || !insideLimits(t) || t.block() != Blocks.air || t.floor().isLiquid
-            || !t.floor().hasSurface() || queued.contains(t) || routes.path.contains(t)) return false;
+            || !t.floor().hasSurface() || queued.contains(t) || routes.inCorridor(t)) return false;
         for (Tile spawn : spawner.getSpawns()) {
             if (t.within(spawn, state.rules.dropZoneRadius + tilesize)) return false;
         }
         // 留开路线正交邻格，减少新实心建筑改变地面流场或截走旧线物品的机会。
         for (int d = 0; d < 4; d++) {
             Tile n = t.nearby(d);
-            if (n != null && (routes.path.contains(n) || queued.contains(n) || n.block().outputsItems())) return false;
+            if (n != null && (queued.contains(n) || n.block().outputsItems())) return false;
         }
         return true;
     }

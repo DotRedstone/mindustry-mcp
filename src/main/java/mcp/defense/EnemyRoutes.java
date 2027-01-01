@@ -2,6 +2,7 @@ package mcp.defense;
 
 import mcp.combat.CombatTools;
 import mcp.construction.BuildConfig;
+import mcp.world.CoastSurvey;
 
 import arc.math.geom.Geometry;
 import arc.struct.IntSeq;
@@ -160,6 +161,38 @@ public final class EnemyRoutes {
 
     static Jval xy(Tile t) {
         return newArray().add(t.x).add(t.y);
+    }
+
+    // 不把绕过整个选区的路线和流场不可达混为一类。碰墙前的路线仍可能威胁其他阵地。
+    Jval zoneReport(int x, int y, int radius) {
+        var out = report(false);
+        int outside = 0, unreachable = 0;
+        for (int i = 0; i < routes.size(); i++) {
+            var route = routes.get(i);
+            var row = out.get("routes").asArray().get(i);
+            if ("unreachable".equals(route.stop)) {
+                unreachable++;
+                row.put("zone_relation", "unreachable").put("zone_visits", 0);
+                continue;
+            }
+            Tile nearest = null;
+            int distance = Integer.MAX_VALUE, visits = 0;
+            for (var tile : route.tiles) {
+                if (naval && !CoastSurvey.water(tile)) continue;
+                int d = Math.max(Math.abs(tile.x - x), Math.abs(tile.y - y));
+                if (d <= radius) visits++;
+                if (d < distance) {
+                    nearest = tile;
+                    distance = d;
+                }
+            }
+            row.put("zone_visits", visits).put("zone_relation", visits == 0 ? "outside" : "crosses");
+            if (visits == 0) {
+                outside++;
+                if (nearest != null) row.put("nearest_to_zone", xy(nearest));
+            }
+        }
+        return out.put("outside_routes", outside).put("unreachable_routes", unreachable);
     }
 
     Jval report(boolean detail) {
