@@ -229,7 +229,8 @@ public class MindustryMcpServer implements ApplicationListener {
         JsonValue idVal = req.get("id");
         String idJson = idVal == null ? "null" : (idVal.isString() ? quote(idVal.asString()) : idVal.asString());
 
-        ex.getResponseHeaders().set("Mcp-Session-Id", sessionId);
+        String reqSession = ex.getRequestHeaders().getFirst("Mcp-Session-Id");
+        ex.getResponseHeaders().set("Mcp-Session-Id", (reqSession != null && !reqSession.isBlank()) ? reqSession : sessionId);
 
         try {
             if ("initialize".equals(method)) {
