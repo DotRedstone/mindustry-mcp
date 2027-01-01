@@ -12,7 +12,7 @@ import mindustry.world.Block;
 
 import static mindustry.Vars.*;
 
-/** 在 ConveyorRouterTest 初始化的原版空地图上手动推进游戏时钟。 */
+/** 在 RegressionSuite 初始化的原版空地图上手动推进游戏时钟。 */
 public final class ProductionSamplerTest {
     public static void run() {
         double clock = state.tick;

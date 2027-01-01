@@ -8,7 +8,7 @@ import mindustry.gen.Unit;
 
 import static mindustry.Vars.player;
 
-/** 在 ConveyorRouterTest 重置的原版空地图上运行。 */
+/** 在 RegressionSuite 重置的原版空地图上运行。 */
 public final class FlightControlTest {
     public static void run() {
         float delta = Time.delta, mouseX = player.mouseX, mouseY = player.mouseY;

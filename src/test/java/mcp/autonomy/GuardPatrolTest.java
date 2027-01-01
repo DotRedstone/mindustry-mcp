@@ -11,7 +11,7 @@ import mindustry.game.Rules;
 
 import static mindustry.Vars.*;
 
-/** 复用 ConveyorRouterTest 的 32×32 地图、原版单位和主线程。 */
+/** 复用 RegressionSuite 的 32×32 地图、原版单位和主线程。 */
 public final class GuardPatrolTest {
     private static final JsonReader reader = new JsonReader();
 

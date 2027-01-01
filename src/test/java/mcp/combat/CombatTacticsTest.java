@@ -14,7 +14,7 @@ import mindustry.type.UnitType;
 
 import static mindustry.Vars.*;
 
-/** 在 ConveyorRouterTest 重置的原版地图上运行，不推进网络或单位逻辑。 */
+/** 在 RegressionSuite 重置的原版地图上运行，不推进网络或单位逻辑。 */
 public final class CombatTacticsTest {
     private final JsonReader reader = new JsonReader();
     private final CombatTools combat = new CombatTools();

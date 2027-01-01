@@ -14,7 +14,7 @@ import mindustry.world.blocks.distribution.Sorter.SorterBuild;
 
 import static mindustry.Vars.*;
 
-/** 复用 ConveyorRouterTest 初始化的原版环境，在空地图上驱动原版建造逻辑。 */
+/** 复用 RegressionSuite 初始化的原版环境，在空地图上驱动原版建造逻辑。 */
 public final class ConstructionTaskTest {
     private static final String line = "{batch_size:2,plans:[{block:conveyor,x:10,y:10,rot:1},"
         + "{block:conveyor,x:10,y:11,rotation:1},{block:conveyor,x:10,y:12,rot:1}]}";

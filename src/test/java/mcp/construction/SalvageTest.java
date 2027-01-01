@@ -13,7 +13,7 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
 import static mindustry.Vars.*;
 
-/** 在 ConveyorRouterTest 的空地图上调用原版建造逻辑。 */
+/** 在 RegressionSuite 的空地图上调用原版建造逻辑。 */
 public final class SalvageTest {
     private static final String START = "{action:start,x:14,y:10,radius:0}";
     private final AutoSalvage task = new AutoSalvage();

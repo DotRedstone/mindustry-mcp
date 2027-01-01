@@ -12,7 +12,7 @@ import mindustry.world.blocks.distribution.Sorter.SorterBuild;
 import static mindustry.Vars.*;
 import static mindustry.content.Blocks.*;
 
-/** 在 ConveyorRouterTest 初始化的原版环境内验证真实建筑与计划叠加。 */
+/** 在 RegressionSuite 初始化的原版环境内验证真实建筑与计划叠加。 */
 public final class FlowAnalysisTest {
     public static void run() {
         crossing();

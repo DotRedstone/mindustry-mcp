@@ -54,6 +54,14 @@ public final class DrillPackingTest {
     }
 
     public static void run() {
+        for (int x = 12; x <= 13; x++) {
+            for (int y = 10; y <= 11; y++) world.tile(x, y).setOverlay(Blocks.oreCopper);
+        }
+        var coverage = pack("x:12,y:10,radius:0");
+        check(coverage.getInt("covered_ore_tiles") == 1 && coverage.getFloat("coverage_pct") == 100, coverage.toString());
+        var empty = pack("x:20,y:20,radius:0,auto_build:true");
+        check(!empty.getBoolean("auto_built") && empty.getInt("queued") == 0, "empty placement");
+
         world.tile(5, 5).setOverlay(Blocks.oreCopper);
         String isolated = "x:5,y:5,radius:0";
         var one = pack(isolated + ",auto_build:true,dry_run:true");

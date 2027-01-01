@@ -15,7 +15,7 @@ import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
 
 import static mindustry.Vars.*;
 
-/** 复用 ConveyorRouterTest 的原版环境，每个场景重建地图与单位。 */
+/** 复用 RegressionSuite 的原版环境，每个场景重建地图与单位。 */
 public final class BridgeRouteTest {
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);

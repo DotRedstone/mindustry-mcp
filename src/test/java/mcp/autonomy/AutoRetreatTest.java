@@ -9,7 +9,7 @@ import mindustry.gen.Unit;
 
 import static mindustry.Vars.*;
 
-/** 由 ConveyorRouterTest 在 reset 后调用。血量和设施供给由测试模拟同步。 */
+/** 由 RegressionSuite 在 reset 后调用。血量和设施供给由测试模拟同步。 */
 public final class AutoRetreatTest {
     private static final JsonReader reader = new JsonReader();
 

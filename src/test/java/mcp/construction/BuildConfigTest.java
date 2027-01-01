@@ -12,16 +12,18 @@ import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
 import mindustry.world.blocks.distribution.Sorter.SorterBuild;
 
+import static mcp.RegressionSuite.reset;
 import static mindustry.Vars.*;
 
-/** 复用 ConveyorRouterTest 的空白固定地图，在同一快照上比较预览和入队。 */
+/** 复用 RegressionSuite 的空白固定地图，在同一快照上比较预览和入队。 */
 public final class BuildConfigTest {
     private static final String source = "{block:bridge-conveyor,x:8,y:10,bridge_to:[12,10]}";
     private static final String target = "{block:bridge-conveyor,x:12,y:10}";
     private static final String sorter = "{block:sorter,x:16,y:10,config_item:\" Copper \"}";
 
     public static void run() {
-        // 重载测试地图后，上一轮资源测试的核心可能仍在阵营缓存中。
+        exercisePlacement();
+        reset();
         boolean infinite = state.rules.infiniteResources;
         var planet = state.rules.planet;
         try {
@@ -33,6 +35,38 @@ public final class BuildConfigTest {
             state.rules.planet = planet;
         }
         System.out.println("BuildConfigTest OK");
+    }
+
+    private static void exercisePlacement() {
+        var reader = new JsonReader();
+        String merge = "plans:[{block:conveyor,x:12,y:9,rot:1},{block:conveyor,x:12,y:10},{block:conveyor,x:11,y:10}]";
+        var rejected = reader.parse(BuildTools.batchBuild(reader.parse("{" + merge + "}")));
+        check(!rejected.getBoolean("ok") && rejected.getInt("queued") == 0 && player.unit().plans.isEmpty(), "batch merge");
+        var allowed = reader.parse(BuildTools.batchBuild(reader.parse("{allow_merge:true," + merge + "}")));
+        check(allowed.getInt("queued") == 3, "intentional merge");
+        reset();
+        world.tile(11, 10).setBlock(Blocks.conveyor, player.team(), 0);
+        world.tile(12, 10).setBlock(Blocks.conveyor, player.team(), 0);
+        String branch = "{block:conveyor,x:12,y:9,rot:1}";
+        check(!reader.parse(BuildTools.queueBuild(reader.parse(branch))).getBoolean("ok"), "side merge");
+        String facing = "{block:conveyor,x:13,y:10,rot:2,allow_merge:true}";
+        check(!reader.parse(BuildTools.queueBuild(reader.parse(facing))).getBoolean("ok"), "head-on");
+        String conflict = "{block:conveyor,x:13,y:10,rot:1,rotation:0}";
+        check(!reader.parse(BuildTools.queueBuild(reader.parse(conflict))).getBoolean("ok"), "alias conflict");
+        check(player.unit().plans.isEmpty(), "failed checks must not queue");
+        reset();
+        player.unit().addBuild(new BuildPlan(14, 9, 0, Blocks.mechanicalDrill));
+        String overlap = "{plans:[{block:conveyor,x:11,y:10},{block:conveyor,x:15,y:10}]}";
+        check(!reader.parse(BuildTools.batchBuild(reader.parse(overlap))).getBoolean("ok"), "overlap queued drill");
+        check(player.unit().plans.size == 1, "atomic rejection");
+        reset();
+        world.tile(14, 9).setBlock(Blocks.graphitePress, player.team(), 0);
+        player.unit().addBuild(new BuildPlan(15, 10));
+        check(BuildSafety.reservations(player.unit()).containsKey(world.tile(14, 9)), "break footprint");
+        reset();
+        world.tile(8, 8).setBlock(Blocks.coreShard, player.team(), 0);
+        var missing = reader.parse(BuildTools.batchBuild(reader.parse("{plans:[{block:titanium-conveyor,x:15,y:10}]}")));
+        check(!missing.getBoolean("ok") && missing.get("missing_cost").has("titanium") && player.unit().plans.isEmpty(), "missing cost");
     }
 
     private static void exerciseConfigs() {
