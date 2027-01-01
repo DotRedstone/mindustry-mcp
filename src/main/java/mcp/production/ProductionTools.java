@@ -41,9 +41,12 @@ public final class ProductionTools {
             var part = Logistics.part(b.name);
             boolean interesting = part != null || (b instanceof Drill) || (b instanceof GenericCrafter)
                 || (b instanceof PowerGenerator) || (b instanceof Conveyor) || (b instanceof PowerNode);
-            if (!interesting) continue;
+            // 精确查询也可核价未建模的方块，不把它们算作已有产率模型。
+            if (!interesting && !b.name.equals(f)) continue;
             if (f.equals("logistics")) {
                 if (part == null) continue;
+            } else if (f.equals("crafters")) {
+                if (!(b instanceof GenericCrafter)) continue;
             } else if (!f.isEmpty() && !b.name.toLowerCase(Locale.ROOT).contains(f)) continue;
             if (!b.isVisible() && f.isEmpty()) continue;
             // Focus on Serpulo core logistics by default when unfiltered
@@ -119,6 +122,8 @@ public final class ProductionTools {
             } else if (b instanceof PowerNode pn) {
                 sb.append(",\"kind\":\"power_node\",\"range_tiles\":").append(round2(pn.laserRange))
                   .append(",\"max_nodes\":").append(pn.maxNodes);
+            } else if (!interesting) {
+                sb.append(",\"kind\":\"cost_only\"");
             }
             sb.append("}");
         }
@@ -197,14 +202,26 @@ public final class ProductionTools {
                 PowerGenerator g = (PowerGenerator) gb.block;
                 int effPct = Math.round(gb.productionEfficiency * 100f);
                 float out = g.powerProduction * gb.productionEfficiency * 60f;
+                List<String> missing = new ArrayList<>();
+                for (Consume c : g.consumers) {
+                    if (c.optional) continue;
+                    // 已点燃的燃料不再占用库存。停机时 edelta 可为零，只报告当前空罐。
+                    if (c instanceof ConsumeItemFilter fuel && fuel.efficiency(gb) <= 0f) missing.add("fuel");
+                    if (c instanceof ConsumeLiquid liquid && gb.liquids.get(liquid.liquid) <= 0f) {
+                        missing.add(liquid.liquid.name);
+                    }
+                }
                 if (!fg) gens.append(",");
                 fg = false;
                 gens.append("{\"block\":").append(quote(g.name))
                     .append(",\"x\":").append(gb.tileX()).append(",\"y\":").append(gb.tileY())
                     .append(",\"efficiency_pct\":").append(effPct)
+                    .append(",\"enabled\":").append(gb.enabled)
+                    .append(",\"missing_inputs\":").append(strArray(missing))
                     .append(",\"power_out_per_sec\":").append(round2(out)).append("}");
                 if (effPct < 80) {
-                    warnings.add(g.name + "(" + gb.tileX() + "," + gb.tileY() + ") generator efficiency=" + effPct + "% (likely starving for fuel)");
+                    warnings.add(g.name + "(" + gb.tileX() + "," + gb.tileY() + ") generator efficiency=" + effPct + "%"
+                        + (!gb.enabled ? ", disabled" : missing.isEmpty() ? "" : ", missing=" + missing));
                 }
             }
         }

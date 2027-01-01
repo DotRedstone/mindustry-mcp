@@ -155,6 +155,14 @@ def verify(port, token):
     offline = call("plan_coastal_defense", {"x": 10, "y": 10})
     check(not offline["ok"] and offline["dry_run"] and offline["queued"] == 0 and offline["plans"] == [], offline)
     array = schemas["plan_factory_array"]
+    crafters = call("get_recipes", {"filter": "crafters"})["blocks"]
+    check(any(b["name"] == "silicon-smelter" for b in crafters)
+          and all(b["kind"] == "crafter" for b in crafters), "crafter filter")
+    for name, cost in (("duo", {"copper": 35}), ("hail", {"copper": 40, "graphite": 17}),
+                       ("separator", {"copper": 30, "titanium": 25})):
+        blocks = call("get_recipes", {"filter": name})["blocks"]
+        check(any(b["name"] == name and b["kind"] == "cost_only" and b["cost"] == cost
+                  for b in blocks), blocks)
     props = array["properties"]
     check(set(array["required"]) == {"x", "y", "product", "count"}, array)
     check(set(props["product"]["enum"]) == {"silicon", "graphite", "metaglass"}

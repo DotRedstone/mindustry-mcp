@@ -22,6 +22,10 @@ public final class CoastSurveyTest {
 
     public static void run() {
         var reader = new JsonReader();
+        world.tile(0, 0).setOverlay(Blocks.oreScrap);
+        world.tile(1, 0).setOverlay(Blocks.oreThorium);
+        var ores = reader.parse(WorldTools.inspectRegion(reader.parse("{x:0,y:0,radius:1}")));
+        check(ores.get("grid").getString(1).equals("?rh") && ores.getString("legend").contains("r=scrap"), ores.toString());
         var dry = new CoastSurvey(16, 16, 40);
         check(dry.water().isEmpty() && dry.shore().isEmpty() && !CoastSurvey.water(null), dry.report());
         var boat = UnitTypes.risso.create(player.team());

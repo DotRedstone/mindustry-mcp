@@ -143,7 +143,7 @@ final class ToolCatalog {
 
     private static void production(ToolRegistry.Builder tools) {
         tools.add("get_recipes", ProductionTools::getRecipes,
-            "Get v160.9 base rates and costs. Use filter=logistics for routing rules, instant transfer flags and bridge ranges",
+            "Get base rates and costs. Filter by block name substring, crafters (GenericCrafter) or logistics (routing and bridge rules). Exact names also return cost_only for other blocks.",
             "{\"filter\":{\"type\":\"string\"}}");
         tools.add("analyze_capacity", CapacityAnalysis::analyze,
             "Estimate steady-state output, bottlenecks and backlog from total rates per second. Omitted supplies are unknown. Does not measure live production.",
@@ -156,7 +156,7 @@ final class ToolCatalog {
              "power_available_per_sec":{"type":"number","minimum":0}}
             """, "product", "target_per_sec");
         tools.add("audit_production", ProductionTools::auditProduction,
-            "Check ore_patches for underdeveloped mines even when drills run at 100%. Audit efficiency, power, missing inputs, blocked outputs and core leaks.", "{}");
+            "Check ore_patches for underdeveloped mines even when drills run at 100%. Audit efficiency, power, empty liquid inputs and unavailable filtered fuel on generators, blocked outputs and core leaks.", "{}");
         tools.add("sample_production", ProductionSampler::sample,
             "Observe drills and crafters over game ticks. Start requires x,y. Default status reads the current window. Samples reflect activity and stock, not measured throughput.",
             """
@@ -167,7 +167,7 @@ final class ToolCatalog {
              "limit":{"type":"integer","minimum":1,"maximum":32,"default":16}}
             """);
         tools.add("plan_factory_array", FactoryArray::plan,
-            "Preview aligned factory rows with separate ingredient ports and an opposite product belt. x,y is the first outer input, rotation is the flow direction (0 east, 1 north, 2 west, 3 south). Rows extend to the left of flow and split by belt capacity. Connect each group's ports and required power separately. For a routed mine-to-core plan use plan_production.",
+            "Use product (silicon, graphite or metaglass) and count. Preview aligned factory rows with separate ingredient ports and an opposite product belt. x,y is the first outer input, rotation is the flow direction (0 east, 1 north, 2 west, 3 south). Rows extend to the left of flow and split by belt capacity. Connect each group's ports and required power separately. For a routed mine-to-core plan use plan_production.",
             """
             {"x":{"type":"integer"},"y":{"type":"integer"},
              "product":{"type":"string","enum":["silicon","graphite","metaglass"]},

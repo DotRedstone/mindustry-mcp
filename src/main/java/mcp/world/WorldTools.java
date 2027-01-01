@@ -121,9 +121,16 @@ public final class WorldTools {
                 } else if (t.solid()) {
                     line.append('#');
                 } else if (t.drop() != null) {
-                    String oname = t.drop().name;
-                    char oc = oname.equals("coal") ? 'o' : oname.equals("copper") ? 'c' : oname.equals("lead") ? 'l' : oname.equals("sand") ? 's' : oname.equals("titanium") ? 't' : '?';
-                    line.append(oc);
+                    line.append(switch (t.drop().name) {
+                        case "coal" -> 'o';
+                        case "copper" -> 'c';
+                        case "lead" -> 'l';
+                        case "sand" -> 's';
+                        case "titanium" -> 't';
+                        case "scrap" -> 'r';
+                        case "thorium" -> 'h';
+                        default -> '?';
+                    });
                 } else {
                     line.append('.');
                 }
@@ -135,6 +142,6 @@ public final class WorldTools {
         blds.append("]");
         return "{\"center\":[" + cx + "," + cy + "],\"radius\":" + r + ",\"terrain\":" + terrain
             + ",\"terrain_legend\":\"~=deep water,w=shallow water,!=other liquid,#=solid,.=land,?=outside\""
-            + ",\"legend\":\"K=core,D=drill,>^<v=conveyor,R=router,A=distributor,+=junction,O=overflow,U=underflow,S=sorter,I=inverted-sorter,H=bridge,M=mass-driver,L=unloader,B=building,#=wall,c=copper,l=lead,o=coal,s=sand,t=titanium\",\"grid\":" + rows + ",\"buildings\":" + blds + "}";
+            + ",\"legend\":\"K=core,D=drill,>^<v=conveyor,R=router,A=distributor,+=junction,O=overflow,U=underflow,S=sorter,I=inverted-sorter,H=bridge,M=mass-driver,L=unloader,B=building,#=wall,c=copper,l=lead,o=coal,s=sand,t=titanium,r=scrap,h=thorium,?=other or outside\",\"grid\":" + rows + ",\"buildings\":" + blds + "}";
     }
 }

@@ -32,6 +32,7 @@ import mcp.power.PowerLinkTest;
 import mcp.production.CapacityAnalysisTest;
 import mcp.production.FactoryArrayTest;
 import mcp.production.FactoryLayoutTest;
+import mcp.production.GeneratorAuditTest;
 import mcp.production.OreFieldTest;
 import mcp.production.ProductionPlannerTest;
 import mcp.production.ProductionScaleTest;
@@ -81,6 +82,7 @@ public final class RegressionSuite implements ApplicationListener {
             ConveyorRouterTest::run,
             ToolRegistryTest::run,
             CapacityAnalysisTest::run,
+            GeneratorAuditTest::run,
             BuildConfigTest::run,
             BridgeRouteTest::run,
             FlowAnalysisTest::run,
