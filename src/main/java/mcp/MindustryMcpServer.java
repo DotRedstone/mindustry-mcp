@@ -274,6 +274,10 @@ public class MindustryMcpServer implements ApplicationListener {
                         "{\"item\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
                     + toolDef("inspect_region", "Inspect a region as an ASCII grid with logistics symbols, bridge endpoints and item filter settings",
                         "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"include_items\":{\"type\":\"boolean\"}}") + ","
+                    + toolDef("analyze_logistics", "Inspect nearby item flow and possible conflicts. Optional plans overlay only, without queuing.",
+                        "{" + FLOW_FIELDS + ",\"radius\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":32,\"default\":10}}", "x", "y") + ","
+                    + toolDef("trace_item_flow", "Trace possible outputs from a friendly building, optionally for a specific item. Does not measure throughput.",
+                        "{" + FLOW_FIELDS + ",\"item\":{\"type\":\"string\"}}", "x", "y") + ","
                     + toolDef("get_recipes", "Get v160.9 base rates and costs. Use filter=logistics for routing rules, instant transfer flags and bridge ranges",
                         "{\"filter\":{\"type\":\"string\"}}") + ","
                     + toolDef("analyze_capacity", "Estimate steady-state output, bottlenecks and backlog from total rates per second. Omitted supplies are unknown. Does not measure live production.",
@@ -294,12 +298,20 @@ public class MindustryMcpServer implements ApplicationListener {
                          "window_ticks":{"type":"integer","minimum":60,"maximum":10800,"default":1800},
                          "limit":{"type":"integer","minimum":1,"maximum":32,"default":16}}
                         """) + ","
+                    + toolDef("plan_production", "Preview a new production line from ore to a friendly core, storage or consuming factory. Review power and delivery requirements before building.",
+                        """
+                        {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead"]},
+                         "target_per_sec":{"type":"number","exclusiveMinimum":0,"maximum":24},
+                         "x":{"type":"integer"},"y":{"type":"integer"},
+                         "radius":{"type":"integer","minimum":1,"maximum":40,"default":18},
+                         "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
+                        """, "x", "y", "product", "target_per_sec") + ","
                     + toolDef("pack_drills", "Phase-aligned max-coverage drill packing solver with exit-tile guarantee, ore coverage %, and estimated items/sec",
                         "{\"item\":{\"type\":\"string\"},\"drill\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"max_drills\":{\"type\":\"integer\"},\"require_exit\":{\"type\":\"boolean\"},\"avoid_core\":{\"type\":\"boolean\"},\"auto_build\":{\"type\":\"boolean\"}}") + ","
-                    + toolDef("queue_build", "Validate and queue one plan. Reject opposing belts and queued overlaps. Set allow_merge only for intentional belt merges.",
-                        "{\"block\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"rotation\":{\"type\":\"integer\"},\"rot\":{\"type\":\"integer\"},\"allow_merge\":{\"type\":\"boolean\"},\"dry_run\":{\"type\":\"boolean\"}}") + ","
-                    + toolDef("batch_build", "Validate overlap, cost and belt inputs before queuing. Set allow_merge for intentional merges; supports optional bridge_to:[tx,ty] and config_item per plan",
-                        "{\"plans\":{\"type\":\"array\"},\"allow_merge\":{\"type\":\"boolean\"},\"dry_run\":{\"type\":\"boolean\"}}") + ","
+                    + toolDef("queue_build", "Validate and queue one plan. Specify either bridge_to (absolute tile) or config_item when applicable.",
+                        SINGLE_PROPS, "x", "y", "block") + ","
+                    + toolDef("batch_build", "Check placement, cost and belt inputs before queuing. Use allow_merge only for intentional merges. Each plan accepts either bridge_to or config_item.",
+                        BATCH_PROPS, "plans") + ","
                     + toolDef("validate_plan", "Check placement, costs and first construction batch without queuing. Skips matching buildings.", TASK_PROPS, "plans") + ","
                     + toolDef("execute_plan", "Build in batches and verify each batch. Resubmit original plans to resume. dry_run only previews.", TASK_PROPS, "plans") + ","
                     + toolDef("inspect_task", "Check current or last construction task, progress and conflicts.", TASK_ID_PROPS) + ","
@@ -353,10 +365,13 @@ public class MindustryMcpServer implements ApplicationListener {
             case "salvage_ruins": return driver.salvage.command(args);
             case "find_ores": return WorldTools.findOres(args);
             case "inspect_region": return WorldTools.inspectRegion(args);
+            case "analyze_logistics": return FlowAnalysis.analyze(args);
+            case "trace_item_flow": return FlowAnalysis.trace(args);
             case "get_recipes": return ProductionTools.getRecipes(args);
             case "analyze_capacity": return CapacityAnalysis.analyze(args);
             case "audit_production": return ProductionTools.auditProduction(args);
             case "sample_production": return ProductionSampler.sample(args);
+            case "plan_production": return ProductionPlanner.plan(args);
             case "pack_drills": return ProductionTools.packDrills(args);
             case "queue_build": return BuildTools.queueBuild(args);
             case "batch_build": return BuildTools.batchBuild(args);
@@ -523,16 +538,22 @@ public class MindustryMcpServer implements ApplicationListener {
     }
 
     private static final String TASK_ID_PROPS = "{\"task_id\":{\"type\":\"integer\",\"minimum\":1}}";
-    private static final String TASK_PROPS = """
-        {"plans":{"type":"array","minItems":1,"maxItems":1024,
-          "items":{"type":"object","required":["x","y","block"],"properties":{
-            "x":{"type":"integer"},"y":{"type":"integer"},"block":{"type":"string"},
-            "rotation":{"type":"integer","minimum":0,"maximum":3},"rot":{"type":"integer","minimum":0,"maximum":3},
-            "bridge_to":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},
-            "config_item":{"type":"string"}}}},
-         "batch_size":{"type":"integer","minimum":1,"maximum":64,"default":8},
-         "allow_merge":{"type":"boolean"},"dry_run":{"type":"boolean"}}
+    private static final String PLAN_FIELDS = """
+        "x":{"type":"integer"},"y":{"type":"integer"},"block":{"type":"string"},
+        "rotation":{"type":"integer","minimum":0,"maximum":3},"rot":{"type":"integer","minimum":0,"maximum":3},
+        "bridge_to":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},
+        "config_item":{"type":"string"}
         """;
+    private static final String PLAN_ITEM = "{\"type\":\"object\",\"required\":[\"x\",\"y\",\"block\"],\"properties\":{" + PLAN_FIELDS + "}}";
+    private static final String FLOW_FIELDS = "\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},"
+        + "\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":128,\"default\":96},"
+        + "\"max_nodes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":256,\"default\":256},"
+        + "\"plans\":{\"type\":\"array\",\"maxItems\":512,\"items\":" + PLAN_ITEM + "}";
+    private static final String BUILD_FLAGS = "\"allow_merge\":{\"type\":\"boolean\"},\"dry_run\":{\"type\":\"boolean\"}";
+    private static final String SINGLE_PROPS = "{" + PLAN_FIELDS + "," + BUILD_FLAGS + "}";
+    private static final String BATCH_PROPS = "{\"plans\":{\"type\":\"array\",\"items\":" + PLAN_ITEM + "}," + BUILD_FLAGS + "}";
+    private static final String TASK_PROPS = "{\"plans\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":1024,\"items\":" + PLAN_ITEM
+        + "},\"batch_size\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":64,\"default\":8}," + BUILD_FLAGS + "}";
 
     private static String toolDef(String name, String desc, String propsJson, String... required) {
         return "{\"name\":" + quote(name) + ",\"description\":" + quote(desc)

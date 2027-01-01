@@ -77,10 +77,19 @@ final class BuildTools {
     }
 
     static String batchBuild(JsonValue args) {
+        return checkBatch(args, false);
+    }
+
+    // 规划时即使当前单位无法施工，也要返回蓝图、造价与缺料情况。
+    static String previewLayout(JsonValue args) {
+        return checkBatch(args, true);
+    }
+
+    private static String checkBatch(JsonValue args, boolean layoutOnly) {
         JsonValue plansArr = args == null ? null : args.get("plans");
         if (plansArr == null || !plansArr.isArray()) return "{\"ok\":false,\"error\":\"missing plans array\"}";
         if (args.has("dry_run") && !args.get("dry_run").isBoolean()) return invalidPreview;
-        boolean dryRun = args.getBoolean("dry_run", false);
+        boolean dryRun = layoutOnly || args.getBoolean("dry_run", false);
 
         Map<String, Integer> totalCost = new LinkedHashMap<>();
         Map<Integer, BuildPlan> candidates = new LinkedHashMap<>();
@@ -149,7 +158,7 @@ final class BuildTools {
         if (!missingCost.isEmpty()) errors.add("insufficient core resources");
         boolean allValid = errors.isEmpty();
         Unit u = player.unit();
-        if (allValid && (u == null || !u.canBuild())) return "{\"ok\":false,\"error\":\"bot unit cannot build\"}";
+        if (allValid && !layoutOnly && (u == null || !u.canBuild())) return "{\"ok\":false,\"error\":\"bot unit cannot build\"}";
         int queued = 0;
         if (!dryRun && allValid) {
             for (BuildPlan bp : validPlans) {

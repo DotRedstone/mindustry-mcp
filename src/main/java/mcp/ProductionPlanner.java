@@ -155,8 +155,9 @@ public final class ProductionPlanner {
         }
         // 与 batch_build 共享最终放置、相邻带、资源倍率和库存语义。永不转发调用者的执行参数。
         JsonReader reader = new JsonReader();
-        JsonValue preview = reader.parse(BuildTools.batchBuild(reader.parse("{\"dry_run\":true,\"plans\":" + plans + "}")));
+        JsonValue preview = reader.parse(BuildTools.previewLayout(reader.parse("{\"plans\":" + plans + "}")));
         JsonValue missing = preview.get("missing_cost");
+        if (missing == null) return error(preview.getString("error", "batch validation failed"));
         if (!preview.getBoolean("ok") && (missing.size == 0 || preview.get("errors").size != 1)) {
             return error("batch validation failed");
         }

@@ -52,7 +52,7 @@ final class FlowLayout {
 
     FlowLayout(JsonValue plans) {
         if (plans == null) return;
-        if (!plans.isArray() || plans.size > 256) throw new IllegalArgumentException("expected at most 256 plans");
+        if (!plans.isArray() || plans.size > 512) throw new IllegalArgumentException("expected at most 512 plans");
         for (JsonValue p : plans) {
             if (!p.isObject()) throw new IllegalArgumentException("invalid plan");
             int x = number(p.get("x")), y = number(p.get("y"));
