@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""在临时目录编译并测试独立的待命 MCP 实例，不连接游戏服。"""
+
+from contextlib import closing
+import http.client
+from itertools import count
+import json
+import math
+import os
+from pathlib import Path
+import secrets
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+HOST = "127.0.0.1"
+
+
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def verify(port, token):
+    ids = count(1)
+
+    def rpc(method, params):
+        request = {"jsonrpc": "2.0", "id": next(ids), "method": method, "params": params}
+        with closing(http.client.HTTPConnection(HOST, port, timeout=12)) as conn:
+            conn.request("POST", "/mcp", json.dumps(request), {
+                "Content-Type": "application/json", "Authorization": "Bearer " + token,
+            })
+            response = conn.getresponse()
+            check(response.status == 200, f"{method} HTTP {response.status}")
+            body = json.loads(response.read())
+        check(body.get("jsonrpc") == "2.0" and body.get("id") == request["id"] and "error" not in body, body)
+        return body["result"]
+
+    def analyze(arguments):
+        result = rpc("tools/call", {"name": "analyze_capacity", "arguments": arguments})
+        content = result["content"][0]
+        check(content["type"] == "text", result)
+        return json.loads(content["text"])
+
+    tools = rpc("tools/list", {})["tools"]
+    schemas = {}
+    for tool in tools:
+        name, schema = tool["name"], tool["inputSchema"]
+        check(isinstance(name, str) and name.strip() and name not in schemas, f"工具名无效或重复 {name!r}")
+        required = schema.get("required", [])
+        check(isinstance(required, list) and len(required) == len(set(required))
+              and set(required) <= schema.get("properties", {}).keys(), tool)
+        schemas[name] = schema
+    capacity = schemas["analyze_capacity"]
+    check(set(capacity["required"]) == {"product", "target_per_sec"}, capacity)
+    check(capacity["properties"]["product"]["type"] == "string"
+          and capacity["properties"]["target_per_sec"]["type"] == "number", capacity)
+
+    target = {"product": "silicon", "target_per_sec": 1.5}
+    result = analyze({**target, "supply": {"coal": 1.2, "sand": 3}})
+    check(result["ok"] is True and result["bottlenecks"] == ["coal"], result)
+    check(math.isclose(result["sustainable_per_sec"], 1.2)
+          and math.isclose(result["efficiency_pct"], 80)
+          and math.isclose(result["backlog_per_sec"]["sand"], 0.6), result)
+    for invalid in ({"product": "silicon"}, {"target_per_sec": 1.5},
+                    {"product": "silicon", "target_per_sec": 0}, {**target, "supply": {"coal": -1}}):
+        error = analyze(invalid)
+        check(error["ok"] is False and error.get("error"), (invalid, error))
+    print(f"tools/list OK ({len(tools)})  tools/call analyze_capacity OK")
+
+
+def wait_for_server(process, log, port):
+    # 端口从预选到绑定之间可能被占用，只有本次子进程确认监听且待命后才发送请求。
+    deadline = time.monotonic() + 30
+    while process.poll() is None and time.monotonic() < deadline:
+        output = log.read_text(encoding="utf-8", errors="replace")
+        if f"http://{HOST}:{port}/mcp (auth=Bearer)" in output and "[Bot] Standby mode" in output:
+            return
+        time.sleep(0.1)
+    raise RuntimeError("MCP 启动失败或超时\n" + log.read_text(encoding="utf-8", errors="replace")[-2000:])
+
+
+def run(tmp):
+    jar = Path(os.environ.get("MINDUSTRY_JAR", ROOT / "libs/server-release.jar")).resolve()
+    if not jar.is_file():
+        raise SystemExit("请设置 MINDUSTRY_JAR 指向 v160.9 依赖，或先运行 ./scripts/setup.sh。")
+    # 仅保留工具搜索路径，避免继承自动连接、认证、模组和 JVM 注入参数。
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "TMPDIR": str(tmp), "LANG": "C.UTF-8"}
+    classes = tmp / "classes"
+    sources = sorted((ROOT / "src/main/java").rglob("*.java"))
+    subprocess.run(["javac", "--release", "17", "-encoding", "UTF-8", "-cp", jar, "-d", classes,
+                    *sources], cwd=tmp, env=env, check=True, timeout=60)
+    with socket.socket() as sock:
+        sock.bind((HOST, 0))
+        port = sock.getsockname()[1]
+    token = secrets.token_hex(32)
+    env.update(MCP_HOST=HOST, MCP_PORT=str(port), MCP_TOKEN=token, BOT_NAME="TestBot")
+    cmd = ["java", "-Xmx768m", f"-Duser.home={tmp}", f"-Djava.io.tmpdir={tmp}",
+           "-cp", os.pathsep.join(map(str, (classes, jar))), "mcp.MindustryMcpServer"]
+    log = tmp / "server.log"
+    with log.open("wb") as stream:
+        process = subprocess.Popen(cmd, cwd=tmp, env=env, stdout=stream, stderr=subprocess.STDOUT)
+        try:
+            wait_for_server(process, log, port)
+            verify(port, token)
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+def interrupted(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupted)
+    with tempfile.TemporaryDirectory(prefix="mindustry-mcp-") as directory:
+        run(Path(directory))
