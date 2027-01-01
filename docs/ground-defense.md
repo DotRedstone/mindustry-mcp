@@ -15,9 +15,25 @@
 - `ground_routes` 复用[波次地面流场](mechanics/enemy-pathing.md)，保留各条路线的来源、起止、停止原因和采样截断标志。可见普通陆军和每个出生标记周围的假设起点共同参与，最多 24 条。多核心和随机设施会分流来敌。
 - `zone_relation` 区分经过防区的 `crosses`、没有进入的 `outside` 与流场不可达的 `unreachable`。后两类的 `zone_visits` 均为零，分别汇总为 `outside_routes` 与 `unreachable_routes`。区外路线的 `nearest_to_zone` 给出按方形选区距离最近的路径格，便于重新选区。碰墙或步数截断只统计已预测的区段。
 - `uncovered_routes` 为零或 `already_covered` 只描述区内情况。另查 `outside_routes`，用同一起点比对其他防区。区外路线可能另有火力，不能直接算作全图漏防。起点采样截断或缺少预测时需补查。
-- `current` 只计现有就绪炮台，`turrets` 列出缺弹、缺电等原因。空仓炮台的理论射程不产生覆盖。`after_loading` 把新炮按指定弹种装弹后叠加到原路径。两阶段均对地统计。
+- `current` 只计现有就绪炮台，`turrets` 列出缺弹、缺电等原因。空仓炮台的理论射程不产生覆盖。`without_power` 给出相同路径上的断电对照。`after_loading` 把新炮按指定弹种装弹后叠加到所选基线。各阶段均对地统计。
 - `routes` 是有效路线数，`uncovered_routes` 是区内全程没有进入任何就绪炮台射程的路线数。`covered / visits` 按途经格次计，重合路线分别累计。`core_covered / core_visits` 统计距核心锚点 12 格内的区段，`transport_covered / transport_visits` 统计距己方物品运输建筑（`Category.distribution`）任一占地格 8 格内的区段。两者可重叠，半径只用于优先级和统计。
 - `ground_routes.routes[]` 的各阶段给出区内首次进入射程的格坐标 `first_in_range`、从该路线起点沿路径走过的 `first_distance_tiles`（含区外路程，斜步按 √2）和此格到核心的直线距离 `first_core_distance_tiles`。漏防时三者为 `null`。距离 0 表示起点就在射程内。出生无敌、索敌、视野、射速、弹道、火力和敌方攻击距离都会影响实际交火。
+
+## 断电演练与侧路补炮
+
+先用 `{"action":"audit","radius":40}` 对照 `current` 和 `without_power`。后者仅计已就绪、无电力消耗器、有足量物品或液体弹药的对地炮。按下一发弹种的实际最大和最小射程判定，计入重炮内圈盲区。即使当前通电，`arc` 和需要电力的物品炮也不提供断电覆盖。墙和维修器不提供火力。模拟只筛选炮台，不改电网、弹仓或队列，也不推演供电中断后的弹药生产和运输。
+
+对每条 `crosses` 路线，用 `start` 区分来路，`zone_entry` 定位首次入区格。每个阶段的 `entry_covered` 表示该格是否在射程内，`first_uncovered` 标出区内首个盲点，`nearest_core_gap` 标出核心 12 格内距核心最近的盲点。无对应盲点时坐标为 `null`。
+
+`uncovered` 和 `core_uncovered` 分别是区内和核心附近未覆盖的格次，`core_visits` 为零时没有近核心样本。汇总中的 `entry_uncovered_routes` 统计首次入区格失防的路线数，`core_uncovered_routes` 统计至少有一个近核心盲点的路线数。每个出生标记可贡献多条样本。
+
+若主阵依赖电炮或侧路仅有墙和维修器，可用以下预览。
+
+```json
+{"action":"plan","blackout":true,"radius":40,"max_turrets":2}
+```
+
+`blackout` 只接受布尔值，默认 `false`。默认按 `current` 判断 `already_covered` 和新增覆盖。设为 `true` 时改用 `without_power`，`after_loading` 也按断电情况计算。两种审计始终同时返回。即使 `uncovered_routes` 降为零，仍应检查入口、近核心盲点和区外路线。
 
 ## 前移与侧翼覆盖
 
@@ -25,19 +41,34 @@
 
 - 默认前移模式按敌军经过顺序合并已有火力和候选炮的覆盖。每条路线只取最有利的连续段，离开防区或脱离射程就分段。至少连续覆盖 6 格次才有前移收益。段分等于从段首起剩余的区内格次数乘以连续覆盖长度，长度最多按 16 计。各路线段分的增量之和加上两倍新增覆盖分，即为比较依据。
 - `forward: false` 沿用原评分，把首次入射提前的区内格次数直接加到新增覆盖分上。两种模式的评分均按格次计算。报告中的 `first_distance_tiles` 始终按实际路径长度计算，单格擦边也会产生首次入射记录。
+- 断电模式仍优先补上整条漏防路线，条数相同时优先补齐更多近核心盲点，再比较上述接敌与新增覆盖分除以 `stations[].first_load_weight_ticks` 的结果。该权重按当前机体施工速度、规则倍率及从供货核心以机体基础速度直线往返炮位的开销估算，最低为 1。只用于排序，未计已有队列、转向、装卸和威胁，无法保证在下一波前装弹。
 
 炮位或材料有限时，一座前置炮可能无法保护后方。对照 `after_loading` 中的核心、运输线覆盖和各方向漏防，再决定是否增加炮位或改用原评分。贪心选点不保证全局最优。
 
 ## 施工与首批供弹
 
 1. 规划依次考虑铜弹 `duo`、石墨弹 `hail` 和 `ripple`，按弹种计算最大射程和内圈盲区。整块炮位需在防区和地图限制内的空旱地，避开已排队占地、旧出料口、预测路径及相邻正交格。每格距出生标记须大于冲击半径加一格。每种可负担炮型最多均匀抽取 512 个候选锚点，调用原版 `Build.validPlace`，`sites_sampled` 表示是否抽样。
-2. 查看 `ok` 和 `batch_ready`。成功时 `construction` 是整单施工校验结果，`budget_with_ammo` 合计实际需预留的建材及首批弹药。无限建材仍要求有首批弹药。每炮最多送 8 件，按弹仓容量和倍率下调。`stock_limited` 表示至少一种候选因库存受限，可与部分成功并存。
+2. 查看 `ok` 和 `batch_ready`。成功时 `construction` 是整单施工校验结果，`budget_with_ammo` 合计实际需预留的建材及首批弹药。无限建材仍要求有首批弹药。默认每炮预留 8 件，按弹仓容量和倍率下调。断电模式先为每炮预留足够打一发的 `minimum_items`，再按选中顺序以余量补至同一上限。实际首装件数见 `supply_items[].amount`，紧缺时可能只有一件。
 3. 用 `plans` 和 `allow_merge` 重新调用 [`validate_plan` 和 `execute_plan`](construction.md)。直接转发完整响应会保留预览标志。完工后按 `stations` 核对炮位和弹种，再将顶层 `supply_items` 数组中的对象逐个交给[定点运输](supply.md)，先预览，通过后逐单改为 `action: "start"`，等上一单完成再启动下一单。
 4. 再次 `audit`。实心炮台可能改变路线，已有库存也可能被其他任务消耗。供弹只预查可施工的空载飞行载货单位、允许卸货、最近核心可交互且与预算核心共享库存、取送点在地图限制内。联机状态、完工后的实际收货量、飞行途中威胁和超时仍需执行时核实。工具不锁库存，不铺供弹带，不持续补弹，不维修受损线路。
 
 ## 无解与验证
 
-无己方核心返回 `no_core`。没有来源、地图过大等沿用来路预测错误。全部不可达或绕开选区时返回 `no_ground_route_in_zone`，应检查起点、阻挡和防区位置。全区已有覆盖时 `plan` 返回 `already_covered`。检查 `cargo_not_empty`、`only_deposit_core`、`no_shared_supply_core` 等运输条件后再试。`insufficient_materials_or_ammo` 表示连一座炮及首批弹药也无法负担。`no_safe_site_with_gain` 仅表示当前预算和抽样范围内未找到安全增益。`construction_validation_failed` 时查看 `construction`，勿提交该蓝图。
+每轮选炮前，先扣除先前各轮预留的预算，再逐种检查库存。`affordable_blocks` 与 `stock_limited_blocks` 给出最后一次检查时能负担和缺料的炮型，`banned_blocks` 单列禁建项。`stock_limited: true` 表示有允许建造的炮型缺料。例如只有 `ripple` 缺钛时，仍会比较能负担的 `duo` 和 `hail`。达到炮数上限或补齐覆盖后不再检查下一座炮的预算。判断能否施工需看整单校验。
+
+| `stop_reason` | 含义 |
+| --- | --- |
+| `already_covered` / `covered` | 所选基线已覆盖区内全部路线格次 / 预计装弹后覆盖全部格次 |
+| `max_turrets` | 达到炮数上限且仍有盲点 |
+| `insufficient_materials_or_ammo` | 剩余预算无法再负担任何允许建造的炮及首装 |
+| `all_turrets_banned` | 三种候选全部禁建 |
+| `no_safe_site_with_gain` | 仍有可负担炮型，但未找到安全且能增加覆盖的候选位 |
+
+已有选中炮位时，停选后仍会校验这些炮位。无炮可选时保留原 `error` 分类，先看三种炮的预算，再看放置结果。禁建和缺料并存时，结合 `stop_reason` 和上述列表判断。路线和运输预检失败直接查 `error`。
+
+无己方核心返回 `no_core`。没有来源、地图过大等沿用来路预测错误。全部不可达或绕开选区时返回 `no_ground_route_in_zone`，应检查起点、阻挡和防区位置。检查 `cargo_not_empty`、`only_deposit_core`、`no_shared_supply_core` 等运输条件后再试。`construction_validation_failed` 时查看 `construction`，勿提交该蓝图。
+
+`mcp.defense.GroundBlackoutTest.run()` 使用东西两个出生标记，在核心半径 6 格的方形防区检查 8 条样本。通电的电弧炮覆盖 40/40 格次，模拟断电和将炮台供电设为零均得到 0/40。实放空仓双管炮仍为 0/40，装铜后恢复为 40/40。该回归只验证合成地图上的静态射程。
 
 固定图回归在 `RegressionSuite` 重置后调用 `mcp.defense.GroundDefenseTest.run()`。在 104×104 石地上，西南出生标记 (16,16) 和核心 (52,52) 之间有阶梯形传送带。仅核心旁旧炮装弹时，四条样本平均走 31.11 格才进入射程。实放一座新双管炮并装铜后重算，平均降至 0 格，运输线附近覆盖由 56/142 提至 142/142，核心附近覆盖 32/32。再加入东北标记并单独布置三座炮，空仓至装弹后完全漏防从 8 条降到 0 条。测试用原版建筑和物品堆叠核对射程，另覆盖无路、空库存、禁建、占地、重炮盲区和整单预览。数据仅描述合成地图上的静态射程。
 
