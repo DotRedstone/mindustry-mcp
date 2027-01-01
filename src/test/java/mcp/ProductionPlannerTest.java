@@ -68,6 +68,10 @@ final class ProductionPlannerTest {
             var block = content.blocks().find(b -> b.name.equals(p.getString("block")));
             world.tile(p.getInt("x"), p.getInt("y")).setBlock(block, player.team(), p.getInt("rotation"));
         }
+        verifyRoutes(result);
+    }
+
+    private static void verifyRoutes(JsonValue result) {
         for (var d : result.get("drills")) {
             var b = (DrillBuild) world.build(d.getInt("x"), d.getInt("y"));
             check(b.dominantItem.name.equals(d.getString("item")) && b.dominantItems == d.getInt("ore_tiles"), d.toString());
@@ -101,25 +105,75 @@ final class ProductionPlannerTest {
         check(exits == 1, "expected one output for " + machine);
     }
 
+    // 直接提交规划器给出的 plans，检验多批次边界，不使用 setBlock 代替施工。
+    private static void construct(JsonValue result) {
+        var reader = new JsonReader();
+        var args = reader.parse("{batch_size:4,plans:" + result.get("plans").toJson(arc.util.serialization.JsonWriter.OutputType.json) + "}");
+        var overlay = reader.parse("{x:16,y:16,radius:16,plans:" + args.get("plans").toJson(arc.util.serialization.JsonWriter.OutputType.json) + "}");
+        var flow = reader.parse(FlowAnalysis.analyze(overlay));
+        check(flow.getBoolean("ok") && flow.getBoolean("preview") && flow.getInt("visited") > 0, flow.toString());
+        var preview = reader.parse(ConstructionTask.validate(args));
+        check(preview.getBoolean("ok") && player.unit().plans.isEmpty(), preview.toString());
+        var unit = player.unit();
+        unit.set(16 * tilesize, 16 * tilesize);
+        float delta = Time.delta;
+        try {
+            var task = reader.parse(ConstructionTask.execute(args));
+            check(task.getBoolean("ok") && task.getInt("total") > 4, task.toString());
+            Time.delta = 1f;
+            for (int frame = 0; frame < 20000; frame++) {
+                ConstructionTask.tick();
+                if (unit.plans.isEmpty()) break;
+                check(unit.plans.size <= 4, "batch limit");
+                unit.updateBuildLogic();
+            }
+            var report = reader.parse(ConstructionTask.inspect(null));
+            check(report.getString("state").equals("completed") && report.getInt("remaining") == 0, report.toString());
+            verifyRoutes(result);
+            check(reader.parse(ConstructionTask.execute(args)).getInt("queued") == 0, "replay");
+        } finally {
+            Time.delta = delta;
+            ConstructionTask.reset();
+        }
+    }
+
     // 在固定地图上逐 tick 推进本批建筑，模拟外部满电，检查成品实际到达并且核心没有收到原料。
     private static void deliverSilicon(JsonValue result) {
         var core = player.bestCore();
+        int silicon = core.items.get(Items.silicon), coal = core.items.get(Items.coal), sand = core.items.get(Items.sand);
+        double clock = state.tick;
+        var reader = new JsonReader();
+        var window = reader.parse(ProductionSampler.sample(reader.parse("{action:start,x:16,y:16,radius:24,limit:32,window_ticks:1800}")));
+        check(window.getBoolean("ok"), window.toString());
         var line = new java.util.ArrayList<mindustry.gen.Building>();
         for (var p : result.get("plans")) line.add(world.build(p.getInt("x"), p.getInt("y")));
         float time = Time.time, delta = Time.delta;
         try {
             Time.delta = 1;
-            for (int tick = 0; tick < 1800; tick++) {
+            // 最初 30 秒留给预热和料带填充。隔离地图只有本线会改变核心的硅库存。
+            int baseline = silicon;
+            for (int tick = 0; tick < 1800 + 18000; tick++) {
+                if (tick == 1800) baseline = core.items.get(Items.silicon);
                 Time.time++;
                 for (var b : line) {
                     if (b.power != null) b.power.status = 1;
                     b.updateConsumption();
                     b.updateTile();
                 }
+                state.tick++;
+                ProductionSampler.tick();
             }
-            check(core.items.get(Items.silicon) > 1000, "no silicon delivered");
-            check(core.items.get(Items.coal) == 1000 && core.items.get(Items.sand) == 1000, "ore leaked to core");
+            var sample = reader.parse(ProductionSampler.sample(null));
+            check(sample.getString("status").equals("completed") && sample.getInt("samples") == 120, sample.toString());
+            check(baseline > silicon, "no silicon delivered");
+            int delivered = core.items.get(Items.silicon) - baseline;
+            double target = result.getDouble("target_per_sec");
+            System.out.println("silicon target=" + target + " delivered=" + delivered + " over 300 game seconds");
+            check(delivered >= target * 300 - result.get("factories").size, "insufficient sustained silicon output");
+            check(core.items.get(Items.coal) == coal && core.items.get(Items.sand) == sand, "ore leaked to core");
         } finally {
+            ProductionSampler.reset();
+            state.tick = clock;
             Time.time = time;
             Time.delta = delta;
         }
@@ -155,7 +209,7 @@ final class ProductionPlannerTest {
         } finally {
             belt.displayedSpeed = speed;
         }
-        apply(silicon);
+        construct(silicon);
         deliverSilicon(silicon);
 
         reset();
@@ -164,7 +218,7 @@ final class ProductionPlannerTest {
         var multi = plan("product:silicon,target_per_sec:2");
         check(multi.getBoolean("ok") && multi.get("factories").size == 2, multi.toString());
         check(multi.get("target_inputs_per_sec").getDouble("sand") == 4, "actual demand");
-        apply(multi);
+        construct(multi);
         deliverSilicon(multi);
 
         reset();
@@ -179,6 +233,16 @@ final class ProductionPlannerTest {
         var direct = plan("product:copper,target_per_sec:0.3");
         check(direct.getBoolean("ok") && direct.get("plans").size == 1, direct.toString());
         apply(direct);
+
+        reset();
+        patch(7, 14, 2, Blocks.oreCopper);
+        player.unit().remove();
+        player.unit(UnitTypes.dagger.create(player.team()));
+        player.unit().add();
+        var noBuilder = new JsonReader().parse(ProductionPlanner.plan(new JsonReader().parse(
+            "{x:14,y:16,radius:14,product:copper,target_per_sec:0.25}")));
+        check(!noBuilder.getBoolean("ok") && !noBuilder.getBoolean("batch_ready") && !noBuilder.getBoolean("executable")
+            && noBuilder.get("plans").size > 0 && noBuilder.has("total_cost") && player.unit().plans.isEmpty(), noBuilder.toString());
 
         reset();
         patch(7, 14, 2, Blocks.oreLead);

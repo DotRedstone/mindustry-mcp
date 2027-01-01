@@ -39,11 +39,14 @@ def verify(port, token):
         check(body.get("jsonrpc") == "2.0" and body.get("id") == request["id"] and "error" not in body, body)
         return body["result"]
 
-    def analyze(arguments):
-        result = rpc("tools/call", {"name": "analyze_capacity", "arguments": arguments})
+    def call(name, arguments):
+        result = rpc("tools/call", {"name": name, "arguments": arguments})
         content = result["content"][0]
         check(content["type"] == "text", result)
         return json.loads(content["text"])
+
+    def analyze(arguments):
+        return call("analyze_capacity", arguments)
 
     tools = rpc("tools/list", {})["tools"]
     schemas = {}
@@ -54,6 +57,18 @@ def verify(port, token):
         check(isinstance(required, list) and len(required) == len(set(required))
               and set(required) <= schema.get("properties", {}).keys(), tool)
         schemas[name] = schema
+    for name in ("validate_plan", "execute_plan", "batch_build"):
+        schema = schemas[name]
+        check(schema["required"] == ["plans"], name)
+        fields = schema["properties"]["plans"]["items"]["properties"]
+        check({"bridge_to", "config_item"} <= fields.keys(), name)
+    check("allow_bridges" in schemas["route_conveyor"]["properties"], "allow_bridges")
+    check(call("inspect_task", {})["state"] == "idle", "inspect_task")
+    check(call("sample_production", {})["status"] == "idle", "sample_production")
+    for name in ("validate_plan", "execute_plan", "cancel_task", "plan_production",
+                 "analyze_logistics", "trace_item_flow"):
+        result = call(name, {})
+        check(result.get("ok") is False and result.get("queued", 0) == 0, (name, result))
     capacity = schemas["analyze_capacity"]
     check(set(capacity["required"]) == {"product", "target_per_sec"}, capacity)
     check(capacity["properties"]["product"]["type"] == "string"
