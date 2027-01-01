@@ -109,6 +109,15 @@ def verify(port, token):
     check(not call("predict_enemy_routes", {})["ok"], "route query without game")
     offline = call("plan_coastal_defense", {"x": 10, "y": 10})
     check(not offline["ok"] and offline["dry_run"] and offline["queued"] == 0 and offline["plans"] == [], offline)
+    array = schemas["plan_factory_array"]
+    props = array["properties"]
+    check(set(array["required"]) == {"x", "y", "product", "count"}, array)
+    check(set(props["product"]["enum"]) == {"silicon", "graphite", "metaglass"}
+          and props["count"]["maximum"] == 32 and props["rotation"]["maximum"] == 3
+          and props["belt"]["enum"] == ["conveyor", "titanium-conveyor"], array)
+    offline = call("plan_factory_array", {"x": 8, "y": 8, "product": "silicon", "count": 3, "dry_run": False})
+    check(not offline["ok"] and offline["dry_run"] and not offline["executable"]
+          and offline["queued"] == 0 and offline["plans"] == [], offline)
     field = schemas["plan_production"]
     check(set(field["required"]) == {"product", "x", "y"}, field)
     check("coal" in field["properties"]["product"]["enum"] and field["properties"]["max_drills"]["default"] == 24, field)

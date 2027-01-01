@@ -11,6 +11,7 @@ import mcp.logistics.ConveyorRouter;
 import mcp.logistics.FlowAnalysis;
 import mcp.mining.DrillPacking;
 import mcp.production.CapacityAnalysis;
+import mcp.production.FactoryArray;
 import mcp.production.ProductionPlanner;
 import mcp.production.ProductionSampler;
 import mcp.production.ProductionTools;
@@ -122,6 +123,16 @@ final class ToolCatalog {
              "window_ticks":{"type":"integer","minimum":60,"maximum":10800,"default":1800},
              "limit":{"type":"integer","minimum":1,"maximum":32,"default":16}}
             """);
+        tools.add("plan_factory_array", FactoryArray::plan,
+            "Preview aligned factory rows with separate ingredient ports and an opposite product belt. x,y is the first outer input, rotation is the flow direction (0 east, 1 north, 2 west, 3 south). Rows extend to the left of flow and split by belt capacity. Connect each group's ports and required power separately. For a routed mine-to-core plan use plan_production.",
+            """
+            {"x":{"type":"integer"},"y":{"type":"integer"},
+             "product":{"type":"string","enum":["silicon","graphite","metaglass"]},
+             "count":{"type":"integer","minimum":1,"maximum":32},
+             "rotation":{"type":"integer","minimum":0,"maximum":3,"default":0},
+             "belt":{"type":"string","enum":["conveyor","titanium-conveyor"],"default":"conveyor"},
+             "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
+            """, "x", "y", "product", "count");
         tools.add("plan_production", ProductionPlanner::plan,
             "Omit target_per_sec to plan rows of full drills with shared output lines to core/storage and up to two adjacent partial drills. Inspect coverage, lanes and stop_reason. For rate targets use copper, lead or a crafted product. Prefer parallel factories between ore and destination with room for input belts. Only matching items bound for the same destination may share new belts. Preserve allow_merge when validating plans. Preview only.",
             """
