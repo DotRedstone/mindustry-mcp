@@ -1,0 +1,173 @@
+package mcp;
+
+/** 按原有 tools/list 顺序注册。每个名称、处理方法和参数声明在同一处维护。 */
+final class ToolCatalog {
+    private ToolCatalog() {}
+
+    static ToolRegistry create(MindustryMcpServer server, BotDriver driver) {
+        var tools = new ToolRegistry.Builder();
+        runtime(tools, server);
+        combat(tools);
+        AutonomyTools.register(tools, driver);
+        world(tools);
+        coast(tools);
+        logistics(tools);
+        production(tools);
+        mining(tools);
+        construction(tools);
+        interaction(tools, server);
+        return tools.build();
+    }
+
+    private static void runtime(ToolRegistry.Builder tools, MindustryMcpServer server) {
+        tools.add("connect", server::toolConnect,
+            "Connect headless bot to a Mindustry v160.9 server (supports optional client mod strings like ['zoom+:1.0'])",
+            "{\"host\":{\"type\":\"string\"},\"port\":{\"type\":\"integer\"},\"bot_name\":{\"type\":\"string\"},\"mods\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}");
+        tools.add("disconnect", args -> server.toolDisconnect(),
+            "Disconnect from the current Mindustry server", "{}");
+        tools.add("get_status", args -> server.toolGetStatus(),
+            "Get connection status, wave, map, bot & all players' real-time coordinates/cursor, core items, power summary, and build queue size", "{}");
+    }
+
+    private static void combat(ToolRegistry.Builder tools) {
+        tools.add("get_enemies", CombatTools::enemies,
+            "List client-visible enemies nearest to the bot or tile (x,y), with domain (naval, air, ground), weapon range, target types and tile/world coordinates. Optional radius in tiles. Wave count is separate.",
+            "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100},\"include_buildings\":{\"type\":\"boolean\"}}");
+    }
+
+    private static void world(ToolRegistry.Builder tools) {
+        tools.add("find_ores", WorldTools::findOres,
+            "Find ore clusters on the map (copper, lead, coal, titanium, thorium, scrap, sand), sorted by distance to (x,y) or Core",
+            "{\"item\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}");
+        tools.add("inspect_region", WorldTools::inspectRegion,
+            "Inspect ASCII grid and terrain including shallow and deep water, logistics symbols, bridge endpoints and item filters",
+            "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"include_items\":{\"type\":\"boolean\"}}");
+    }
+
+    private static void coast(ToolRegistry.Builder tools) {
+        tools.add("predict_enemy_routes", EnemyRoutes::predict,
+            "Trace static wave-team ground or naval flow from visible units and hypothetical spawn offsets. Optional coordinate pairs override start or destination. No aircraft, crowd avoidance or live damage simulation.",
+            """
+            {"domain":{"type":"string","enum":["naval","ground"],"default":"naval"},
+             "from_x":{"type":"integer"},"from_y":{"type":"integer"},
+             "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
+            """);
+        tools.add("plan_coastal_defense", CoastalDefense::plan,
+            "Prioritize projected naval routes, inspect first covered tiles and audit the coast before building. Compare ready naval and air coverage over water with gaps. Plan guns, seaward walls and initial ammo deliveries outside known drop zones. Preview only. Load each turret after building and audit again.",
+            """
+            {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
+             "x":{"type":"integer"},"y":{"type":"integer"},
+             "radius":{"type":"integer","minimum":6,"maximum":40,"default":24},
+             "use_routes":{"type":"boolean","default":true},
+             "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6}}
+            """, "x", "y");
+    }
+
+    private static void logistics(ToolRegistry.Builder tools) {
+        tools.add("analyze_logistics", FlowAnalysis::analyze,
+            "Inspect nearby item flow and possible conflicts. Optional plans overlay only, without queuing.",
+            "{" + FLOW_FIELDS + ",\"radius\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":32,\"default\":10}}", "x", "y");
+        tools.add("trace_item_flow", FlowAnalysis::trace,
+            "Trace possible outputs from a friendly building, optionally for a specific item. Does not measure throughput.",
+            "{" + FLOW_FIELDS + ",\"item\":{\"type\":\"string\"}}", "x", "y");
+    }
+
+    private static void production(ToolRegistry.Builder tools) {
+        tools.add("get_recipes", ProductionTools::getRecipes,
+            "Get v160.9 base rates and costs. Use filter=logistics for routing rules, instant transfer flags and bridge ranges",
+            "{\"filter\":{\"type\":\"string\"}}");
+        tools.add("analyze_capacity", CapacityAnalysis::analyze,
+            "Estimate steady-state output, bottlenecks and backlog from total rates per second. Omitted supplies are unknown. Does not measure live production.",
+            """
+            {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead"]},
+             "target_per_sec":{"type":"number","exclusiveMinimum":0},
+             "factory_count":{"type":"integer","minimum":1,"maximum":2147483647},
+             "supply":{"type":"object","description":"Total raw item rates per second, keyed by recipe input name.",
+                       "additionalProperties":{"type":"number","minimum":0}},
+             "power_available_per_sec":{"type":"number","minimum":0}}
+            """, "product", "target_per_sec");
+        tools.add("audit_production", ProductionTools::auditProduction,
+            "Check ore_patches for underdeveloped mines even when drills run at 100%. Audit efficiency, power, missing inputs, blocked outputs and core leaks.", "{}");
+        tools.add("sample_production", ProductionSampler::sample,
+            "Observe drills and crafters over game ticks. Start requires x,y. Default status reads the current window. Samples reflect activity and stock, not measured throughput.",
+            """
+            {"action":{"type":"string","enum":["start","status","stop"]},
+             "x":{"type":"integer"},"y":{"type":"integer"},
+             "radius":{"type":"integer","minimum":0,"maximum":48,"default":12},
+             "window_ticks":{"type":"integer","minimum":60,"maximum":10800,"default":1800},
+             "limit":{"type":"integer","minimum":1,"maximum":32,"default":16}}
+            """);
+        tools.add("plan_production", ProductionPlanner::plan,
+            "For ore extraction without an explicit rate, omit target_per_sec to cover the field with drills and dedicated capacity-limited lines to core/storage. Review uncovered tiles, lanes and allow_merge. For a specified rate use copper, lead or a crafted product. Preview only.",
+            """
+            {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead","coal","titanium","thorium","scrap","sand"]},
+             "target_per_sec":{"type":"number","exclusiveMinimum":0,"maximum":24,"description":"Required for crafted products. Omit to expand ore production."},
+             "drill":{"type":"string","enum":["mechanical-drill","pneumatic-drill","laser-drill"],"description":"Ore field only."},
+             "max_drills":{"type":"integer","minimum":1,"maximum":24,"default":24,"description":"Ore field only."},
+             "x":{"type":"integer"},"y":{"type":"integer"},
+             "radius":{"type":"integer","minimum":1,"maximum":40,"default":18},
+             "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
+            """, "x", "y", "product");
+    }
+
+    private static void mining(ToolRegistry.Builder tools) {
+        tools.add("pack_drills", ProductionTools::packDrills,
+            "Pack drill sites, including edge tiles. Check uncovered_ore_tiles and limit_reached. Does not build belts. Prefer plan_production without target_per_sec for routed field extraction.",
+            """
+            {"item":{"type":"string"},"drill":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"},
+             "radius":{"type":"integer","minimum":0,"maximum":35,"default":18},
+             "max_drills":{"type":"integer","minimum":0,"default":12},"require_exit":{"type":"boolean","default":true},
+             "avoid_core":{"type":"boolean"},"auto_build":{"type":"boolean","default":false},"dry_run":{"type":"boolean"}}
+            """);
+    }
+
+    private static void construction(ToolRegistry.Builder tools) {
+        tools.add("queue_build", BuildTools::queueBuild,
+            "Validate and queue one plan. Specify either bridge_to (absolute tile) or config_item when applicable.",
+            SINGLE_PROPS, "x", "y", "block");
+        tools.add("batch_build", BuildTools::batchBuild,
+            "Check placement, cost and belt inputs before queuing. Use allow_merge only for intentional merges. Each plan accepts either bridge_to or config_item.",
+            BATCH_PROPS, "plans");
+        tools.add("validate_plan", ConstructionTask::validate,
+            "Check placement, costs and first construction batch without queuing. Skips matching buildings.", TASK_PROPS, "plans");
+        tools.add("execute_plan", ConstructionTask::execute,
+            "Build in batches and verify each batch. Resubmit original plans to resume. dry_run only previews.", TASK_PROPS, "plans");
+        tools.add("inspect_task", ConstructionTask::inspect,
+            "Check current or last construction task, progress and conflicts.", TASK_ID_PROPS);
+        tools.add("cancel_task", ConstructionTask::cancel,
+            "Cancel pending construction for this task. Built structures remain. Pass task_id to guard against stale requests.", TASK_ID_PROPS);
+        tools.add("queue_deconstruct", BuildTools::queueDeconstruct,
+            "Queue deconstruction of a tile",
+            "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}");
+        tools.add("route_conveyor", ConveyorRouter::route,
+            "Route from a free pickup tile or an existing belt (keeps direction). Target a building to feed it, or an empty tile to end there. Avoid side inputs and queued plans. dry_run previews plans. allow_junctions defaults to true for straight crossings. Enable allow_bridges for at most one new pair of item bridges.",
+            "{\"from_x\":{\"type\":\"integer\"},\"from_y\":{\"type\":\"integer\"},\"to_x\":{\"type\":\"integer\"},\"to_y\":{\"type\":\"integer\"},\"dry_run\":{\"type\":\"boolean\"},\"allow_junctions\":{\"type\":\"boolean\"},\"allow_bridges\":{\"type\":\"boolean\",\"default\":false}}");
+    }
+
+    private static void interaction(ToolRegistry.Builder tools, MindustryMcpServer server) {
+        tools.add("move_to", server::toolMoveTo,
+            "Fly the bot unit smoothly to a tile coordinate",
+            "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}");
+        tools.add("send_chat", server::toolSendChat,
+            "Send an in-game chat message",
+            "{\"message\":{\"type\":\"string\"}}");
+    }
+
+    private static final String TASK_ID_PROPS = "{\"task_id\":{\"type\":\"integer\",\"minimum\":1}}";
+    private static final String PLAN_FIELDS = """
+        "x":{"type":"integer"},"y":{"type":"integer"},"block":{"type":"string"},
+        "rotation":{"type":"integer","minimum":0,"maximum":3},"rot":{"type":"integer","minimum":0,"maximum":3},
+        "bridge_to":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},
+        "config_item":{"type":"string"}
+        """;
+    private static final String PLAN_ITEM = "{\"type\":\"object\",\"required\":[\"x\",\"y\",\"block\"],\"properties\":{" + PLAN_FIELDS + "}}";
+    private static final String FLOW_FIELDS = "\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},"
+        + "\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":128,\"default\":96},"
+        + "\"max_nodes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":256,\"default\":256},"
+        + "\"plans\":{\"type\":\"array\",\"maxItems\":512,\"items\":" + PLAN_ITEM + "}";
+    private static final String BUILD_FLAGS = "\"allow_merge\":{\"type\":\"boolean\"},\"dry_run\":{\"type\":\"boolean\"}";
+    private static final String SINGLE_PROPS = "{" + PLAN_FIELDS + "," + BUILD_FLAGS + "}";
+    private static final String BATCH_PROPS = "{\"plans\":{\"type\":\"array\",\"items\":" + PLAN_ITEM + "}," + BUILD_FLAGS + "}";
+    private static final String TASK_PROPS = "{\"plans\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":1024,\"items\":" + PLAN_ITEM
+        + "},\"batch_size\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":64,\"default\":8}," + BUILD_FLAGS + "}";
+}

@@ -162,6 +162,7 @@ public final class ConveyorRouterTest implements ApplicationListener {
         var empty = reader.parse(ProductionTools.packDrills(reader.parse("{x:20,y:20,radius:0,auto_build:true}")));
         check(!empty.getBoolean("auto_built") && empty.getInt("queued") == 0, "empty placement");
         System.out.println("ConveyorRouterTest OK");
+        ToolRegistryTest.run();
         CapacityAnalysisTest.run();
         reset();
         BuildConfigTest.run();

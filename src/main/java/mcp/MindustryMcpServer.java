@@ -49,6 +49,7 @@ public class MindustryMcpServer implements ApplicationListener {
 
     private final CopyOnWriteArrayList<String> chatLog = new CopyOnWriteArrayList<>();
     private final BotDriver driver = new BotDriver();
+    private final ToolRegistry tools;
     private final String sessionId = UUID.randomUUID().toString();
     private HttpServer httpServer;
 
@@ -64,6 +65,7 @@ public class MindustryMcpServer implements ApplicationListener {
         this.autoConnectHost = autoConnectHost == null ? "" : autoConnectHost.trim();
         this.autoConnectPort = autoConnectPort;
         this.defaultExtraMods = defaultExtraMods == null ? Collections.emptyList() : new ArrayList<>(defaultExtraMods);
+        this.tools = ToolCatalog.create(this, driver);
     }
 
     public static void main(String[] args) {
@@ -257,97 +259,15 @@ public class MindustryMcpServer implements ApplicationListener {
                 return;
             }
             if ("tools/list".equals(method)) {
-                sendJson(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"tools\":["
-                    + toolDef("connect", "Connect headless bot to a Mindustry v160.9 server (supports optional client mod strings like ['zoom+:1.0'])",
-                        "{\"host\":{\"type\":\"string\"},\"port\":{\"type\":\"integer\"},\"bot_name\":{\"type\":\"string\"},\"mods\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}") + ","
-                    + toolDef("disconnect", "Disconnect from the current Mindustry server", "{}") + ","
-                    + toolDef("get_status", "Get connection status, wave, map, bot & all players' real-time coordinates/cursor, core items, power summary, and build queue size", "{}") + ","
-                    + toolDef("get_enemies", "List client-visible enemies nearest to the bot or tile (x,y), with domain (naval, air, ground), weapon range, target types and tile/world coordinates. Optional radius in tiles. Wave count is separate.",
-                        "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100},\"include_buildings\":{\"type\":\"boolean\"}}") + ","
-                    + AutonomyTools.definitions() + ","
-                    + toolDef("find_ores", "Find ore clusters on the map (copper, lead, coal, titanium, thorium, scrap, sand), sorted by distance to (x,y) or Core",
-                        "{\"item\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
-                    + toolDef("inspect_region", "Inspect ASCII grid and terrain including shallow and deep water, logistics symbols, bridge endpoints and item filters",
-                        "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\"},\"include_items\":{\"type\":\"boolean\"}}") + ","
-                    + toolDef("predict_enemy_routes", "Trace static wave-team ground or naval flow from visible units and hypothetical spawn offsets. Optional coordinate pairs override start or destination. No aircraft, crowd avoidance or live damage simulation.",
-                        """
-                        {"domain":{"type":"string","enum":["naval","ground"],"default":"naval"},
-                         "from_x":{"type":"integer"},"from_y":{"type":"integer"},
-                         "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
-                        """) + ","
-                    + toolDef("plan_coastal_defense", "Prioritize projected naval routes, inspect first covered tiles and audit the coast before building. Compare ready naval and air coverage over water with gaps. Plan guns, seaward walls and initial ammo deliveries outside known drop zones. Preview only. Load each turret after building and audit again.",
-                        """
-                        {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
-                         "x":{"type":"integer"},"y":{"type":"integer"},
-                         "radius":{"type":"integer","minimum":6,"maximum":40,"default":24},
-                         "use_routes":{"type":"boolean","default":true},
-                         "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6}}
-                        """, "x", "y") + ","
-                    + toolDef("analyze_logistics", "Inspect nearby item flow and possible conflicts. Optional plans overlay only, without queuing.",
-                        "{" + FLOW_FIELDS + ",\"radius\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":32,\"default\":10}}", "x", "y") + ","
-                    + toolDef("trace_item_flow", "Trace possible outputs from a friendly building, optionally for a specific item. Does not measure throughput.",
-                        "{" + FLOW_FIELDS + ",\"item\":{\"type\":\"string\"}}", "x", "y") + ","
-                    + toolDef("get_recipes", "Get v160.9 base rates and costs. Use filter=logistics for routing rules, instant transfer flags and bridge ranges",
-                        "{\"filter\":{\"type\":\"string\"}}") + ","
-                    + toolDef("analyze_capacity", "Estimate steady-state output, bottlenecks and backlog from total rates per second. Omitted supplies are unknown. Does not measure live production.",
-                        """
-                        {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead"]},
-                         "target_per_sec":{"type":"number","exclusiveMinimum":0},
-                         "factory_count":{"type":"integer","minimum":1,"maximum":2147483647},
-                         "supply":{"type":"object","description":"Total raw item rates per second, keyed by recipe input name.",
-                                   "additionalProperties":{"type":"number","minimum":0}},
-                         "power_available_per_sec":{"type":"number","minimum":0}}
-                        """, "product", "target_per_sec") + ","
-                    + toolDef("audit_production", "Check ore_patches for underdeveloped mines even when drills run at 100%. Audit efficiency, power, missing inputs, blocked outputs and core leaks.", "{}") + ","
-                    + toolDef("sample_production", "Observe drills and crafters over game ticks. Start requires x,y. Default status reads the current window. Samples reflect activity and stock, not measured throughput.",
-                        """
-                        {"action":{"type":"string","enum":["start","status","stop"]},
-                         "x":{"type":"integer"},"y":{"type":"integer"},
-                         "radius":{"type":"integer","minimum":0,"maximum":48,"default":12},
-                         "window_ticks":{"type":"integer","minimum":60,"maximum":10800,"default":1800},
-                         "limit":{"type":"integer","minimum":1,"maximum":32,"default":16}}
-                        """) + ","
-                    + toolDef("plan_production", "For ore extraction without an explicit rate, omit target_per_sec to cover the field with drills and dedicated capacity-limited lines to core/storage. Review uncovered tiles, lanes and allow_merge. For a specified rate use copper, lead or a crafted product. Preview only.",
-                        """
-                        {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead","coal","titanium","thorium","scrap","sand"]},
-                         "target_per_sec":{"type":"number","exclusiveMinimum":0,"maximum":24,"description":"Required for crafted products. Omit to expand ore production."},
-                         "drill":{"type":"string","enum":["mechanical-drill","pneumatic-drill","laser-drill"],"description":"Ore field only."},
-                         "max_drills":{"type":"integer","minimum":1,"maximum":24,"default":24,"description":"Ore field only."},
-                         "x":{"type":"integer"},"y":{"type":"integer"},
-                         "radius":{"type":"integer","minimum":1,"maximum":40,"default":18},
-                         "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
-                        """, "x", "y", "product") + ","
-                    + toolDef("pack_drills", "Pack drill sites, including edge tiles. Check uncovered_ore_tiles and limit_reached. Does not build belts. Prefer plan_production without target_per_sec for routed field extraction.",
-                        """
-                        {"item":{"type":"string"},"drill":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"},
-                         "radius":{"type":"integer","minimum":0,"maximum":35,"default":18},
-                         "max_drills":{"type":"integer","minimum":0,"default":12},"require_exit":{"type":"boolean","default":true},
-                         "avoid_core":{"type":"boolean"},"auto_build":{"type":"boolean","default":false},"dry_run":{"type":"boolean"}}
-                        """) + ","
-                    + toolDef("queue_build", "Validate and queue one plan. Specify either bridge_to (absolute tile) or config_item when applicable.",
-                        SINGLE_PROPS, "x", "y", "block") + ","
-                    + toolDef("batch_build", "Check placement, cost and belt inputs before queuing. Use allow_merge only for intentional merges. Each plan accepts either bridge_to or config_item.",
-                        BATCH_PROPS, "plans") + ","
-                    + toolDef("validate_plan", "Check placement, costs and first construction batch without queuing. Skips matching buildings.", TASK_PROPS, "plans") + ","
-                    + toolDef("execute_plan", "Build in batches and verify each batch. Resubmit original plans to resume. dry_run only previews.", TASK_PROPS, "plans") + ","
-                    + toolDef("inspect_task", "Check current or last construction task, progress and conflicts.", TASK_ID_PROPS) + ","
-                    + toolDef("cancel_task", "Cancel pending construction for this task. Built structures remain. Pass task_id to guard against stale requests.", TASK_ID_PROPS) + ","
-                    + toolDef("queue_deconstruct", "Queue deconstruction of a tile",
-                        "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
-                    + toolDef("route_conveyor", "Route from a free pickup tile or an existing belt (keeps direction). Target a building to feed it, or an empty tile to end there. Avoid side inputs and queued plans. dry_run previews plans. allow_junctions defaults to true for straight crossings. Enable allow_bridges for at most one new pair of item bridges.",
-                        "{\"from_x\":{\"type\":\"integer\"},\"from_y\":{\"type\":\"integer\"},\"to_x\":{\"type\":\"integer\"},\"to_y\":{\"type\":\"integer\"},\"dry_run\":{\"type\":\"boolean\"},\"allow_junctions\":{\"type\":\"boolean\"},\"allow_bridges\":{\"type\":\"boolean\",\"default\":false}}") + ","
-                    + toolDef("move_to", "Fly the bot unit smoothly to a tile coordinate",
-                        "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}") + ","
-                    + toolDef("send_chat", "Send an in-game chat message",
-                        "{\"message\":{\"type\":\"string\"}}")
-                    + "]}}");
+                sendJson(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + idJson
+                    + ",\"result\":{\"tools\":" + tools.definitions() + "}}");
                 return;
             }
             if ("tools/call".equals(method)) {
                 JsonValue params = req.get("params");
                 String toolName = params.getString("name");
                 JsonValue args = params.get("arguments");
-                String toolOutput = runOnMainThread(() -> executeTool(toolName, args));
+                String toolOutput = runOnMainThread(() -> tools.call(toolName, args));
                 String res = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":" + quote(toolOutput) + "}]}}";
                 sendJson(ex, 200, res);
                 return;
@@ -370,47 +290,7 @@ public class MindustryMcpServer implements ApplicationListener {
         return future.get(10, TimeUnit.SECONDS);
     }
 
-    private String executeTool(String name, JsonValue args) {
-        switch (name) {
-            case "connect": return toolConnect(args);
-            case "disconnect": return toolDisconnect();
-            case "get_status": return toolGetStatus();
-            case "get_enemies": return CombatTools.enemies(args);
-            case "control_autonomy": return driver.controlAutonomy(args);
-            case "set_guard": return driver.duty.guard(args);
-            case "set_patrol": return driver.duty.patrol(args);
-            case "set_auto_retreat": return driver.retreat.configure(args);
-            case "supply_items": return driver.supply.command(args);
-            case "set_auto_target": return driver.combat.configure(args);
-            case "set_auto_mine": return driver.miner.configure(args);
-            case "salvage_ruins": return driver.salvage.command(args);
-            case "find_ores": return WorldTools.findOres(args);
-            case "inspect_region": return WorldTools.inspectRegion(args);
-            case "predict_enemy_routes": return EnemyRoutes.predict(args);
-            case "plan_coastal_defense": return CoastalDefense.plan(args);
-            case "analyze_logistics": return FlowAnalysis.analyze(args);
-            case "trace_item_flow": return FlowAnalysis.trace(args);
-            case "get_recipes": return ProductionTools.getRecipes(args);
-            case "analyze_capacity": return CapacityAnalysis.analyze(args);
-            case "audit_production": return ProductionTools.auditProduction(args);
-            case "sample_production": return ProductionSampler.sample(args);
-            case "plan_production": return ProductionPlanner.plan(args);
-            case "pack_drills": return ProductionTools.packDrills(args);
-            case "queue_build": return BuildTools.queueBuild(args);
-            case "batch_build": return BuildTools.batchBuild(args);
-            case "validate_plan": return ConstructionTask.validate(args);
-            case "execute_plan": return ConstructionTask.execute(args);
-            case "inspect_task": return ConstructionTask.inspect(args);
-            case "cancel_task": return ConstructionTask.cancel(args);
-            case "queue_deconstruct": return BuildTools.queueDeconstruct(args);
-            case "route_conveyor": return ConveyorRouter.route(args);
-            case "move_to": return toolMoveTo(args);
-            case "send_chat": return toolSendChat(args);
-            default: return "{\"error\":\"unknown tool\"}";
-        }
-    }
-
-    private String toolConnect(JsonValue args) {
+    String toolConnect(JsonValue args) {
         String h = args != null ? args.getString("host", "") : "";
         int p = args != null ? args.getInt("port", 6567) : 6567;
         String bname = args != null ? args.getString("bot_name", defaultBotName) : defaultBotName;
@@ -439,14 +319,14 @@ public class MindustryMcpServer implements ApplicationListener {
             + ",\"bot_name\":" + quote(Vars.player.name) + ",\"declared_mods\":" + modsJson + "}";
     }
 
-    private String toolDisconnect() {
+    String toolDisconnect() {
         driver.reset();
         netClient.disconnectQuietly();
         logic.reset();
         return "{\"ok\":true,\"disconnected\":true}";
     }
 
-    private String toolGetStatus() {
+    String toolGetStatus() {
         StringBuilder sb = new StringBuilder("{");
         sb.append("\"connected\":").append(net.client() && state.isGame());
         sb.append(",\"connecting\":").append(netClient.isConnecting());
@@ -546,7 +426,7 @@ public class MindustryMcpServer implements ApplicationListener {
         return sb.toString();
     }
 
-    private String toolSendChat(JsonValue args) {
+    String toolSendChat(JsonValue args) {
         String msg = args != null ? args.getString("message", "") : "";
         msg = msg.replace("\n", " ").trim();
         if (msg.isEmpty()) return "{\"error\":\"empty message\"}";
@@ -554,7 +434,7 @@ public class MindustryMcpServer implements ApplicationListener {
         return "{\"sent\":true,\"message\":" + quote(msg) + "}";
     }
 
-    private String toolMoveTo(JsonValue args) {
+    String toolMoveTo(JsonValue args) {
         int x = args.getInt("x");
         int y = args.getInt("y");
         if (!state.isGame() || player.dead() || world.tile(x, y) == null) {
@@ -562,30 +442,6 @@ public class MindustryMcpServer implements ApplicationListener {
         }
         driver.setMoveTargetTile(x, y);
         return "{\"moving\":true,\"target\":[" + x + "," + y + "]}";
-    }
-
-    private static final String TASK_ID_PROPS = "{\"task_id\":{\"type\":\"integer\",\"minimum\":1}}";
-    private static final String PLAN_FIELDS = """
-        "x":{"type":"integer"},"y":{"type":"integer"},"block":{"type":"string"},
-        "rotation":{"type":"integer","minimum":0,"maximum":3},"rot":{"type":"integer","minimum":0,"maximum":3},
-        "bridge_to":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},
-        "config_item":{"type":"string"}
-        """;
-    private static final String PLAN_ITEM = "{\"type\":\"object\",\"required\":[\"x\",\"y\",\"block\"],\"properties\":{" + PLAN_FIELDS + "}}";
-    private static final String FLOW_FIELDS = "\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},"
-        + "\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":128,\"default\":96},"
-        + "\"max_nodes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":256,\"default\":256},"
-        + "\"plans\":{\"type\":\"array\",\"maxItems\":512,\"items\":" + PLAN_ITEM + "}";
-    private static final String BUILD_FLAGS = "\"allow_merge\":{\"type\":\"boolean\"},\"dry_run\":{\"type\":\"boolean\"}";
-    private static final String SINGLE_PROPS = "{" + PLAN_FIELDS + "," + BUILD_FLAGS + "}";
-    private static final String BATCH_PROPS = "{\"plans\":{\"type\":\"array\",\"items\":" + PLAN_ITEM + "}," + BUILD_FLAGS + "}";
-    private static final String TASK_PROPS = "{\"plans\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":1024,\"items\":" + PLAN_ITEM
-        + "},\"batch_size\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":64,\"default\":8}," + BUILD_FLAGS + "}";
-
-    static String toolDef(String name, String desc, String propsJson, String... required) {
-        return "{\"name\":" + quote(name) + ",\"description\":" + quote(desc)
-            + ",\"inputSchema\":{\"type\":\"object\",\"properties\":" + propsJson
-            + (required.length == 0 ? "" : ",\"required\":" + JsonText.strArray(List.of(required))) + "}}";
     }
 
     private static void addCorsHeaders(HttpExchange ex) {
