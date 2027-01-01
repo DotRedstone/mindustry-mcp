@@ -1,8 +1,11 @@
 package mcp.construction;
 
+import arc.math.geom.Point2;
 import arc.util.Time;
 import arc.util.serialization.JsonReader;
 import arc.util.serialization.JsonValue;
+import mcp.RegressionSuite;
+import mcp.power.PowerLink;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.content.UnitTypes;
@@ -10,6 +13,7 @@ import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
 import mindustry.game.Teams.BlockPlan;
 import mindustry.gen.Building;
+import mindustry.world.Block;
 import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
 import mindustry.world.blocks.distribution.Sorter.SorterBuild;
 
@@ -196,6 +200,146 @@ public final class RepairPlannerTest {
         return core.items.get(Items.lead) - before;
     }
 
+    private static Building place(Block block, int x, int y, int rot) {
+        world.tile(x, y).setBlock(block, player.team(), rot);
+        return world.build(x, y);
+    }
+
+    private static void setup() {
+        RegressionSuite.reset();
+        player.team().data().plans.clear();
+        place(Blocks.coreShard, 4, 25, 0);
+        stock();
+        player.unit().set(16 * tilesize, 16 * tilesize);
+    }
+
+    private static JsonValue nodeAt(JsonValue r, int x, int y) {
+        for (var n : r.get("power_nodes")) if (n.getInt("x") == x && n.getInt("y") == y) return n;
+        throw new AssertionError(r.toString());
+    }
+
+    private static String linkState(JsonValue result, int x, int y) {
+        for (var link : nodeAt(result, 8, 9).get("original_links"))
+            if (link.getInt("x") == x && link.getInt("y") == y) return link.getString("state");
+        throw new AssertionError(result.toString());
+    }
+
+    private static void power() {
+        setup();
+        var source = place(Blocks.powerSource, 2, 9, 0);
+        var node = place(Blocks.powerNode, 8, 9, 0);
+        var gun = place(Blocks.lancer, 14, 9, 0);
+        node.configured(null, source.pos());
+        node.configured(null, gun.pos());
+        gun.updateConsumption();
+        source.power.graph.update();
+        float demand = gun.power.graph.getPowerNeeded();
+        check(demand > 0 && gun.power.status == 1 && gun.power.graph == source.power.graph, "initial delivery " + demand);
+        node.kill();
+        place(Blocks.powerNode, 8, 20, 0).kill();
+        gun.power.graph.update();
+        check(gun.power.status == 0 && gun.power.graph != source.power.graph, "broken delivery");
+        var records = player.team().data().plans;
+        check(records.size == 2 && records.first().config instanceof Point2[] empty && empty.length == 0,
+            "missing empty Point2[]");
+        var original = (Point2[])records.last().config;
+        var snapshot = Arrays.toString(original);
+        var r = preview("{}");
+        var n = nodeAt(r, 8, 9);
+        check(r.get("plans").size == 2 && !r.get("skip_reasons").has("invalid")
+            && !n.getBoolean("links_replayed") && !n.getBoolean("power_verified") && n.getBoolean("links_recorded")
+            && n.getBoolean("manual_link_may_be_required") && nodeAt(r, 8, 20).get("original_links").size == 0
+            && nodeAt(r, 8, 20).getBoolean("links_recorded"), r.toString());
+        Set<Integer> targets = new HashSet<>();
+        for (var link : n.get("original_links")) {
+            check(link.getInt("y") == 9 && link.getString("state").equals("present"), n.toString());
+            targets.add(link.getInt("x"));
+        }
+        check(targets.equals(Set.of(2, 14)) && snapshot.equals(Arrays.toString(original))
+            && source.power.links.size == 0 && gun.power.links.size == 0, "preview rewrote old links");
+        build(r);
+        source.power.graph.update();
+        gun.updateConsumption();
+        var audit = parse(PowerLink.plan(parse("{from_x:2,from_y:9,x:14,y:9}")));
+        check(audit.getBoolean("connected") && audit.get("target").getString("delivery").equals("full")
+            && audit.get("target").getFloat("needed") == demand && gun.efficiency == 1
+            && gun.power.status == 1 && world.build(8, 9).power.links.size == 2, audit.toString());
+
+        world.build(8, 9).kill();
+        place(Blocks.plastaniumWall, 11, 9, 0);
+        var blocked = preview("{}");
+        check(linkState(blocked, 14, 9).equals("insulated"), blocked.toString());
+        build(blocked);
+        source.power.graph.update();
+        gun.power.graph.update();
+        gun.updateConsumption();
+        var failed = parse(PowerLink.plan(parse("{from_x:2,from_y:9,x:14,y:9}")));
+        check(!failed.getBoolean("connected") && failed.get("target").getString("delivery").equals("unpowered")
+            && gun.power.status == 0 && gun.efficiency == 0 && !world.build(8, 9).power.links.contains(gun.pos()), failed.toString());
+        world.tile(11, 9).setAir();
+        var manual = parse(PowerLink.plan(parse("{from_x:2,from_y:9,x:14,y:9}")));
+        check(manual.getString("repair").equals("manual_link"), manual.toString());
+        world.build(8, 9).configured(null, gun.pos());
+        source.power.graph.update();
+        gun.updateConsumption();
+        check(gun.power.status == 1 && gun.efficiency == 1 && gun.power.graph == source.power.graph, "manual recovery");
+        world.build(8, 9).kill();
+        gun.kill();
+        check(linkState(preview("{}"), 14, 9).equals("planned"), "planned endpoint");
+        check(linkState(preview("{x:8,y:9,radius:0}"), 14, 9).equals("missing"), "missing endpoint");
+        records.clear();
+        var unknown = nodeAt(preview("{plans:[{block:power-node,x:8,y:9}]}"), 8, 9);
+        check(!unknown.getBoolean("links_recorded"), unknown.toString());
+        System.out.println("RepairPlannerTest power nodes=2 demand=" + demand
+            + " delivery=full/unpowered/full insulated=unpowered manual=full");
+    }
+
+    private static void beltConflicts() {
+        setup();
+        place(Blocks.copperWallLarge, 18, 14, 0).kill();
+        place(Blocks.conveyor, 19, 15, 0).kill();
+        var newer = preview("{}");
+        check(newer.get("plans").size == 1 && newer.get("plans").get(0).getString("block").equals("conveyor")
+            && newer.get("skipped").get(0).getString("detail").contains("newer record"), newer.toString());
+        place(Blocks.copperWallLarge, 18, 14, 0).kill();
+        var reverse = preview("{}");
+        check(reverse.get("plans").size == 1 && reverse.get("plans").get(0).getString("block").equals("copper-wall-large")
+            && reverse.get("skip_reasons").getInt("stale") == 1, reverse.toString());
+        check(!preview("{x:19,y:15,radius:0}").getBoolean("ok"), "revived belt at region edge");
+        check(!preview("{x:19,y:15,radius:0,plans:[{block:conveyor,x:19,y:15}]}").getBoolean("ok"),
+            "old blueprint revived shadowed record");
+        player.team().data().plans.clear();
+        place(Blocks.conveyor, 11, 9, 1).kill();
+        place(Blocks.conveyor, 10, 9, 0).kill();
+        check(preview("{}").get("plans").size == 2, "safe adjacent turns");
+        place(Blocks.graphitePress, 10, 10, 0);
+        var feedback = preview("{allow_merge:true}");
+        check(feedback.get("plans").size == 1 && feedback.get("skipped").get(0).getString("detail")
+            .contains("factory feedback"), feedback.toString());
+        player.team().data().plans.clear();
+        for (int x = 13; x <= 14; x++) for (int y = 10; y <= 11; y++) world.tile(x, y).setOverlay(Blocks.oreCoal);
+        place(Blocks.mechanicalDrill, 13, 10, 0);
+        for (int x = 10; x <= 13; x++) place(Blocks.conveyor, x, 9, 0);
+        world.build(12, 9).kill();
+        var mixed = preview("{allow_merge:true}");
+        check(!mixed.getBoolean("ok") && mixed.get("skipped").get(0).getString("detail")
+            .contains("mixed producer outputs"), mixed.toString());
+        player.team().data().plans.clear();
+        place(Blocks.conveyor, 15, 16, 0).kill();
+        var queued = new BuildPlan(16, 16, 2, Blocks.conveyor);
+        player.unit().addBuild(queued);
+        var opposing = preview("{allow_merge:true}");
+        check(!opposing.getBoolean("ok") && opposing.get("skipped").get(0).getString("detail").contains("opposing belts")
+            && player.unit().plans.first() == queued, opposing.toString());
+        player.unit().plans.removeFirst();
+        place(Blocks.conveyor, 16, 16, 0);
+        place(Blocks.conveyor, 16, 15, 1);
+        var merge = preview("{}");
+        check(!merge.getBoolean("ok") && merge.get("skipped").get(0).getString("detail").contains("multiple belt inputs")
+            && preview("{allow_merge:true}").getBoolean("ok"), merge.toString());
+        player.team().data().plans.clear();
+    }
+
     private static void longLine() {
         var team = player.team();
         player.unit().remove();
@@ -213,6 +357,8 @@ public final class RepairPlannerTest {
         world.tile(89, 16).setBlock(Blocks.coreShard, team, 0);
         stock();
         world.tile(6, 16).setBlock(Blocks.mechanicalDrill, team, 0);
+        // 直接铺带跳过建造结束事件，保留不同锚点、占地相交的旧墙记录。
+        place(Blocks.copperWallLarge, 70, 15, 0).kill();
         Map<Integer, Building> survivors = new HashMap<>();
         var baseline = new StringJoiner(",", "{x:48,y:16,radius:48,plans:[", "]}");
         for (int x = 8; x <= 87; x++) {
@@ -225,7 +371,13 @@ public final class RepairPlannerTest {
         for (int x : holes) survivors.remove(x).kill();
         int stopped = deliver();
         var nativePlan = preview("{x:48,y:16,radius:48}");
-        check(nativePlan.get("plans").size == holes.size(), nativePlan.toString());
+        check(nativePlan.get("plans").size == holes.size() && nativePlan.get("skip_reasons").getInt("stale") == 1
+            && nativePlan.get("validation").get("total_cost").getInt("copper") == 6, nativePlan.toString());
+        build(nativePlan);
+        int nativeDelivery = deliver();
+        check(nativeDelivery >= initial * 0.9 && world.build(70, 15) == null, "failed native recovery");
+        team.data().plans.clear();
+        for (int x : holes) world.build(x, 16).kill();
         team.data().plans.removeFirst();
         var mixed = preview(baseline.toString());
         check(mixed.getString("source").equals("mixed") && mixed.get("plans").size == holes.size()
@@ -242,7 +394,8 @@ public final class RepairPlannerTest {
         check(preview(baseline.toString()).get("skip_reasons").getInt("intact") == 80, "replayed line");
         int restored = deliver();
         check(initial > 0 && stopped == 0 && restored >= initial * 0.9, initial + "/" + stopped + "/" + restored);
-        System.out.println("RepairPlannerTest OK belts=80 repaired=6 lead/60s=" + initial + "/" + stopped + "/" + restored);
+        System.out.println("RepairPlannerTest OK belts=80 repaired=6 lead/60s=" + initial + "/" + stopped
+            + "/" + nativeDelivery + " fallback=" + restored);
     }
 
     public static void run() {
@@ -255,6 +408,8 @@ public final class RepairPlannerTest {
             player.team().data().plans.clear();
             safety();
             bridges();
+            power();
+            beltConflicts();
             longLine();
         } finally {
             ConstructionTask.reset();

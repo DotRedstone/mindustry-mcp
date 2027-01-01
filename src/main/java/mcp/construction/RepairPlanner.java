@@ -15,6 +15,7 @@ import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
+import mindustry.world.blocks.power.PowerNode;
 import mindustry.world.blocks.storage.CoreBlock;
 
 import java.util.*;
@@ -30,6 +31,7 @@ public final class RepairPlanner {
     private final Set<Tile> reserved = BuildSafety.reservations(player.unit()).keySet();
     private final Set<Tile> ghosts = new HashSet<>();
     private final Set<Tile> ghostFootprint = new HashSet<>();
+    private final Map<Tile, Point2[]> powerLinks = new HashMap<>();
     private final Map<Tile, ConstructionPlan> missing = new LinkedHashMap<>();
     private final Map<Tile, BuildPlan> selected = new LinkedHashMap<>();
     private final Map<Item, Integer> spent = new HashMap<>();
@@ -101,20 +103,31 @@ public final class RepairPlanner {
     }
 
     private void skip(int tx, int ty, String reason) {
+        skip(tx, ty, reason, null);
+    }
+
+    private void skip(int tx, int ty, String reason, String detail) {
         reasons.put(reason, reasons.getInt(reason, 0) + 1);
-        if (!reason.equals("intact") && skipped.asArray().size < limit)
-            skipped.add(newObject().put("x", tx).put("y", ty).put("reason", reason));
+        if (!reason.equals("intact") && skipped.asArray().size < limit) {
+            var sample = newObject().put("x", tx).put("y", ty).put("reason", reason);
+            if (detail != null) sample.put("detail", detail);
+            skipped.add(sample);
+        }
     }
 
     // ItemBridgeBuild.config() 将未链接的 -1 也转成相对偏移，须还原后再判断。
-    private static JsonValue original(BlockPlan record) {
+    private JsonValue original(BlockPlan record) {
         if (record.block == null) throw new IllegalArgumentException("missing block");
         Jval plan = newObject().put("block", record.block.name).put("x", record.x).put("y", record.y)
             .put("rotation", record.rotation);
-        if (record.config instanceof Item item) {
+        if (record.block instanceof PowerNode && record.config instanceof Point2[] links) {
+            // 施工接口不支持重放电网配置，保留相对坐标供返回时核对。
+            powerLinks.put(world.tile(record.x, record.y), links);
+        } else if (record.config instanceof Item item) {
             plan.put("config_item", item.name);
         } else if (record.config != null) {
-            if (!(record.block instanceof ItemBridge)) throw new IllegalArgumentException("unsupported config");
+            if (!(record.block instanceof ItemBridge))
+                throw new IllegalArgumentException("unsupported config for " + record.block.name);
             int tx, ty;
             if (record.config instanceof Point2 offset) {
                 tx = record.x + offset.x;
@@ -128,21 +141,45 @@ public final class RepairPlanner {
         return new JsonReader().parse(plan.toString(Jformat.plain));
     }
 
+    // 原版 addPlan 向队首插入，只按锚点去重。先按完整占地排除旧记录，再按抢修优先级排序。
+    private static Tile newerRecord(Tile anchor, BlockPlan record, Map<Tile, Tile> latest) {
+        Tile newer = null;
+        if (record.block == null) return null;
+        for (Tile part : anchor.getLinkedTilesAs(record.block, new Seq<>())) {
+            var previous = latest.putIfAbsent(part, anchor);
+            if (previous != null) newer = previous;
+        }
+        return newer;
+    }
+
     private void collect(JsonValue plans) {
         var records = player.team().data().plans;
+        Map<Tile, Tile> latest = new HashMap<>();
         Set<Tile> removed = new HashSet<>();
         for (var record : records) {
-            if (distance(record.x, record.y) > radius * radius) continue;
+            long d = distance(record.x, record.y);
+            // 圈外的多格建筑也可能覆盖圈内旧记录，不能因选区缩小而复活旧目标。
+            int margin = radius + (record.block == null ? 0 : record.block.size);
+            if (d > margin * margin) continue;
             Tile t = world.tile(record.x, record.y);
-            if (record.removed || t == null || !ghosts.add(t)) {
+            if (record.removed || t == null) {
+                if (d > radius * radius) continue;
                 if (record.removed && t != null) removed.add(t);
-                skip(record.x, record.y, "stale");
+                skip(record.x, record.y, "stale", record.removed ? "removed record" : "outside map");
+                continue;
+            }
+            var newer = newerRecord(t, record, latest);
+            if (d > radius * radius) continue;
+            if (newer != null || !ghosts.add(t)) {
+                var owner = newer == null ? t : newer;
+                if (!ghosts.contains(t)) removed.add(t);
+                skip(t.x, t.y, "stale", "newer record at (" + owner.x + "," + owner.y + ")");
                 continue;
             }
             try {
                 inspect(new ConstructionPlan(0, original(record)));
             } catch (IllegalArgumentException e) {
-                skip(record.x, record.y, "invalid");
+                skip(record.x, record.y, "invalid", e.getMessage());
             }
         }
         if (plans == null || plans.size == 0) return;
@@ -172,7 +209,7 @@ public final class RepairPlanner {
                 if (!p.has("block") || !p.get("block").isString()) throw new IllegalArgumentException("expected block");
                 matched |= inspect(new ConstructionPlan(0, p));
             } catch (IllegalArgumentException e) {
-                skip(tx, ty, "invalid");
+                skip(tx, ty, "invalid", e.getMessage());
             }
         }
         // 多项旧计划若与现场和战损记录完全对不上，不能把整份蓝图当成战损。
@@ -184,7 +221,12 @@ public final class RepairPlanner {
     private boolean inspect(ConstructionPlan p) {
         String issue = issue(p);
         if (issue == null) missing.put(p.tile, p);
-        else skip(p.goal.x, p.goal.y, issue);
+        else skip(p.goal.x, p.goal.y, issue, switch (issue) {
+            case "conflict" -> "overlaps team rebuild footprint";
+            case "invalid" -> "not rebuildable or invalid placement for " + p.goal.block.name;
+            case "reserved" -> "overlaps current builder queue";
+            default -> null;
+        });
         return "intact".equals(issue) || "damaged".equals(issue) || "link_down".equals(issue);
     }
 
@@ -225,34 +267,81 @@ public final class RepairPlanner {
         Deque<ConstructionPlan> chain = new ArrayDeque<>();
         for (var p = start; p != null && p.goal.block == start.goal.block && visited.add(p.tile); p = missing.get(p.receiver))
             chain.push(p);
-        for (var p : chain) {
-            String reason = trySelect(p);
-            if (reason != null) skip(p.goal.x, p.goal.y, reason);
-        }
+        for (var p : chain) trySelect(p);
     }
 
-    private String trySelect(ConstructionPlan p) {
-        if (selected.size() >= limit) return "limit";
+    private void trySelect(ConstructionPlan p) {
         var g = p.goal;
+        if (selected.size() >= limit) {
+            skip(g.x, g.y, "limit");
+            return;
+        }
         if (p.receiver != null) {
             var target = selected.get(p.receiver);
             if (!visible(p.receiver) || reserved.contains(p.receiver)
-                || !(p.receiverReady() || target != null && target.block == g.block)) return "receiver";
+                || !(p.receiverReady() || target != null && target.block == g.block)) {
+                skip(g.x, g.y, "receiver");
+                return;
+            }
         }
         if (!state.rules.infiniteResources) {
             for (var req : g.block.requirements) {
                 int cost = Math.round(req.amount * state.rules.buildCostMultiplier);
-                if (player.bestCore().items.get(req.item) - spent.getOrDefault(req.item, 0) < cost) return "insufficient";
+                if (player.bestCore().items.get(req.item) - spent.getOrDefault(req.item, 0) < cost) {
+                    skip(g.x, g.y, "insufficient", req.item.name);
+                    return;
+                }
             }
         }
         var layout = new ArrayList<>(selected.values());
         layout.add(g);
-        if (!BuildSafety.check(layout, allowMerge).isEmpty()) return "conflict";
-        if (p.receiver != null && new BuildConfig(layout).linkError(g) != null) return "receiver";
+        var errors = BuildSafety.check(layout, allowMerge);
+        if (!errors.isEmpty()) {
+            skip(g.x, g.y, "conflict", errors.get(0));
+            return;
+        }
+        if (p.receiver != null && new BuildConfig(layout).linkError(g) != null) {
+            skip(g.x, g.y, "receiver");
+            return;
+        }
         selected.put(p.tile, g);
         for (var req : g.block.requirements)
             spent.merge(req.item, Math.round(req.amount * state.rules.buildCostMultiplier), Integer::sum);
-        return null;
+    }
+
+    private String endpoint(Tile node, Tile target) {
+        if (target == null || target == node) return "invalid";
+        if (!visible(target)) return "unseen";
+        if (reserved.contains(target)) return "reserved";
+        BuildPlan next = selected.get(target);
+        if (next != null) return next.block.hasPower && next.block.connectedPower ? "planned" : "incompatible";
+        var b = target.build;
+        if (b == null) return target.block() == Blocks.air ? "missing" : "incompatible";
+        if (b.tile != target || b.team != player.team() || b instanceof ConstructBuild
+            || b.power == null || !b.block.connectedPower) return "incompatible";
+        if (b.block instanceof PowerNode n && b.power.links.size >= n.maxNodes) return "capacity";
+        if (!state.rules.fog && (PowerNode.insulated(node, target) || PowerNode.insulated(target, node))) return "insulated";
+        return "present";
+    }
+
+    // 只说明旧端点当前可见的状态。原版落成时自行选线，带载供电需另查实际用电端。
+    private Jval powerReport(Tile node) {
+        var offsets = powerLinks.get(node);
+        var links = newArray();
+        if (offsets != null) {
+            for (var offset : offsets) {
+                if (offset == null) {
+                    links.add(newObject().put("state", "invalid"));
+                    continue;
+                }
+                int tx = node.x + offset.x, ty = node.y + offset.y;
+                links.add(newObject().put("x", tx).put("y", ty).put("state", endpoint(node, world.tile(tx, ty))));
+            }
+        }
+        return newObject().put("x", node.x).put("y", node.y).put("links_recorded", offsets != null)
+            .put("original_links", links).put("links_replayed", false).put("power_verified", false)
+            .put("action", "verify_after_build").put("check_tool", "plan_power_link")
+            .put("manual_link_may_be_required", true);
     }
 
     private Jval solve(JsonValue plans) {
@@ -273,14 +362,16 @@ public final class RepairPlanner {
         if (selected.isEmpty()) return result.put("error", "no_repairs");
 
         Jval request = newObject().put("plans", newArray()).put("allow_merge", allowMerge);
-        Jval sources = newArray();
+        Jval sources = newArray(), nodes = newArray();
         for (Tile t : selected.keySet()) {
             request.get("plans").add(read(missing.get(t).json));
             sources.add(ghosts.contains(t) ? "team" : "plans");
+            if (selected.get(t).block instanceof PowerNode) nodes.add(powerReport(t));
         }
         var validation = read(ConstructionTask.validate(new JsonReader().parse(request.toString(Jformat.plain))));
         result.put("validation", validation);
         if (!validation.getBool("ok", false)) return result.put("error", "validation_failed");
-        return result.put("ok", true).put("batch_ready", true).put("plans", request.get("plans")).put("plan_sources", sources);
+        return result.put("ok", true).put("batch_ready", true).put("plans", request.get("plans"))
+            .put("plan_sources", sources).put("power_nodes", nodes);
     }
 }
