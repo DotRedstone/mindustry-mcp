@@ -166,6 +166,19 @@ public final class ConstructionTaskTest {
         check(unit.plans.isEmpty(), "timeout cleanup");
 
         start(single);
+        var held = unit.buildPlan();
+        unit.updateBuilding = false;
+        ConstructionTask.tick(now + 20_000);
+        ConstructionTask.tick(now + 110_000);
+        check(status("running").getBoolean("construction_paused") && unit.buildPlan() == held, "hold budget");
+        unit.updateBuilding = true;
+        ConstructionTask.tick(now + 110_000);
+        ConstructionTask.tick(now + 145_000);
+        check(!status("running").getBoolean("construction_paused") && unit.buildPlan() == held, "resume budget");
+        ConstructionTask.tick(now + 152_000);
+        status("timed_out");
+
+        start(single);
         var replacement = new BuildPlan(15, 10, 1, Blocks.conveyor);
         unit.addBuild(replacement);
         ConstructionTask.tick(now);

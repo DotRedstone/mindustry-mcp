@@ -22,10 +22,12 @@ final class CombatTactics {
     private final Vec2 origin = new Vec2(), goal = new Vec2();
     private int originUnit, cooldown;
     private Teamc target;
+    private Intercept intercept;
     private Position movement;
     private String phase = "searching";
 
-    void configure(Unit u, boolean chase, float radius, float standoff) {
+    void configure(Unit u, boolean chase, float radius, float standoff, Intercept intercept) {
+        this.intercept = intercept;
         this.chase = chase;
         this.radius = radius;
         this.standoff = standoff;
@@ -43,12 +45,14 @@ final class CombatTactics {
     }
 
     void reset() {
+        intercept = null;
         chase = false;
         radius = defaultRadius;
         standoff = defaultStandoff;
     }
 
     void release() {
+        if (intercept != null) intercept.clear();
         target = null;
         movement = null;
         inRange = false;
@@ -58,6 +62,10 @@ final class CombatTactics {
 
     Teamc target() {
         return target;
+    }
+
+    Intercept intercept() {
+        return intercept;
     }
 
     boolean inRange() {
@@ -70,13 +78,24 @@ final class CombatTactics {
 
     String status(boolean enabled, boolean active) {
         return ",\"chase\":" + chase + ",\"chase_radius\":" + radius + ",\"standoff\":" + standoff
+            + ",\"intercept\":" + (intercept != null) + (intercept == null ? "" : intercept.status())
             + ",\"phase\":" + JsonText.quote(!enabled ? "off" : !active ? "paused" : phase)
             + ",\"in_range\":" + inRange + ",\"scan_cooldown\":" + cooldown
             + ",\"movement_tile\":" + (movement() == null ? "null" : "[" + goal.x / tilesize + "," + goal.y / tilesize + "]");
     }
 
     Teamc update(Unit u, Position anchor, float radiusWorld) {
-        boolean mobile = chase && u.type.flying && u.isFlying();
+        boolean flyer = u.type.flying && u.isFlying();
+        if (intercept != null) {
+            // 敌人死亡、出圈或失去视野时立即重扫，避免两次交火之间短暂恢复施工。
+            if (cooldown == 0 || target != null && !intercept.retain(u, flyer)) {
+                intercept.scan(u, flyer);
+                cooldown = scanInterval;
+            }
+            target = intercept.target;
+            return track(u, flyer, intercept.center, intercept.limit, target == null ? 0 : intercept.weapon.range());
+        }
+        boolean mobile = chase && flyer;
         float range = u.range();
         float search = mobile ? Math.max(range, radius * tilesize) : range;
         Position center = anchor != null ? anchor : mobile ? origin : null;
@@ -94,6 +113,10 @@ final class CombatTactics {
             if (target == null && search > range) target = find(u, search, center, limit);
             cooldown = scanInterval;
         }
+        return track(u, mobile, center, limit, range);
+    }
+
+    private Teamc track(Unit u, boolean mobile, Position center, float limit, float range) {
         cooldown--;
         inRange = target != null && u.dst2(target) <= range * range;
         movement = null;
@@ -133,6 +156,11 @@ final class CombatTactics {
         goal.setLength(desired).add(target);
         goal.x = Mathf.clamp(goal.x, 0f, (world.width() - 1) * tilesize);
         goal.y = Mathf.clamp(goal.y, 0f, (world.height() - 1) * tilesize);
+        var rules = state.rules;
+        if (intercept != null && rules.limitMapArea) {
+            goal.x = Mathf.clamp(goal.x, rules.limitX * tilesize, (rules.limitX + rules.limitWidth - 1) * tilesize);
+            goal.y = Mathf.clamp(goal.y, rules.limitY * tilesize, (rules.limitY + rules.limitHeight - 1) * tilesize);
+        }
         goal.sub(center).limit(limit).add(center);
         if (!goal.within(u, 0.5f)) {
             movement = goal;

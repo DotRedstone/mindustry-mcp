@@ -93,7 +93,8 @@ public final class RegressionSuite implements ApplicationListener {
             MiningTest::run,
             SalvageTest::run,
             SupplyTest::run,
-            DriverIntegrationTest::run
+            DriverIntegrationTest::run,
+            InterceptTest::run
         };
         for (var test : tests) {
             reset();

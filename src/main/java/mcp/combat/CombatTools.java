@@ -18,6 +18,7 @@ public final class CombatTools {
     private boolean enabled, fire;
     private Unit owner;
     private final CombatTactics tactics = new CombatTactics();
+    private final BuildHold build = new BuildHold();
 
     public static boolean visible(Teamc entity) {
         return player != null && entity.team() != player.team() && entity.team() != Team.derelict
@@ -90,14 +91,27 @@ public final class CombatTools {
     public String configure(JsonValue args) {
         if (args == null || !args.isObject() || !args.has("enabled") || !args.get("enabled").isBoolean()
             || (args.has("fire") && !args.get("fire").isBoolean())
-            || (args.has("chase") && !args.get("chase").isBoolean())) {
-            return "{\"ok\":false,\"error\":\"enabled and optional fire and chase must be booleans\"}";
+            || (args.has("chase") && !args.get("chase").isBoolean())
+            || (args.has("intercept") && !args.get("intercept").isBoolean())) {
+            return "{\"ok\":false,\"error\":\"enabled and optional fire, chase and intercept must be booleans\"}";
         }
         if (!numberInRange(args.get("chase_radius"), 1, 128)
             || !numberInRange(args.get("standoff"), 0.25, 0.95)) {
             return "{\"ok\":false,\"error\":\"chase_radius must be 1..128 tiles and standoff 0.25..0.95\"}";
         }
         boolean on = args.getBoolean("enabled");
+        boolean intercept = args.getBoolean("intercept", false);
+        boolean point = args.has("x") || args.has("y");
+        if (!intercept && (point || args.has("protect_radius"))) {
+            return "{\"ok\":false,\"error\":\"x,y and protect_radius require intercept:true\"}";
+        }
+        if (!numberInRange(args.get("protect_radius"), 1, 128)) {
+            return "{\"ok\":false,\"error\":\"protect_radius must be 1..128 tiles\"}";
+        }
+        if (point && (!integer(args.get("x")) || !integer(args.get("y")) || !state.isGame()
+            || !world.isInMapArea(args.getInt("x"), args.getInt("y")))) {
+            return "{\"ok\":false,\"error\":\"supply both integer x and y in map area\"}";
+        }
         if (on && (!state.isGame() || player == null || player.dead() || !player.unit().isValid())) {
             return "{\"ok\":false,\"error\":\"no active unit\"}";
         }
@@ -107,9 +121,15 @@ public final class CombatTools {
             fire = args.getBoolean("fire", false);
             tactics.configure(player.unit(), args.getBoolean("chase", false),
                 args.getFloat("chase_radius", CombatTactics.defaultRadius),
-                args.getFloat("standoff", CombatTactics.defaultStandoff));
+                args.getFloat("standoff", CombatTactics.defaultStandoff),
+                intercept ? new Intercept(args.getInt("x", -1), args.getInt("y", -1),
+                    args.getFloat("protect_radius", CombatTactics.defaultRadius)) : null);
         }
         return "{\"ok\":true,\"auto_target\":" + status() + "}";
+    }
+
+    private static boolean integer(JsonValue v) {
+        return v != null && v.isNumber() && v.asDouble() == v.asInt();
     }
 
     private static boolean numberInRange(JsonValue value, double min, double max) {
@@ -120,6 +140,7 @@ public final class CombatTools {
         Teamc target = tactics.target();
         return "{\"enabled\":" + enabled + ",\"fire\":" + fire
             + tactics.status(enabled, owner != null)
+            + ",\"construction_paused\":" + build.active()
             + ",\"shooting\":" + (owner != null && player != null && owner == player.unit() && player.shooting)
             + ",\"target\":" + (target != null && visible(target) ? describe(target, player.x, player.y) : "null") + "}";
     }
@@ -131,12 +152,47 @@ public final class CombatTools {
     }
 
     public void release() {
+        build.release();
+        releaseAim();
+    }
+
+    private void releaseAim() {
         if (owner != null && player != null) {
             player.shooting = false;
             if (player.unit() == owner) owner.controlWeapons(false);
         }
         owner = null;
         tactics.release();
+    }
+
+    public boolean interceptEnabled() {
+        return tactics.intercept() != null;
+    }
+
+    public void withdraw(Unit u) {
+        releaseAim();
+        if (interceptEnabled()) build.hold(u);
+    }
+
+    public void beforeLogic() {
+        if (!build.active()) return;
+        if (player == null || player.dead() || !state.isPlaying() || state.isEditor() || state.gameOver) {
+            release();
+            return;
+        }
+        Unit u = player.unit();
+        if (!build.heldBy(u)) {
+            release();
+            return;
+        }
+        build.hold(u);
+        // 原版可能在驱动器下一次选敌前消费上一帧的开火请求。
+        if (player.shooting && (!tracking() || !u.canShoot() || !control.input.canShoot()
+            || !tactics.intercept().retain(u, u.type.flying && u.isFlying())
+            || !u.within(tactics.target(), tactics.intercept().weapon.range()))) {
+            player.shooting = false;
+            u.controlWeapons(false);
+        }
     }
 
     public boolean tracking() {
@@ -160,7 +216,7 @@ public final class CombatTools {
         }
         tactics.bind(u);
         var type = u.type;
-        if (moving || u.buildPlan() != null || !state.isPlaying() || state.isEditor()
+        if (moving || (!interceptEnabled() && u.buildPlan() != null) || !state.isPlaying() || state.isEditor() || state.gameOver
             || !type.canAttack || !u.hasWeapons() || u instanceof BlockUnitc
             || !u.canShoot() || type.weapons.contains(w -> w.bullet.killShooter)) {
             release();
@@ -168,6 +224,8 @@ public final class CombatTools {
         }
         owner = u;
         Teamc target = tactics.update(u, anchor, radiusWorld);
+        if (interceptEnabled() && target != null) build.hold(u);
+        else build.release();
         if (target != null) {
             miner.pause("combat");
             if (u.mineTile != null || !control.input.canShoot()) {
@@ -175,8 +233,9 @@ public final class CombatTools {
                 return;
             }
             float x = target.x(), y = target.y();
-            if (type.weapons.contains(w -> w.predictTarget)) {
-                var aim = Predict.intercept(u, target, type.weapons.first().bullet);
+            var weapon = interceptEnabled() ? tactics.intercept().weapon : type.weapons.first();
+            if (interceptEnabled() ? weapon.predictTarget : type.weapons.contains(w -> w.predictTarget)) {
+                var aim = Predict.intercept(u, target, weapon.bullet);
                 x = aim.x;
                 y = aim.y;
             }

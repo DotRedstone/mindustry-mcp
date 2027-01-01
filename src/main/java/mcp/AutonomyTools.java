@@ -28,13 +28,20 @@ final class AutonomyTools {
              "dwell_ticks": { "type": "integer", "minimum": 0, "maximum": 2147483647, "default": 0 } }
             """, "enabled");
         tools.add("set_auto_target", driver.combat::configure,
-            "Aim at visible enemies. Fire and bounded flying pursuit are separate opt-ins. Standoff is a fraction of weapon range.",
+            "Aim locally, optionally fire or chase. For continuous defense set enabled:true, intercept:true, fire:true once. "
+            + "Intercept tracks visible units around all friendly cores or tile x,y within protect_radius, flies in from anywhere, "
+            + "overrides guard and chase bounds, pauses construction and resumes when clear. Only fire:true authorizes shooting.",
             """
             { "enabled": { "type": "boolean" },
              "fire": { "type": "boolean" },
+             "intercept": { "type": "boolean", "default": false },
+             "x": { "type": "integer", "description": "Optional protected tile with y, instead of cores." },
+             "y": { "type": "integer" },
+             "protect_radius": { "type": "number", "minimum": 1, "maximum": 128, "default": 32 },
              "chase": { "type": "boolean" },
              "chase_radius": { "type": "number", "minimum": 1, "maximum": 128, "default": 32 },
-             "standoff": { "type": "number", "minimum": 0.25, "maximum": 0.95, "default": 0.8 } }
+             "standoff": { "type": "number", "minimum": 0.25, "maximum": 0.95, "default": 0.8,
+                           "description": "Desired distance as a fraction of weapon range." } }
             """, "enabled");
         tools.add("set_auto_retreat", driver.retreat::configure,
             "Withdraw a damaged flyer to a repair site, core or specified tile pair. Resume above the higher threshold.",
