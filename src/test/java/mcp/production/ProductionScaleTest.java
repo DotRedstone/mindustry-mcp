@@ -134,7 +134,7 @@ public final class ProductionScaleTest {
         }
     }
 
-    private static void field(boolean irregular, boolean old) {
+    private static void field(boolean irregular, boolean old, int minFull, int minCovered, int maxBelts, int maxTurns) {
         reset();
         for (int x = 3; x <= 14; x++) {
             for (int y = 9; y <= 22; y++) {
@@ -151,7 +151,19 @@ public final class ProductionScaleTest {
             for (var t : world.tiles) if (t.build != null && t == t.build.tile) existing.add(t.build);
         }
         System.out.print("irregular=" + irregular + " old=" + old + " ");
-        measure("product:lead,drill:pneumatic-drill", Items.lead, 0, old ? 90 : 80);
+        measure("product:lead,drill:pneumatic-drill", Items.lead, 0, maxBelts);
+        int full = 0, covered = 0, turns = 0;
+        for (var tile : world.tiles) {
+            var b = tile.build;
+            if (b == null || tile != b.tile || existing.contains(b)) continue;
+            if (b instanceof mindustry.world.blocks.production.Drill.DrillBuild drill) {
+                covered += drill.dominantItems;
+                if (drill.dominantItems == 4) full++;
+            }
+            if (b.block instanceof Conveyor && b.front().block instanceof Conveyor && b.rotation != b.front().rotation) turns++;
+        }
+        check(full >= minFull && covered >= minCovered, "field yield regression");
+        check(turns <= maxTurns, "field trunk detour");
         for (var b : existing) {
             check(b.tile.build == b, "old building replaced");
             if (b.block instanceof Conveyor) check(b.rotation == (b.tileX() == 26 ? 1 : 0), "old belt changed");
@@ -231,10 +243,11 @@ public final class ProductionScaleTest {
         sparse();
         orientations();
         rollback();
-        field(false, false);
-        field(false, true);
-        field(true, false);
-        field(true, true);
+        // 不规则矿脉、已有两钻、最低满钻数、最低覆盖格数、带长及转弯上限。
+        field(false, false, 20, 80, 74, 2);
+        field(false, true, 17, 68, 78, 6);
+        field(true, false, 21, 88, 72, 2);
+        field(true, true, 19, 79, 82, 8);
         for (int count : new int[]{2, 4, 6}) graphite(count, false);
         graphite(6, true);
         for (int count : new int[]{2, 3, 4}) {

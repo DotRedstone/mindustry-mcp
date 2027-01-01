@@ -151,7 +151,20 @@ public final class OreFieldTest {
         player.unit().addBuild(reserved);
         var coal = plan("product:coal");
         check(coal.getBoolean("ok") && coal.get("drills").size > 2, coal.toString());
-        deliver(coal, Items.coal);
+        check(coal.getInt("full_drills") >= 8 && coal.getInt("partial_drills") <= 2, "mixed field drill efficiency");
+        check(coal.getInt("covered_ore_tiles") >= 36 && coal.get("lanes").size == 1, "mixed field coverage or lane");
+        for (var d : coal.get("drills")) check(d.getInt("ore_tiles") >= 2, "single-tile coal drill");
+        // 钻头的初始进度会影响统计窗口内最后一轮交货。
+        check(deliver(coal, Items.coal) >= 516, "insufficient mixed field delivery");
+        int belts = 0, turns = 0;
+        for (var p : coal.get("plans")) {
+            var b = world.build(p.getInt("x"), p.getInt("y"));
+            if (!(b.block instanceof Conveyor)) continue;
+            belts++;
+            if (b.front().block instanceof Conveyor && b.rotation != b.front().rotation) turns++;
+        }
+        check(belts <= 38 && turns <= 5, "mixed field belt detour");
+        System.out.println("coal full=" + coal.getInt("full_drills") + " belts=" + belts + " turns=" + turns);
         check(player.unit().plans.first() == reserved && player.bestCore().items.get(Items.lead) == 1000, "queue or ore mix");
         reserved.tile().getLinkedTilesAs(reserved.block, t -> check(t.block() == Blocks.air, "reserved tile"));
 
