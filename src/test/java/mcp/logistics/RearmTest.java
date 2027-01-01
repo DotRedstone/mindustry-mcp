@@ -58,6 +58,13 @@ public final class RearmTest implements AutoSupply.Requests {
         System.out.println("RearmTest OK");
     }
 
+    public static AutoRearm driverFixture() {
+        var test = new RearmTest();
+        test.setup();
+        test.command("action:start," + AREA, true);
+        return test.rearm;
+    }
+
     private void setup() {
         world.tile(3, 3).setBlock(Blocks.coreShard, unit.team, 0);
         core = (CoreBuild)world.build(3, 3);

@@ -3,6 +3,7 @@ package mcp;
 import mcp.combat.CombatTools;
 import mcp.construction.BuildTools;
 import mcp.construction.ConstructionTask;
+import mcp.construction.RepairPlanner;
 import mcp.defense.CoastalDefense;
 import mcp.defense.EnemyRoutes;
 import mcp.defense.GroundDefense;
@@ -146,6 +147,14 @@ final class ToolCatalog {
     }
 
     private static void construction(ToolRegistry.Builder tools) {
+        tools.add("plan_repairs", RepairPlanner::plan,
+            "Preview missing friendly defenses and broken supply lines from visible team rebuild records. Optionally supply previously completed plans. Defaults to the unit position. Validate returned plans before executing. Never queues or removes anything.",
+            """
+            {"x":{"type":"integer"},"y":{"type":"integer"},
+             "radius":{"type":"integer","minimum":0,"maximum":128,"default":32},
+             "limit":{"type":"integer","minimum":1,"maximum":64,"default":20},
+             "plans":{"type":"array","maxItems":1024,"items":
+            """ + PLAN_ITEM + "}," + BUILD_FLAGS + "}");
         tools.add("queue_build", BuildTools::queueBuild,
             "Validate and queue one plan. Specify either bridge_to (absolute tile) or config_item when applicable.",
             SINGLE_PROPS, "x", "y", "block");

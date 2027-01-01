@@ -69,11 +69,17 @@ def verify(port, token):
         check(call(name, {"enabled": True}).get("ok") is False, name)
     check("targets" in schemas["set_auto_mine"]["properties"], "mining targets")
     check("chase" in schemas["set_auto_target"]["properties"], "chase")
-    for name in ("supply_items", "salvage_ruins"):
+    for name in ("supply_items", "salvage_ruins", "rearm_turrets"):
         check("status" in schemas[name]["properties"]["action"]["enum"], name)
         check(call(name, {"action": "status"})["ok"], name)
     check(call("control_autonomy", {"action": "stop"})["autonomy"]["stop_pending"] is False, "stop")
     status = call("get_status", {})
+    check(not status["rearm"]["enabled"] and not status["rearm"]["active"], status["rearm"])
+    check(not call("rearm_turrets", {"action": "start", "x": 1, "y": 1, "items": ["copper"]})["ok"], "no carrier")
+    repair = schemas["plan_repairs"]["properties"]
+    check(repair["plans"]["maxItems"] == 1024 and repair["limit"]["default"] == 20, repair)
+    offline = call("plan_repairs", {"dry_run": False})
+    check(not offline["ok"] and offline["dry_run"] and offline["queued"] == 0 and not offline["plans"], offline)
     check({"autonomy", "duty", "auto_retreat", "supply", "auto_mine", "auto_target", "salvage"} <= status.keys(), "modes")
     check(not status["connected"] and not status["duty"]["enabled"], "standby")
     check(call("inspect_task", {})["state"] == "idle", "inspect_task")

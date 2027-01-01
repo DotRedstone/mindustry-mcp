@@ -342,6 +342,7 @@ public class MindustryMcpServer implements ApplicationListener {
         sb.append(",\"duty\":").append(driver.duty.status());
         sb.append(",\"auto_retreat\":").append(driver.retreat.status());
         sb.append(",\"supply\":").append(driver.supply.status());
+        sb.append(",\"rearm\":").append(driver.rearm.status());
         sb.append(",\"salvage\":").append(driver.salvage.status());
         sb.append(",\"auto_mine\":").append(driver.miner.status());
         sb.append(",\"auto_target\":").append(driver.combat.status());

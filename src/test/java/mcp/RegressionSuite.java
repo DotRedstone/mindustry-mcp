@@ -8,6 +8,7 @@ import mcp.combat.CombatTacticsTest;
 import mcp.combat.NavalContactTest;
 import mcp.construction.BuildConfigTest;
 import mcp.construction.ConstructionTaskTest;
+import mcp.construction.RepairPlannerTest;
 import mcp.construction.SalvageTest;
 import mcp.defense.CoastalDefenseTest;
 import mcp.defense.EnemyFlowTest;
@@ -18,6 +19,7 @@ import mcp.defense.TurretCoverageTest;
 import mcp.logistics.BridgeRouteTest;
 import mcp.logistics.ConveyorRouterTest;
 import mcp.logistics.FlowAnalysisTest;
+import mcp.logistics.RearmTest;
 import mcp.logistics.SupplyTest;
 import mcp.mining.DrillPackingTest;
 import mcp.mining.MiningTest;
@@ -78,6 +80,7 @@ public final class RegressionSuite implements ApplicationListener {
             DrillPackingTest::run,
             ProductionSamplerTest::run,
             ConstructionTaskTest::run,
+            RepairPlannerTest::run,
             AutonomyTest::run,
             AutonomyControlTest::run,
             GuardPatrolTest::run,
@@ -95,6 +98,7 @@ public final class RegressionSuite implements ApplicationListener {
             MiningTest::run,
             SalvageTest::run,
             SupplyTest::run,
+            RearmTest::run,
             DriverIntegrationTest::run
         };
         for (var test : tests) {

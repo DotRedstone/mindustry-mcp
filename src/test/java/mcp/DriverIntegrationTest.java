@@ -1,5 +1,6 @@
 package mcp;
 
+import mcp.logistics.RearmTest;
 import arc.util.serialization.JsonReader;
 import mindustry.content.Blocks;
 import mindustry.content.UnitTypes;
@@ -77,6 +78,21 @@ final class DriverIntegrationTest {
         bot.reset();
         mode(bot, "IDLE");
         check(!bot.duty.active() && !bot.autonomy.paused(), "no stale duty");
+        var carrier = new BotDriver(RearmTest.driverFixture());
+        carrier.duty.guard(reader.parse("{enabled:true,x:16,y:12,radius:12}"));
+        mode(carrier, "DUTY");
+        check(!carrier.rearm.active(), "guard should defer new trips");
+        carrier.duty.reset();
+        mode(carrier, "SUPPLY");
+        check(carrier.lastAction.equals("rearm") && carrier.rearm.active(), carrier.rearm.status());
+        carrier.controlAutonomy(reader.parse("{action:pause}"));
+        mode(carrier, "PAUSED");
+        check(reader.parse(carrier.rearm.status()).getBoolean("paused"), "pause rearm");
+        carrier.controlAutonomy(reader.parse("{action:resume}"));
+        mode(carrier, "SUPPLY");
+        carrier.controlAutonomy(reader.parse("{action:stop}"));
+        mode(carrier, "IDLE");
+        check(!carrier.rearm.enabled() && !carrier.rearm.active(), "stop rearm");
         System.out.println("DriverIntegrationTest OK");
     }
 }

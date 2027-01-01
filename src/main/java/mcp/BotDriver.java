@@ -7,6 +7,7 @@ import mcp.autonomy.GuardPatrol;
 import mcp.combat.CombatTools;
 import mcp.construction.AutoSalvage;
 import mcp.construction.ConstructionTask;
+import mcp.logistics.AutoRearm;
 import mcp.logistics.AutoSupply;
 import mcp.mining.AutoMiner;
 import mcp.production.ProductionSampler;
@@ -30,6 +31,12 @@ public class BotDriver implements ApplicationListener {
     final GuardPatrol duty = new GuardPatrol();
     final AutoRetreat retreat = new AutoRetreat();
     final AutoSupply supply = new AutoSupply();
+    final AutoRearm rearm;
+
+    public BotDriver() { this(new AutoRearm()); }
+
+    BotDriver(AutoRearm rearm) { this.rearm = rearm; }
+
     private Unit owner;
     private int ownerId;
     private Team team;
@@ -62,6 +69,7 @@ public class BotDriver implements ApplicationListener {
         retreat.reset();
         miner.reset();
         supply.stop();
+        rearm.stop();
         salvage.stop();
     }
 
@@ -82,6 +90,7 @@ public class BotDriver implements ApplicationListener {
         ProductionSampler.reset();
         stopAutomatic();
         supply.reset();
+        rearm.reset();
         salvage.reset();
         autonomy.reset();
         owner = null;
@@ -97,6 +106,7 @@ public class BotDriver implements ApplicationListener {
         retreat.respawn();
         duty.respawn();
         supply.pause();
+        rearm.pause();
         salvage.stop();
         owner = null;
         clearMoveTarget();
@@ -112,7 +122,7 @@ public class BotDriver implements ApplicationListener {
         if (!salvage.active()) return;
         var plans = player.unit().plans;
         boolean manual = plans.size > 1 || (!plans.isEmpty() && !salvage.owns(plans.first()));
-        if (manual || autonomy.paused() || !Float.isNaN(targetWorldX) || duty.active() || supply.active()) salvage.pause();
+        if (manual || autonomy.paused() || !Float.isNaN(targetWorldX) || duty.active() || supply.active() || rearm.active()) salvage.pause();
     }
 
     @Override
@@ -136,6 +146,7 @@ public class BotDriver implements ApplicationListener {
         player.set(unit.x, unit.y);
         if (!state.isPlaying() || state.isEditor() || state.gameOver) {
             suspend("inactive");
+            rearm.pause();
             return;
         }
 
@@ -153,9 +164,14 @@ public class BotDriver implements ApplicationListener {
             else combat.update(unit, false, miner, duty.anchor(), duty.radiusWorld());
         }
         boolean held = supply.reservesCargo(unit);
+        // 监测空闲时不占用机体。手工订单与回执保护优先于新补弹行程。
+        if (building || moving || autonomy.paused() || withdrawing || combat.tracking()
+            || duty.active() || supply.active() || held) rearm.pause();
+        else rearm.poll(unit);
+        held |= rearm.reservesCargo(unit);
         if (held) miner.pause("supply_cargo");
         var mode = autonomy.select(building, moving, withdrawing, combat.tracking(),
-            duty.active(), supply.active(), salvage.active(), miner.enabled() && !held);
+            duty.active(), supply.active() || rearm.active(), salvage.active(), miner.enabled() && !held);
         Position goal = null;
         switch (mode) {
             case BUILD -> {
@@ -191,8 +207,9 @@ public class BotDriver implements ApplicationListener {
             case SUPPLY -> {
                 miner.pause("supply");
                 salvage.pause();
-                goal = supply.update(unit);
-                lastAction = "supply";
+                boolean manual = supply.active();
+                goal = manual ? supply.update(unit) : rearm.update(unit);
+                lastAction = manual ? "supply" : "rearm";
             }
             case SALVAGE -> {
                 miner.pause("salvage");
