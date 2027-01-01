@@ -70,21 +70,23 @@ final class ToolCatalog {
              "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
             """);
         tools.add("plan_ground_defense", GroundDefense::plan,
-            "Audit ready fire along predicted ground routes near the core and transport lines. Optional x,y pair defaults to the team's best core. Preview only. Validate and execute plans separately, deliver the suggested ammo after construction and audit again. Coverage does not guarantee kills.",
+            "Preview ground interception. Set x,y near a safe exit from each spawn zone for front-line positions. Omitting both centers the search on the core. Compare first_distance_tiles, route gaps and coverage of supply lines. Build separately, supply ammo and audit again.",
             """
             {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
              "x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":6,"maximum":40,"default":32},
+             "forward":{"type":"boolean","default":true,"description":"Favor earlier continuous fire within the selected area. Does not move the search center."},
              "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6},
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """);
         tools.add("plan_coastal_defense", CoastalDefense::plan,
-            "Prioritize projected naval routes, inspect first covered tiles and audit the coast before building. Compare ready naval and air coverage over water with gaps. Plan guns, seaward walls and initial ammo deliveries outside known drop zones. Preview only. Load each turret after building and audit again.",
+            "Preview shore guns, walls and ammo outside known drop zones. Center on a shore near the naval approach. Compare first_distance_tiles and gaps in naval and air coverage. Build separately, load each turret and audit again.",
             """
             {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
              "x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":6,"maximum":40,"default":24},
              "use_routes":{"type":"boolean","default":true},
+             "forward":{"type":"boolean","default":true,"description":"Favor earlier continuous fire along predicted naval routes within the selected area. Requires use_routes."},
              "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6}}
             """, "x", "y");
     }

@@ -12,6 +12,7 @@ import static mindustry.Vars.*;
 
 /** 按路径顺序为防区内每次经过编号。重合段保留各条来路的首次入射位置。 */
 final class GroundRoutes {
+    private static final int MIN_RUN = 6, FULL_RUN = 16;
     private record Lane(int start, int end, Jval row) {}
     private record Visit(Tile tile, double travel) {}
 
@@ -21,7 +22,7 @@ final class GroundRoutes {
     private final List<Lane> lanes = new ArrayList<>();
     private final List<Visit> visits = new ArrayList<>();
     private final BitSet nearCore = new BitSet(), nearLine = new BitSet(), covered = new BitSet();
-    private final BitSet scratch = new BitSet();
+    private final BitSet reentry = new BitSet(), scratch = new BitSet();
 
     GroundRoutes(int x, int y, int radius, Tile core, TurretCoverage coverage) {
         this.core = core;
@@ -38,11 +39,17 @@ final class GroundRoutes {
             int start = visits.size();
             Tile prev = route.tiles().get(0);
             double distance = 0;
+            boolean outside = false;
             for (Tile t : route.tiles()) {
                 distance += Math.hypot(t.x - prev.x, t.y - prev.y);
                 prev = t;
-                if (Math.abs(t.x - x) > radius || Math.abs(t.y - y) > radius) continue;
+                if (Math.abs(t.x - x) > radius || Math.abs(t.y - y) > radius) {
+                    outside = true;
+                    continue;
+                }
                 int i = visits.size();
+                if (outside && i > start) reentry.set(i);
+                outside = false;
                 path.add(t);
                 visits.add(new Visit(t, distance));
                 if (t.within(core, 12 * tilesize)) nearCore.set(i);
@@ -89,20 +96,45 @@ final class GroundRoutes {
         return i < 0 || i >= lane.end ? lane.end : i;
     }
 
+    // 按真实行进顺序评价连续火力。只取最有效的一段，绕出防区后不能拼接两段短覆盖。
+    private int intercept(BitSet fire, Lane lane, int start) {
+        int best = 0;
+        while (start >= 0 && start < lane.end) {
+            int end = Math.min(lane.end, fire.nextClearBit(start));
+            int split = reentry.nextSetBit(start + 1);
+            if (split >= 0) end = Math.min(end, split);
+            int length = end - start;
+            if (length >= MIN_RUN) best = Math.max(best, (lane.end - start) * Math.min(length, FULL_RUN));
+            if (end == lane.end || length >= FULL_RUN) break;
+            start = fire.nextSetBit(end);
+        }
+        return best;
+    }
+
     // 已选炮位只会增加覆盖。候选位可永久剔除已覆盖的经过点，避免每轮复制位图。
-    long gain(BitSet hits) {
+    long gain(BitSet hits, boolean forward) {
         hits.andNot(covered);
         if (hits.isEmpty()) return 0;
+        if (forward) {
+            scratch.clear();
+            scratch.or(covered);
+            scratch.or(hits);
+        }
         int closed = 0, earlier = 0;
         for (var lane : lanes) {
             int current = first(covered, lane), next = first(hits, lane);
-            if (next >= current) continue;
+            if (next == lane.end) continue;
             if (current == lane.end) closed++;
-            earlier += current - next;
+            if (forward) {
+                earlier += intercept(scratch, lane, Math.min(current, next)) - intercept(covered, lane, current);
+            } else {
+                earlier += Math.max(0, current - next);
+            }
         }
-        // 先填整条漏防路线，再兼顾提前接敌、核心及物流附近的空白。
-        return closed * (10L * visits.size()) + earlier + hits.cardinality()
-            + 4L * count(hits, nearCore) + 3L * count(hits, nearLine);
+        int coverage = hits.cardinality() + 4 * count(hits, nearCore) + 3 * count(hits, nearLine);
+        if (!forward) return closed * (10L * visits.size()) + earlier + coverage;
+        // 每格的连续拦截收益至多 FULL_RUN，双倍覆盖收益至多 16，整条漏防始终优先。
+        return closed * ((FULL_RUN + 17L) * visits.size()) + earlier + 2L * coverage;
     }
 
     void add(BitSet hits) {

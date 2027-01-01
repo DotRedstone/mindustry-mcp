@@ -105,6 +105,10 @@ def verify(port, token):
     check(coast["properties"]["action"]["enum"] == ["plan", "audit"], coast)
     check(coast["properties"]["use_routes"]["default"] is True, coast)
     ground = schemas["plan_ground_defense"]
+    for defense in (ground, coast):
+        forward = defense["properties"]["forward"]
+        check(forward["type"] == "boolean" and forward["default"] is True
+              and "forward" not in defense.get("required", []), defense)
     props = ground["properties"]
     check(not ground.get("required") and {"x", "y"} <= props.keys(), ground)
     check(props["action"]["enum"] == ["plan", "audit"] and props["radius"]["default"] == 32, ground)

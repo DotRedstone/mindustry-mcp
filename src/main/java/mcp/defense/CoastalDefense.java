@@ -45,7 +45,14 @@ public final class CoastalDefense {
             String action = args.getString("action", "plan");
             if (!"plan".equals(action) && !"audit".equals(action)) throw new IllegalArgumentException("expected plan or audit");
             if (args.has("use_routes") && !args.get("use_routes").isBoolean()) throw new IllegalArgumentException("expected boolean use_routes");
-            return new CoastalDefense(x, y, r, args.getBoolean("use_routes", true)).run(action, n).toString(Jformat.plain);
+            boolean forward = true, seen = false;
+            for (var field : args) {
+                if (!"forward".equals(field.name)) continue;
+                if (seen || !field.isBoolean()) throw new IllegalArgumentException("expected boolean forward");
+                forward = field.asBoolean();
+                seen = true;
+            }
+            return new CoastalDefense(x, y, r, args.getBoolean("use_routes", true), forward).run(action, n).toString(Jformat.plain);
         } catch (IllegalArgumentException e) {
             return base().put("ok", false).put("error", e.getMessage()).toString(Jformat.plain);
         }
@@ -61,14 +68,14 @@ public final class CoastalDefense {
         return args.getInt(key);
     }
 
-    private CoastalDefense(int x, int y, int radius, boolean useRoutes) {
+    private CoastalDefense(int x, int y, int radius, boolean useRoutes, boolean forward) {
         this.x = x;
         this.y = y;
         this.radius = radius;
         coast = new CoastSurvey(x, y, radius);
         coverage = new TurretCoverage(x, y, radius);
         int n = coast.water().size();
-        lanes = useRoutes && n > 0 ? new RouteDefense(x, y, radius, coverage) : null;
+        lanes = useRoutes && n > 0 ? new RouteDefense(x, y, radius, coverage, forward) : null;
         sea = new int[n];
         air = new int[n];
         weights = new int[n];

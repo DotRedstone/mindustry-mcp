@@ -9,6 +9,7 @@ import arc.util.serialization.JsonReader;
 import arc.util.serialization.JsonValue;
 import mindustry.content.Blocks;
 import mindustry.content.UnitTypes;
+import mindustry.content.Items;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
 import mindustry.world.blocks.defense.turrets.ItemTurret.ItemTurretBuild;
@@ -36,6 +37,84 @@ public final class CoastalDefenseTest {
 
     private static int covered(JsonValue result, String phase, String domain) {
         return result.get(phase).get(domain).getInt("covered");
+    }
+
+    private static double measure(String area, JsonValue result, java.util.List<EnemyRoutes.Route> routes) {
+        check(result.getBoolean("ok") && result.get("stations").size == 1, "single battery");
+        var order = result.get("stations").get(0).get("supply_items");
+        var anchor = world.tile(order.getInt("x"), order.getInt("y"));
+        for (var p : result.get("plans")) {
+            world.tile(p.getInt("x"), p.getInt("y")).setBlock(content.block(p.getString("block")), player.team());
+        }
+        try {
+            var gun = (ItemTurretBuild)anchor.build;
+            var empty = plan(area + ",action:audit").get("naval_routes");
+            check(empty.getInt("current_covered_visits") == 0, "unloaded battery");
+            gun.handleStack(content.item(order.getString("item")), order.getInt("amount"), player.unit());
+            var loaded = plan(area + ",action:audit").get("naval_routes");
+            var coverage = new TurretCoverage(55, 40, 40);
+            double sum = 0;
+            for (int i = 0; i < routes.size(); i++) {
+                var path = routes.get(i).tiles();
+                var previous = path.get(0);
+                double travel = 0, first = -1;
+                int hits = 0;
+                for (var t : path) {
+                    travel += Math.hypot(t.x - previous.x, t.y - previous.y);
+                    previous = t;
+                    if (Math.abs(t.x - 55) > 40 || coverage.ready(t, false) == 0) continue;
+                    if (hits++ == 0) first = travel;
+                }
+                var projected = result.get("naval_routes").get("routes").get(i).get("after_loading");
+                var actual = loaded.get("routes").get(i).get("current");
+                check(empty.get("routes").get(i).get("current").get("first_distance_tiles").isNull(), "empty first");
+                check(hits >= 5 && first > 0 && hits == projected.getInt("covered")
+                    && Math.abs(projected.getDouble("first_distance_tiles") - first) < 0.001
+                    && Math.abs(actual.getDouble("first_distance_tiles") - first) < 0.001, projected.toString());
+                sum += first;
+            }
+            return sum / routes.size();
+        } finally {
+            for (var p : result.get("plans")) world.tile(p.getInt("x"), p.getInt("y")).setAir();
+        }
+    }
+
+    private static void channel() {
+        world.loadGenerator(112, 84, tiles -> {
+            tiles.fill();
+            for (var t : tiles) t.setFloor((Math.abs(t.y - 40) <= 5 ? Blocks.deepwater : Blocks.stone).asFloor());
+        });
+        world.tile(6, 40).setBlock(Blocks.coreShard, player.team());
+        var core = player.bestCore();
+        core.items.set(Items.copper, 1000);
+        String area = "x:55,y:40,radius:40,max_turrets:1";
+        var spawn = world.tile(105, 40);
+        float zone = state.rules.dropZoneRadius;
+        try {
+            state.rules.dropZoneRadius = 6 * tilesize;
+            var fallback = plan(area);
+            check(fallback.getBoolean("ok") && fallback.get("naval_routes").getInt("zone_visits") == 0
+                && fallback.get("plans").toString().equals(plan(area + ",use_routes:false").get("plans").toString()), "no routes");
+            spawner.getSpawns().add(spawn);
+            var routes = new EnemyRoutes(true, null, null).routes;
+            check(routes.size() == 4, "channel origins");
+            var old = plan(area + ",forward:false");
+            var front = plan(area);
+            check(front.get("plans").toString().equals(plan(area + ",forward:true").get("plans").toString()), "default");
+            check(plan(area + ",use_routes:false").get("plans").toString().equals(
+                plan(area + ",use_routes:false,forward:false").get("plans").toString()), "disabled routes");
+            for (String invalid : new String[]{"1", "null", "[]", "\"true\"", "true,forward:false"}) {
+                check(!plan(area + ",forward:" + invalid).getBoolean("ok"), "accepted " + invalid);
+            }
+            check(core.items.get(Items.copper) == 1000 && plan(area + ",action:audit").get("turrets").size == 0, "preview changed map or stock");
+            double before = measure(area, old, routes), after = measure(area, front, routes);
+            System.out.println("CoastalDefenseTest channel first=" + before + " -> " + after);
+            check(after + 20 < before, "late interception");
+        } finally {
+            spawner.getSpawns().remove(spawn);
+            state.rules.dropZoneRadius = zone;
+            player.team().cores().clear();
+        }
     }
 
     public static void run() {
@@ -132,5 +211,6 @@ public final class CoastalDefenseTest {
             player.unit().plans.clear();
             player.team().cores().clear();
         }
+        channel();
     }
 }

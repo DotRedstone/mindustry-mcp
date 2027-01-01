@@ -126,14 +126,14 @@ final class GroundBattery {
         }
     }
 
-    String choose(Jval result, int limit) {
+    String choose(Jval result, int limit, boolean forward) {
         Set<Tile> occupied = new HashSet<>();
         for (int step = 0; step < limit; step++) {
             Site best = null;
             long score = 0;
             for (var site : sites) {
                 if (!Collections.disjoint(site.footprint, occupied)) continue;
-                long gain = routes.gain(site.hits);
+                long gain = routes.gain(site.hits, forward);
                 if (gain <= score) continue;
                 if (!site.gun.affordable(spent)) {
                     limited = true;
