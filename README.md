@@ -108,7 +108,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 
 ## 建造与物流约定
 
-参阅[物流布局与排障](docs/logistics.md)和[运输机制与受阻流向](docs/mechanics/transport.md)，了解分流、桥接、供弹与配方平衡。
+参阅[物流布局与排障](docs/logistics.md)和[运输机制与受阻流向](docs/mechanics/transport.md)，了解分流、桥接、供弹与配方平衡。施工预检会拦截[钻头分料、异种产物串带和工厂回灌](docs/logistics.md#避免钻头分料与工厂回灌)，`allow_merge` 不能跳过这些检查。
 
 ### 选择规划方式
 

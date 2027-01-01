@@ -29,4 +29,4 @@
 | `covered` | 区内目标矿格全部覆盖 |
 | `layout_exhausted` | 当前布局已停止补位，仍有未覆盖矿格 |
 
-布局采用启发式搜索，未保证全局最优。`ok: true` 可能返回空计划，应同时检查 `count` 和 `stop_reason`。`placements[].exit_tiles` 最多列出四个候选出口。空地只在本次规划内预留，不会锁定或铺带。工具不核实旧带物品、下游接收能力、供电或实际交货，`total_est_items_per_sec` 仅表示无额外加速时的理论产率。
+布局采用启发式搜索，未保证全局最优。`ok: true` 可能返回空计划，应同时检查 `count` 和 `stop_reason`。`placements[].exit_tiles` 最多列出四个候选出口。空地只在本次规划内预留，不会锁定或铺带。预览与入队均检查[接入旧带的侧卸风险](logistics.md#避免钻头分料与工厂回灌)，冲突时整批拒绝。工具不核实旧带实时库存、下游接收能力、供电或实际交货，`total_est_items_per_sec` 仅表示无额外加速时的理论产率。

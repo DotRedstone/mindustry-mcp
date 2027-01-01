@@ -50,6 +50,8 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 - 先留出直线回库通道和厂区，减少拐弯。同物品、同去向且有余量才合流，跨线优先直交或架桥。`route_conveyor` 先传 `dry_run:true`，保留旧带时关闭交叉替换并视情况开启 `allow_bridges`。用 `analyze_logistics` 和 `trace_item_flow` 查混料、回流及末端方向。
 - 用 `get_recipes`、`analyze_capacity` 反推缺口。给 `plan_production` 指定加工品和目标产量可联排矿、厂和成品出口。独立并联区用 `plan_factory_array`，用 `pack_drills` 或现有料源配合单独布线，逐排接全原料口、成品回程和外部电源。检查本地电网，多个电网合计有余电也可能局部断电。原料不足先补上游，成品积压先扩出口。
 
+- **原料带在厂外转弯，只有最后一格贴厂并直指入口。** 成品从另一侧引出，避开钻头和异种工厂的整圈占地。横带必须贴边时检查装甲带的背向进料。施工前后分别从钻头和工厂追踪，确认原料到厂、成品离厂且不回流。出现 `factory_feedback` 或混料时先隔离侧卸点，再查入口卡料，核实清空后恢复生产。不要靠 `allow_merge` 掩盖问题。
+
 ## 交付与停止
 
 仅在授权范围内执行。核对预览、成本、缺料和外部依赖，取 `plans` 和适用的 `allow_merge` 交给 `validate_plan`。通过后用 `execute_plan` 明确传 `dry_run:false`，保留原单。一次只跑一单。`inspect_task` 按 `task_id` 查 `state`。施工被回援暂停时保留任务，受阻时查失败格和现场，避免重复整单。重生后复查旧单和队列。
