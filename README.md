@@ -65,14 +65,15 @@ mcp.yourdomain.com {
 }
 ```
 
-## 已内置 MCP 工具（18 个）
+## 已内置 MCP 工具（23 个）
 
 | 分类 | 工具名 | 作用 |
 | :--- | :--- | :--- |
 | 联机管理 | `connect` / `disconnect` | 动态连入或退出任意 Mindustry `v160.9` 服务器 |
 | 态势感知 | `get_status` / `find_ores` / `inspect_region` | 读取波次、库存、电网、矿脉聚簇与区域 ASCII 地图 |
-| 量化工程 | `get_recipes` / `audit_production` / `pack_drills` | 导出精确配方速率、实时体检开工率与漏料、矿脉满铺打包 |
+| 量化工程 | `get_recipes` / `analyze_capacity` / `audit_production` / `pack_drills` | 配方速率、[供需配比与瓶颈](docs/capacity.md)、实时开工率与漏料、钻头布局 |
 | 建造与移动 | `queue_build` / `batch_build` / `queue_deconstruct` / `route_conveyor` / `move_to` | 单格/批量原子校验建造、拆除、自动寻路拉传送带、平滑飞行 |
+| 分段施工 | `validate_plan` / `execute_plan` / `inspect_task` / `cancel_task` | [预览、分批建造、现场复核与续建](docs/construction.md) |
 | 自主行为 | `get_enemies` / `set_auto_target` / `set_auto_mine` / `salvage_ruins` | 敌情、索敌、单位采矿和中立遗迹回收 |
 | 互动 | `send_chat` | 游戏内公屏发言 |
 
@@ -98,7 +99,9 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 
 ## 建造与物流约定
 
-参阅[物流布局与排障](docs/logistics.md)，了解分流、桥接、供弹与配方平衡。
+参阅[物流布局与排障](docs/logistics.md)和[运输机制与受阻流向](docs/mechanics/transport.md)，了解分流、桥接、供弹与配方平衡。
+
+分段施工先用 `validate_plan` 检查整单，再用 `execute_plan` 提交同样的参数。用返回的 `task_id` 查询或取消。取消会保留已建成的建筑，续建需重新提交原计划。
 
 - `route_conveyor` 的起点是空取料格或已有己方传送带。已有起点保留原朝向。向核心或工厂供料时，终点应指定建筑占地内的坐标。空终点沿到达方向出料，不自动向核心转向。
 - `dry_run: true` 只预览，返回的 `plans` 按起点至终点排列。默认允许在一至两条直线上放交叉器，`allow_junctions: false` 禁止替换旧带。无法避开侧向来料时可能无解。
