@@ -67,7 +67,7 @@ mcp.yourdomain.com {
 
 ## 模块与工具
 
-[模块导航](docs/architecture.md)按职责列出 34 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，八个业务包分别处理地图、采矿、物流、生产、施工、防御、战斗和机体调度。
+[模块导航](docs/architecture.md)按职责列出 37 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，八个业务包分别处理地图、采矿、物流、生产、施工、防御、战斗和机体调度。
 
 入口类仍为 `mcp.MindustryMcpServer`。外部打包脚本需像 [setup.sh](scripts/setup.sh) 一样递归编译 `src/main/java` 下的 Java 文件，仅匹配 `src/main/java/mcp/*.java` 会漏掉业务包。
 
@@ -113,6 +113,12 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 - `queue_build` 和 `batch_build` 接受 `rotation` 或 `rot`，0、1、2、3 分别表示东、北、西、南。两字段同时出现时必须一致。多条带向同一条带输入默认拒绝，有意合流时在工具参数顶层传 `allow_merge: true`。对顶和当前单位队列占地冲突始终拒绝。批量建造在核心库存不足时返回 `missing_cost`，整批不入队。
 - 校验使用调用时的地图与当前单位队列。手工铺带只检查直接相邻的带子，无法推断桥接网络中传送的物品，也不能锁定其他玩家的计划。`queued` 表示已入队，施工完成后用 `inspect_region` 回读。
 
+## 陆路防线与战损抢修
+
+用 `plan_ground_defense` 的 `action: "audit"` 检查核心附近的预估来路、运输线缺口和炮台就绪状态。需要前移时传入防区中心 `x,y`。用 `action: "plan"` 取得[陆防蓝图与首批弹药清单](docs/ground-defense.md)。先验收施工，再装弹并复查。射程覆盖无法保证拦住来敌。
+
+战后用 `plan_repairs` 预览[战损重建清单](docs/repair.md)。有必要时传入本局已建成并验收的旧 `plans` 辅助定位断带。只将返回的缺口及 `allow_merge` 交给施工工具复核，完工后检查收料端。
+
 ## 海岸防线
 
 用 `predict_enemy_routes` 预览舰艇或普通陆军的[静态来路](docs/coastal-defense.md#预测敌军来路)。用 `inspect_region` 的 `terrain` 查看深浅水，结合 `get_enemies` 的可见舰艇与刷怪标记选择防区。先用 `plan_coastal_defense` 的 `action: "audit"` 查当前射程和缺弹缺电，再用 `action: "plan"` 预览岸炮、挡墙和补给口。建成后仍需装弹并复核，见[海岸防线规划与验收](docs/coastal-defense.md)。
@@ -121,7 +127,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 
 所有模式默认关闭。用 `get_status` 查看 `autonomy` 的当前模式和上次切换、`driver_action` 以及各模块的详细状态。只需下达一次命令，客户端在主线程持续执行。换图、断线或换队时清空自主设置。同局重生会保留驻守、巡逻、索敌、撤退和采矿配置，原单位的运输和回收任务终止。
 
-[调度优先级](docs/autonomy-control.md)依次为施工、指定移动、暂停、低血撤退、战斗、驻守或巡逻、定点运输、遗迹回收、采矿。高优先级任务占用机体时，低优先级任务等待。持续驻守会阻止后勤任务接管。已经提交的施工计划用 `cancel_task` 单独取消。
+[调度优先级](docs/autonomy-control.md)依次为施工、指定移动、暂停、低血撤退、战斗、驻守或巡逻、定点运输、循环补弹、遗迹回收、采矿。高优先级任务占用机体时，低优先级任务等待。持续驻守会阻止后勤任务接管。已经提交的施工计划用 `cancel_task` 单独取消。
 
 | 工具 | 用法 |
 | --- | --- |
@@ -132,6 +138,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 | `set_auto_retreat` | [低血撤退](docs/retreat.md)默认在血量降至 30% 时撤离，达到 80% 后恢复。没有合适维修设施时在核心附近等待，核心本身不提供治疗。 |
 | `set_auto_mine` | [自动采矿](docs/mining.md)可指定矿种 `item` 或核心库存目标 `targets`，省略时优先补充默认可采矿种中库存较低的物品。 |
 | `supply_items` | [定点运输](docs/supply.md)从己方核心向指定工厂或炮台运送限定数量的物品，支持保留核心库存。 |
+| `rearm_turrets` | [区域循环补弹](docs/rearm.md)优先空炮。指定 `x,y` 和 `item` 或 `items`，先预览再用 `action: "start"` 启动。 |
 | `salvage_ruins` | [回收中立遗迹](docs/salvage.md)按白名单和收益选定一批目标，拆除前再次核对。拆除后无法复原。 |
 
 `set_*` 工具使用 `enabled` 开关。运输与回收默认 `preview`，以 `action: "start"` 启动，`status` 查询，`stop` 结束。已发出的物品请求无法撤销。
