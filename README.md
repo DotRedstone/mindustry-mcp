@@ -65,13 +65,15 @@ mcp.yourdomain.com {
 }
 ```
 
-## 已内置 MCP 工具（23 个）
+## 已内置 MCP 工具（27 个）
 
 | 分类 | 工具名 | 作用 |
 | :--- | :--- | :--- |
 | 联机管理 | `connect` / `disconnect` | 动态连入或退出任意 Mindustry `v160.9` 服务器 |
 | 态势感知 | `get_status` / `find_ores` / `inspect_region` | 读取波次、库存、电网、矿脉聚簇与区域 ASCII 地图 |
 | 量化工程 | `get_recipes` / `analyze_capacity` / `audit_production` / `pack_drills` | 配方速率、[供需配比与瓶颈](docs/capacity.md)、实时开工率与漏料、钻头布局 |
+| 物流诊断 | `analyze_logistics` / `trace_item_flow` | [检查区域物流、预览计划并追踪物品](docs/flow.md) |
+| 规划与验收 | `plan_production` / `sample_production` | [从矿区规划产线](docs/planner.md)、[持续观察工厂与钻头](docs/sampling.md) |
 | 建造与移动 | `queue_build` / `batch_build` / `queue_deconstruct` / `route_conveyor` / `move_to` | 单格/批量原子校验建造、拆除、自动寻路拉传送带、平滑飞行 |
 | 分段施工 | `validate_plan` / `execute_plan` / `inspect_task` / `cancel_task` | [预览、分批建造、现场复核与续建](docs/construction.md) |
 | 自主行为 | `get_enemies` / `set_auto_target` / `set_auto_mine` / `salvage_ruins` | 敌情、索敌、单位采矿和中立遗迹回收 |
@@ -83,10 +85,11 @@ mcp.yourdomain.com {
 
 ```bash
 ./scripts/test.sh
+./scripts/test-mcp.py
 DEV_BOT_NAME=DevBot ./scripts/dev.py run
 ```
 
-`test.sh` 在临时目录编译并生成固定测试地图，不连接游戏服。覆盖自动绕行、交叉器、建造队列、合流、资源校验与矿区覆盖率。
+`test.sh` 在临时目录编译并生成固定测试地图，覆盖物流、产能、产线规划、分批施工、采样和自主行为。`test-mcp.py` 使用 Python 3 标准库启动独立的回环 HTTP 实例，检查工具声明和调用。两者都不连接游戏服。
 
 `dev.py` 需要 Python 3，每次启动重新编译并连接本机游戏服。默认游戏端口 6567，MCP 仅监听回环地址，默认端口 8767。可用 `DEV_GAME_PORT`、`DEV_MCP_PORT` 和 `DEV_MODS` 覆盖端口与模组声明。开发实例使用 `build/dev/` 内的独立配置和随机令牌。停止时退出前台进程，重新运行即可加载源码变更。开发实例与其他玩家共享同一局的建筑和库存。
 
@@ -101,10 +104,20 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 
 参阅[物流布局与排障](docs/logistics.md)和[运输机制与受阻流向](docs/mechanics/transport.md)，了解分流、桥接、供弹与配方平衡。
 
-分段施工先用 `validate_plan` 检查整单，再用 `execute_plan` 提交同样的参数。用返回的 `task_id` 查询或取消。取消会保留已建成的建筑，续建需重新提交原计划。
+### 从目标产量到现场验收
+
+1. 用 `analyze_capacity` 估算目标需求。已知供料时传入每秒速率。未知供给不参与限速。
+2. 用 `plan_production` 指定选区中心、产品与每秒目标。支持铜、铅、石墨、硅和钢化玻璃。它只在空地规划，不改旧线或铺电网。检查 `batch_ready`、`executable` 及外部供电和收料条件。
+3. 用 `analyze_logistics` 或 `trace_item_flow` 叠加预览最多 512 项计划，注意截断和未知出口。静态连通不能保证实际吞吐。
+4. 取规划结果的 `plans` 数组，先用 `validate_plan` 检查整单，再用 `execute_plan` 提交。直接转发整个规划结果会保留 `dry_run: true`。用返回的 `task_id` 查询或取消。取消会保留已建成的建筑，续建需重新提交原计划。
+5. 用 `sample_production` 的 `start` 和 `status` 区分短期缓存、持续缺料、欠电和成品积压。实际交货另查收料端。
+
+### 手工建造
 
 - `route_conveyor` 的起点是空取料格或已有己方传送带。已有起点保留原朝向。向核心或工厂供料时，终点应指定建筑占地内的坐标。空终点沿到达方向出料，不自动向核心转向。
 - `dry_run: true` 只预览，返回的 `plans` 按起点至终点排列。默认允许在一至两条直线上放交叉器，`allow_junctions: false` 禁止替换旧带。无法避开侧向来料时可能无解。
+- `route_conveyor` 可用 `allow_bridges: true` 启用[自动架桥](docs/bridge-routing.md)，限一对新桥。要保留所有旧带，同时关闭 `allow_junctions`。
+- 单格与批量计划每项可选 `bridge_to` 或 `config_item` 之一。无效配置会被拒绝，接收端须存在或有有效计划。参见[施工配置校验](docs/build-config.md)。
 - `queue_build` 和 `batch_build` 接受 `rotation` 或 `rot`，0、1、2、3 分别表示东、北、西、南。两字段同时出现时必须一致。多条带向同一条带输入默认拒绝，有意合流时在工具参数顶层传 `allow_merge: true`。对顶和当前单位队列占地冲突始终拒绝。批量建造在核心库存不足时返回 `missing_cost`，整批不入队。
 - 校验使用调用时的地图与当前单位队列。手工铺带只检查直接相邻的带子，无法推断桥接网络中传送的物品，也不能锁定其他玩家的计划。`queued` 表示已入队，施工完成后用 `inspect_region` 回读。
 
