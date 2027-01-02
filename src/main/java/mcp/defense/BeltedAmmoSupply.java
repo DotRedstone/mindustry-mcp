@@ -378,14 +378,17 @@ final class BeltedAmmoSupply {
     ) {
         record Cand(Tile tile, int tiles, int dist2) {}
         int fx = -bx, fy = -by;
+        double inletSpawnDist = nearestSpawnDist(inlet.x, inlet.y);
         List<Cand> list = new ArrayList<>();
         int minX = Math.max(0, inlet.x - SEARCH_RADIUS), maxX = Math.min(world.width() - 1, inlet.x + SEARCH_RADIUS);
         int minY = Math.max(0, inlet.y - SEARCH_RADIUS), maxY = Math.min(world.height() - 1, inlet.y + SEARCH_RADIUS);
         for (int y = minY; y <= maxY; y++) {
             for (int x = minX; x <= maxX; x++) {
                 int dx = x - inlet.x, dy = y - inlet.y;
-                // 严格排除前线敌军侧，避免弹药钻暴露在墙外。
-                if (dx * fx + dy * fy > 2) continue;
+                // 排除前线敌军侧；弧形包围阵侧翼明显远离出生点的安全矿仍允许接入。
+                if (dx * fx + dy * fy > 2) {
+                    if (inletSpawnDist < 0 || nearestSpawnDist(x, y) <= inletSpawnDist + 12.0) continue;
+                }
                 int d2 = dx * dx + dy * dy;
                 if (d2 > SEARCH_RADIUS * SEARCH_RADIUS) continue;
                 Tile t = world.tile(x, y);
@@ -399,6 +402,15 @@ final class BeltedAmmoSupply {
         List<Tile> out = new ArrayList<>(list.size());
         for (Cand c : list) out.add(c.tile);
         return out;
+    }
+
+    private static double nearestSpawnDist(int x, int y) {
+        if (spawner == null) return -1;
+        double best = Double.POSITIVE_INFINITY;
+        for (Tile sp : spawner.getSpawns()) {
+            if (sp != null) best = Math.min(best, Math.hypot(x - sp.x, y - sp.y));
+        }
+        return Double.isFinite(best) ? best : -1;
     }
 
     private static int bridgeRange() {

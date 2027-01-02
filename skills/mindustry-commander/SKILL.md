@@ -51,7 +51,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 5. **验收门禁**：`audit_production` 核对 0 战损/0 堵钻，`plan_ground_defense({"action": "audit", "x": <fx>, "y": <fy>, "blackout": true})` 核对断电下仍有覆盖。
 
 ## Phase 3：工业闭环 + 自动维修单位 + 二层防空（Wave 6–18）
-1. **Wave 6–10 前必须落地加工厂**：用 `blueprint`（按 `has_titanium` 传 `no_titanium: true`、`execute: true`）依次找位落成 `graphite_4`（防 `hail` 耗干）、`silicon_2`/`silicon_4` 与钢化玻璃厂，按 `next_steps` 接原料与正交电源。
+1. **Wave 6–10 前必须落地加工厂**：用 `blueprint`（按 `has_titanium` 传 `no_titanium: true`、`execute: true`）依次找位落成 `graphite_4`（防 `hail` 耗干）、`silicon_2`/`silicon_4` 与钢化玻璃厂，按 `next_steps` 接原料与正交电源。前压封锁拿下大资源岛（如南岛安全煤/沙区）后，优先按 `survey_map.ore_clusters`（`safe_zone: true`）与 `sand_flats` 的坐标传 `x, y` 在资源岛就地铺开大规模 `silicon_4`、`graphite_4`、`metaglass_4`。
 2. **造 `mono` + `poly` 实现全自动挖矿与修带**：
    - 硅、铅稳定后用 `blueprint`（`category: "unit"`, `execute: true`）建 `unit_mono_1` 和 `unit_poly_1`；
    - 出厂后调 `list_units` + `command_units`：`mono` 设 `command: "mine"`，**`poly` 设 `command: "rebuild"`**（自动修复战损断带与墙体）。

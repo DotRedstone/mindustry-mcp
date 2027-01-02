@@ -716,7 +716,8 @@ public final class MapSurvey {
                     break;
                 }
             }
-            if (match != null && pointToSegDist(match.x(), match.y(), sp.x, sp.y, refX, refY) <= 25.0) continue;
+            if (match != null && match.distCore() <= 45.0
+                && pointToSegDist(match.x(), match.y(), sp.x, sp.y, refX, refY) <= 25.0) continue;
 
             double vx = sp.x - refX, vy = sp.y - refY;
             double vlen = Math.hypot(vx, vy);

@@ -13,7 +13,7 @@ import static mindustry.Vars.*;
 /** 基于 8 邻接防穿岩 Dinic 单位容量最小点割的前沿守口与封墙求解器。 */
 final class ForwardMinCut {
     private static final int INF = 1_000_000;
-    private static final int MAX_FLOW = 220;
+    private static final int MAX_FLOW = 4096;
     private static final int[] DX4 = {1, -1, 0, 0};
     private static final int[] DY4 = {0, 0, 1, -1};
     private static final int[] DXD = {1, 1, -1, -1};
@@ -105,7 +105,12 @@ final class ForwardMinCut {
                 || !GameGuards.insideLimits(t)
                 || !GameGuards.visible(t)
                 || !t.floor().placeableOn;
-            g.addEdge(2 * idx, 2 * idx + 1, protectedTile ? INF : 1);
+            double minSpDist = Double.POSITIVE_INFINITY;
+            for (Tile sp : spawns) {
+                minSpDist = Math.min(minSpDist, Math.hypot(x - sp.x, y - sp.y));
+            }
+            int vCap = protectedTile ? INF : (4 + (int) (Math.min(200.0, minSpDist) / 16.0));
+            g.addEdge(2 * idx, 2 * idx + 1, vCap);
 
             for (int d = 0; d < 4; d++) {
                 int nx = x + DX4[d], ny = y + DY4[d];

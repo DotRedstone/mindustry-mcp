@@ -94,6 +94,7 @@ public final class MapSurveyTest {
 
             verifyForwardMinCut();
             verifyCoastalAndAirFronts();
+            verifyForwardCapturesResourceIsland();
             System.out.println("MapSurveyTest OK");
         } finally {
             state.rules.dropZoneRadius = oldDrop;
@@ -209,5 +210,37 @@ public final class MapSurveyTest {
             double d = Math.hypot(a0.getInt("x") - c.getInt("x"), a0.getInt("y") - c.getInt("y"));
             check(d >= 12.0, "air front overlaps coastal front: dist=" + d + " air=" + a0 + " coastal=" + c);
         }
+    }
+
+    private static void verifyForwardCapturesResourceIsland() {
+        if (!player.dead()) player.unit().remove();
+        player.team().cores().clear();
+        state.rules.dropZoneRadius = 5f * tilesize;
+        world.loadGenerator(140, 60, tiles -> {
+            tiles.fill();
+            for (var t : tiles) t.setFloor(Blocks.stone.asFloor());
+        });
+        // 前压狭口 x=28 宽 14 格（y=23..36, d_sp≈20），远端狭口 x=103 宽 10 格（y=25..34, d_sp≈95）；
+        // 中间大资源岛含大片煤矿（x=58..66, y=26..34），前压加权最小割必须选前压狭口并把煤岛划入安全区。
+        for (int y = 0; y < 60; y++) {
+            if (y < 23 || y > 36) world.tile(28, y).setBlock(Blocks.stoneWall);
+            if (y < 25 || y > 34) world.tile(103, y).setBlock(Blocks.stoneWall);
+        }
+        for (int y = 26; y <= 34; y++) {
+            for (int x = 58; x <= 66; x++) world.tile(x, y).setOverlay(Blocks.oreCoal);
+        }
+        world.tile(8, 30).setOverlay(Blocks.spawn);
+        world.tile(125, 30).setBlock(Blocks.coreShard, player.team(), 0);
+        spawner.reset();
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().add();
+
+        var info = parse(MapSurvey.survey(parse("{include_ascii:false}")));
+        check(info.getBoolean("ok") && info.getBoolean("forward_seals_verified"), "resource island unverified: " + info);
+        var rf = info.get("recommended_fronts").get(0);
+        check(rf.getInt("x") <= 40, "expected forward cut near x=28 to capture island: " + rf);
+        var coals = info.get("ore_clusters").get("coal");
+        check(coals.size >= 1 && coals.get(0).getBoolean("safe_zone"),
+            "expected middle coal island marked safe_zone=true: " + coals);
     }
 }
