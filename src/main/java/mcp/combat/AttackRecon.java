@@ -4,6 +4,9 @@ import arc.util.serialization.Jval;
 import mindustry.gen.Building;
 import mindustry.gen.Groups;
 import mindustry.world.Tile;
+import mindustry.world.blocks.defense.turrets.PointDefenseTurret.PointDefenseBuild;
+import mindustry.world.blocks.defense.turrets.TractorBeamTurret;
+import mindustry.world.blocks.defense.turrets.TractorBeamTurret.TractorBeamBuild;
 import mindustry.world.blocks.defense.turrets.Turret;
 import mindustry.world.blocks.defense.turrets.Turret.TurretBuild;
 import mindustry.world.blocks.power.PowerGenerator;
@@ -23,24 +26,31 @@ final class AttackRecon {
     private static final String[] BEARINGS = {"E", "NE", "N", "NW", "W", "SW", "S", "SE"};
     private static final int MAX_CORES = 8, MAX_POWER = 16, MAX_FACTORIES = 12;
 
+    private record EnemyTurret(Building build, float range, boolean targetAir, boolean targetGround) {}
+
     static Jval analyze() {
         List<CoreBuild> enemyCores = new ArrayList<>();
         List<GeneratorBuild> enemyPower = new ArrayList<>();
-        List<TurretBuild> enemyTurrets = new ArrayList<>();
+        List<EnemyTurret> enemyTurrets = new ArrayList<>();
         List<Building> enemyFactories = new ArrayList<>();
+        int pointDefenseCount = 0;
 
         for (Building b : Groups.build) {
             if (!CombatTools.visible(b)) continue;
             if (b instanceof CoreBuild cb) enemyCores.add(cb);
             else if (b instanceof GeneratorBuild gb) enemyPower.add(gb);
-            else if (b instanceof TurretBuild tb) enemyTurrets.add(tb);
-            else if (b instanceof UnitFactoryBuild || b instanceof ReconstructorBuild) enemyFactories.add(b);
+            else if (b instanceof TurretBuild tb && tb.block instanceof Turret t) {
+                enemyTurrets.add(new EnemyTurret(tb, t.range, t.targetAir, t.targetGround));
+            } else if (b instanceof TractorBeamBuild tb && tb.block instanceof TractorBeamTurret t) {
+                enemyTurrets.add(new EnemyTurret(tb, t.range, t.targetAir, t.targetGround));
+            } else if (b instanceof PointDefenseBuild) {
+                pointDefenseCount++;
+            } else if (b instanceof UnitFactoryBuild || b instanceof ReconstructorBuild) enemyFactories.add(b);
         }
 
         int aaCount = 0, agCount = 0, bothCount = 0;
         float maxAirRange = 0f, maxGroundRange = 0f;
-        for (TurretBuild tb : enemyTurrets) {
-            Turret t = (Turret) tb.block;
+        for (EnemyTurret t : enemyTurrets) {
             if (t.targetAir) {
                 aaCount++;
                 maxAirRange = Math.max(maxAirRange, t.range / tilesize);
@@ -58,10 +68,14 @@ final class AttackRecon {
         }
 
         enemyPower.sort(Comparator.comparingDouble((GeneratorBuild g) ->
-            ((PowerGenerator) g.block).powerProduction).reversed());
+            ((PowerGenerator) g.block).powerProduction * g.productionEfficiency)
+            .thenComparingDouble(g -> ((PowerGenerator) g.block).powerProduction)
+            .reversed());
         Jval powerArr = Jval.newArray();
         for (int i = 0; i < Math.min(MAX_POWER, enemyPower.size()); i++) {
             GeneratorBuild gb = enemyPower.get(i);
+            float maxRate = ((PowerGenerator) gb.block).powerProduction * 60f;
+            float liveRate = maxRate * gb.productionEfficiency;
             int airCov = coveringCount(gb.x, gb.y, enemyTurrets, true);
             int gndCov = coveringCount(gb.x, gb.y, enemyTurrets, false);
             powerArr.add(Jval.newObject()
@@ -69,7 +83,9 @@ final class AttackRecon {
                 .put("y", gb.tileY())
                 .put("team", gb.team.name)
                 .put("block", gb.block.name)
-                .put("power_per_sec", Math.round(((PowerGenerator) gb.block).powerProduction * 60f))
+                .put("power_per_sec", Math.round(liveRate))
+                .put("max_power_per_sec", Math.round(maxRate))
+                .put("efficiency", Math.round(gb.productionEfficiency * 100f) / 100f)
                 .put("health", Math.round(gb.health))
                 .put("max_health", Math.round(gb.maxHealth))
                 .put("air_turrets_covering", airCov)
@@ -91,6 +107,7 @@ final class AttackRecon {
             .put("anti_air", aaCount)
             .put("anti_ground", agCount)
             .put("both", bothCount)
+            .put("point_defense", pointDefenseCount)
             .put("max_air_range_tiles", Math.round(maxAirRange * 10f) / 10f)
             .put("max_ground_range_tiles", Math.round(maxGroundRange * 10f) / 10f);
 
@@ -105,7 +122,7 @@ final class AttackRecon {
             .put("turrets_summary", turretsSummary);
     }
 
-    private static Jval analyzeCore(CoreBuild core, List<TurretBuild> turrets) {
+    private static Jval analyzeCore(CoreBuild core, List<EnemyTurret> turrets) {
         Jval airGaps = Jval.newArray();
         Jval groundGaps = Jval.newArray();
         Jval bestAir = null, bestGround = null;
@@ -126,12 +143,11 @@ final class AttackRecon {
                 samples++;
                 if (!t.floor().isDeep() && !t.solid()) walkable++;
                 float wx = t.worldx(), wy = t.worldy();
-                for (TurretBuild tb : turrets) {
-                    Turret tr = (Turret) tb.block;
+                for (EnemyTurret tr : turrets) {
                     float range = tr.range + tilesize;
-                    if (tb.within(wx, wy, range)) {
-                        if (tr.targetAir) airHit.add(tb.id);
-                        if (tr.targetGround) groundHit.add(tb.id);
+                    if (tr.build.within(wx, wy, range)) {
+                        if (tr.targetAir) airHit.add(tr.build.id);
+                        if (tr.targetGround) groundHit.add(tr.build.id);
                     }
                 }
             }
@@ -174,11 +190,10 @@ final class AttackRecon {
             .put("weakest_ground_approach", bestGround == null ? Jval.NULL : bestGround);
     }
 
-    private static int coveringCount(float wx, float wy, List<TurretBuild> turrets, boolean air) {
+    private static int coveringCount(float wx, float wy, List<EnemyTurret> turrets, boolean air) {
         int count = 0;
-        for (TurretBuild tb : turrets) {
-            Turret tr = (Turret) tb.block;
-            if ((air ? tr.targetAir : tr.targetGround) && tb.within(wx, wy, tr.range + tilesize)) {
+        for (EnemyTurret tr : turrets) {
+            if ((air ? tr.targetAir : tr.targetGround) && tr.build.within(wx, wy, tr.range + tilesize)) {
                 count++;
             }
         }

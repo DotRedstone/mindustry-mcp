@@ -112,6 +112,7 @@ public final class ConduitRouter {
             if (start.build != null && target.build != null && start.build == target.build) {
                 return error("start and target belong to the same building");
             }
+            if (!dryRun && state.gameOver) return error("match is already over");
             if (!dryRun && !GameGuards.activeBuilder()) return error("no active builder");
 
             Liquid resolved = liquid != null ? liquid : inferLiquid(start);

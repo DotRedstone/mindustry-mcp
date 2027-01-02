@@ -163,6 +163,18 @@ public final class ConduitRouterTest {
         check(dry.getBool("ok", false) && dry.getInt("queued", -1) == 0 && player.unit().plans.isEmpty(),
             "dry_run must not queue: " + dry);
 
+        boolean oldOver = state.gameOver;
+        try {
+            state.gameOver = true;
+            Jval overBuild = call("{\"from_x\":8,\"from_y\":18,\"to_x\":16,\"to_y\":18,\"dry_run\":false}");
+            check(!overBuild.getBool("ok", false) && player.unit().plans.isEmpty(),
+                "gameOver must reject non-dry_run conduit build: " + overBuild);
+            Jval overDry = call("{\"from_x\":8,\"from_y\":18,\"to_x\":16,\"to_y\":18,\"dry_run\":true}");
+            check(overDry.getBool("ok", false) && overDry.getInt("queued", -1) == 0,
+                "gameOver must still allow dry_run preview: " + overDry);
+        } finally {
+            state.gameOver = oldOver;
+        }
         Jval queued = call("{\"from_x\":8,\"from_y\":18,\"to_x\":16,\"to_y\":18,\"dry_run\":false}");
         check(queued.getBool("ok", false) && !queued.getBool("dry_run", true)
             && queued.getInt("queued", 0) == queued.getInt("length", -1)

@@ -21,11 +21,14 @@ public final class AttackReconTest {
             setupMap();
             world.tile(8, 8).setBlock(Blocks.coreShard, player.team(), 0);
             world.tile(48, 48).setBlock(Blocks.coreShard, Team.crux, 0);
-            // 敌核西侧布置对空 scatter 与空地双打 duo，东侧留空作为突破缺口。
-            world.tile(22, 48).setBlock(Blocks.scatter, Team.crux, 0);
-            world.tile(32, 48).setBlock(Blocks.duo, Team.crux, 0);
-            // 东侧暴露发电设施（无任何防空或对地覆盖）。
+            // 敌核西侧布置对空 scatter 与空地双打 duo（均不覆盖正北），西北远端放仅对空牵引 parallax（独占正北防空），外侧放反导弹 segment。
+            world.tile(18, 48).setBlock(Blocks.scatter, Team.crux, 0);
+            world.tile(26, 48).setBlock(Blocks.duo, Team.crux, 0);
+            world.tile(20, 82).setBlock(Blocks.parallax, Team.crux, 0);
+            world.tile(42, 46).setBlock(Blocks.segment, Team.crux, 0);
+            // 东侧暴露发电设施（半效率运转，无任何防空或对地覆盖）。
             world.tile(80, 48).setBlock(Blocks.steamGenerator, Team.crux, 0);
+            ((mindustry.world.blocks.power.PowerGenerator.GeneratorBuild) world.build(80, 48)).productionEfficiency = 0.5f;
             world.tile(40, 40).setBlock(Blocks.groundFactory, Team.crux, 0);
 
             // 默认不返回 attack_recon（向后兼容）。
@@ -45,22 +48,29 @@ public final class AttackReconTest {
             check(recon.getInt("enemy_factory_count", -1) == 1, "expected 1 enemy factory: " + recon);
 
             Jval summary = recon.get("turrets_summary");
-            check(summary.getInt("total", -1) == 2 && summary.getInt("anti_air", -1) == 2
-                && summary.getInt("anti_ground", -1) == 1 && summary.getInt("both", -1) == 1,
+            check(summary.getInt("total", -1) == 3 && summary.getInt("anti_air", -1) == 3
+                && summary.getInt("anti_ground", -1) == 1 && summary.getInt("both", -1) == 1
+                && summary.getInt("point_defense", -1) == 1,
                 "bad turrets_summary: " + summary);
 
             Jval core = recon.get("enemy_cores").asArray().get(0);
             boolean eastAirGap = contains(core.get("air_gap_bearings"), "E");
             boolean westAirGap = contains(core.get("air_gap_bearings"), "W");
+            boolean northAirGap = contains(core.get("air_gap_bearings"), "N");
             boolean eastGroundGap = contains(core.get("ground_gap_bearings"), "E");
             boolean westGroundGap = contains(core.get("ground_gap_bearings"), "W");
-            check(eastAirGap && !westAirGap, "air gap detection wrong: " + core);
-            check(eastGroundGap && !westGroundGap, "ground gap detection wrong: " + core);
+            boolean northGroundGap = contains(core.get("ground_gap_bearings"), "N");
+            check(eastAirGap && !westAirGap && !northAirGap, "air gap detection wrong: " + core);
+            check(eastGroundGap && !westGroundGap && northGroundGap, "ground gap detection wrong: " + core);
 
             Jval pwr = recon.get("enemy_power").asArray().get(0);
+            int maxPwr = pwr.getInt("max_power_per_sec", -1);
+            int livePwr = pwr.getInt("power_per_sec", -1);
             check("steam-generator".equals(pwr.getString("block", ""))
                 && pwr.getInt("air_turrets_covering", -1) == 0
-                && pwr.getInt("ground_turrets_covering", -1) == 0,
+                && pwr.getInt("ground_turrets_covering", -1) == 0
+                && maxPwr > 0 && livePwr == Math.round(maxPwr * 0.5f)
+                && Math.abs(pwr.getFloat("efficiency", -1f) - 0.5f) < 0.01f,
                 "exposed enemy power mismatch: " + pwr);
         } finally {
             Team.crux.cores().clear();

@@ -126,7 +126,12 @@ public final class SquadCommands {
             else skipped++;
         }
         if (allowed.isEmpty()) return error("set_command", "no selected unit supports command: " + cmd.name);
-        if (!dryRun) Call.setUnitCommand(player, toIds(allowed), cmd);
+        if (!dryRun) {
+            for (int i = 0; i < allowed.size(); i += CHUNK_SIZE) {
+                int end = Math.min(allowed.size(), i + CHUNK_SIZE);
+                Call.setUnitCommand(player, toIds(allowed.subList(i, end)), cmd);
+            }
+        }
         return Plans.toJson(unitResult("set_command", dryRun, new Selection(allowed, skipped))
             .put("command", cmd.name));
     }
@@ -149,7 +154,12 @@ public final class SquadCommands {
             else skipped++;
         }
         if (allowed.isEmpty()) return error("set_stance", "no selected unit supports stance: " + stance.name);
-        if (!dryRun) Call.setUnitStance(player, toIds(allowed), stance, enabled);
+        if (!dryRun) {
+            for (int i = 0; i < allowed.size(); i += CHUNK_SIZE) {
+                int end = Math.min(allowed.size(), i + CHUNK_SIZE);
+                Call.setUnitStance(player, toIds(allowed.subList(i, end)), stance, enabled);
+            }
+        }
         return Plans.toJson(unitResult("set_stance", dryRun, new Selection(allowed, skipped))
             .put("stance", stance.name).put("enabled", enabled));
     }
