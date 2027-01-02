@@ -207,6 +207,35 @@ def verify(port, token):
                     {"product": "silicon", "target_per_sec": 0}, {**target, "supply": {"coal": -1}}):
         error = analyze(invalid)
         check(error["ok"] is False and error.get("error"), (invalid, error))
+    def rpc_raw(payload):
+        with closing(http.client.HTTPConnection(HOST, port, timeout=12)) as conn:
+            conn.request("POST", "/mcp", payload, {
+                "Content-Type": "application/json", "Authorization": "Bearer " + token,
+            })
+            response = conn.getresponse()
+            return response.status, json.loads(response.read())
+
+    status_code, body = rpc_raw("null")
+    check(status_code == 400 and body["error"]["code"] == -32600, body)
+    status_code, body = rpc_raw("[1]")
+    check(status_code == 400 and body["error"]["code"] == -32600, body)
+    status_code, body = rpc_raw(json.dumps({"jsonrpc": "2.0", "id": 990, "method": 'bad"method'}))
+    check(status_code == 200 and body["error"]["code"] == -32601 and 'bad"method' in body["error"]["message"], body)
+    status_code, body = rpc_raw(json.dumps({"jsonrpc": "2.0", "id": 991, "method": "tools/call"}))
+    check(status_code == 200 and body["error"]["code"] == -32602, body)
+    status_code, body = rpc_raw(json.dumps({"jsonrpc": "2.0", "id": 992, "method": "tools/call",
+                                            "params": {"name": "get_status", "arguments": [1, 2]}}))
+    check(status_code == 200 and body["error"]["code"] == -32602, body)
+    for bad_name, bad_args in (
+        ("inspect_region", {}),
+        ("queue_deconstruct", {}),
+        ("move_to", {"x": 1.5, "y": 2}),
+        ("route_conveyor", {"from_x": 1, "from_y": 1, "to_x": 2, "to_y": 2, "dry_run": "no"}),
+        ("send_chat", {"message": 123}),
+    ):
+        err_resp = call(bad_name, bad_args)
+        check(err_resp.get("ok") is False and err_resp.get("error"), (bad_name, err_resp))
+
     print(f"tools/list OK ({len(tools)})  tools/call analyze_capacity OK")
 
 

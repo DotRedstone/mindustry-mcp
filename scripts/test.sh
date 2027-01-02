@@ -13,5 +13,6 @@ sources=()
 while IFS= read -r -d '' file; do
     sources+=("$file")
 done < <(find src/main/java src/test/java -type f -name '*.java' -print0)
+src="$PWD/src/main/java"
 javac --release 17 -cp "$jar" -d "$tmp/classes" "${sources[@]}"
-(cd "$tmp" && java -cp "classes:$jar" mcp.RegressionSuite)
+(cd "$tmp" && java -Dmcp.src="$src" -cp "classes:$jar" mcp.RegressionSuite "$@")
