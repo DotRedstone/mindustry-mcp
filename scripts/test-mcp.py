@@ -104,6 +104,13 @@ def verify(port, token):
     check(not status["connected"] and not status["duty"]["enabled"], "standby")
     check(not schemas["get_enemies"].get("required"), "enemy forecast needs no arguments")
     check(not call("get_enemies", {})["ok"], "enemy query without game")
+    list_u = schemas["list_units"]
+    check(not list_u.get("required") and {"unit_type", "include_factories"} <= list_u["properties"].keys(), list_u)
+    check(not call("list_units", {})["ok"], "list_units without game")
+    cmd_u = schemas["command_units"]
+    check(cmd_u["required"] == ["action"]
+          and cmd_u["properties"]["action"]["enum"] == ["move", "attack", "set_command", "set_stance", "set_rally"], cmd_u)
+    check(not call("command_units", {"action": "move", "target_x": 1, "target_y": 1})["ok"], "command_units without game")
     audit = schemas["audit_power"]
     check(not audit.get("required") and set(audit["properties"]) == {"limit", "load_limit"}, audit)
     for key, maximum, default in (("limit", 32, 12), ("load_limit", 8, 4)):
@@ -119,11 +126,12 @@ def verify(port, token):
     check(bp_props["rotation"]["minimum"] == 0 and bp_props["rotation"]["maximum"] == 3, bp_props["rotation"])
     check(bp_props["radius"]["minimum"] == 1 and bp_props["radius"]["maximum"] == 40
           and bp_props["radius"]["default"] == 24, bp_props["radius"])
+    check(bp_props["category"]["enum"] == ["production", "power", "unit", "defense"], bp_props["category"])
     listed = call("blueprint", {"action": "list"})
-    check(listed["ok"] is True and listed["in_game"] is False and listed["count"] == 16
-          and len(listed["blueprints"]) == 16, listed)
+    check(listed["ok"] is True and listed["in_game"] is False and listed["count"] == 21
+          and len(listed["blueprints"]) == 21, listed)
     no_ti = call("blueprint", {"action": "list", "no_titanium": True})
-    check(no_ti["ok"] is True and no_ti["count"] == 9
+    check(no_ti["ok"] is True and no_ti["count"] == 14
           and all(not b["requires_titanium"] for b in no_ti["blueprints"]), no_ti)
     for bp_args in (
         {"action": "preview", "id": "silicon_4", "x": 10, "y": 10},

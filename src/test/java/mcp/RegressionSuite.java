@@ -44,6 +44,7 @@ import mcp.production.ProductionPlannerTest;
 import mcp.production.ProductionScaleTest;
 import mcp.production.ProductionSamplerTest;
 import mcp.production.SiliconGroupTest;
+import mcp.squad.SquadTest;
 import mcp.world.CoastSurveyTest;
 
 import arc.ApplicationListener;
@@ -144,6 +145,7 @@ public final class RegressionSuite implements ApplicationListener {
             new Entry("WaveForecastTest", WaveForecastTest::run),
             new Entry("PowerLinkTest", PowerLinkTest::run),
             new Entry("PowerAuditTest", PowerAuditTest::run),
+            new Entry("SquadTest", SquadTest::run),
             new Entry("BlueprintTest", BlueprintTest::run),
             new Entry("CoastSurveyTest", CoastSurveyTest::run),
             new Entry("TurretCoverageTest", TurretCoverageTest::run),

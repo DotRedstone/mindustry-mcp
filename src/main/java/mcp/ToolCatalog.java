@@ -16,6 +16,8 @@ import mcp.logistics.FlowAnalysis;
 import mcp.mining.DrillPacking;
 import mcp.power.PowerAudit;
 import mcp.power.PowerLink;
+import mcp.squad.SquadCommands;
+import mcp.squad.SquadQuery;
 import mcp.production.CapacityAnalysis;
 import mcp.production.FactoryArray;
 import mcp.production.ProductionPlanner;
@@ -31,6 +33,7 @@ final class ToolCatalog {
         var tools = new ToolRegistry.Builder();
         runtime(tools, server);
         combat(tools);
+        squad(tools);
         AutonomyTools.register(tools, driver);
         world(tools);
         defense(tools);
@@ -60,6 +63,37 @@ final class ToolCatalog {
             "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100},\"include_buildings\":{\"type\":\"boolean\"}}");
     }
 
+    private static void squad(ToolRegistry.Builder tools) {
+        tools.add("list_units", SquadQuery::listUnits,
+            "Read-only. Summarize friendly units by type (commandable, player/logic controlled, damaged HP), list matching units with command/stances/flag, and list friendly unit factories/reconstructors with rally points.",
+            """
+            {"unit_type":{"type":"string"},
+             "x":{"type":"integer"},"y":{"type":"integer"},
+             "radius":{"type":"integer","minimum":1,"maximum":256,"default":256},
+             "limit":{"type":"integer","minimum":1,"maximum":100,"default":40},
+             "include_factories":{"type":"boolean","default":true}}
+            """);
+        tools.add("command_units", SquadCommands::command,
+            "Command friendly units via vanilla v8 RTS protocol (Call.commandUnits / setUnitCommand / setUnitStance / commandBuilding). Excludes player units and LogicAI-controlled units by default. Use set_command repair/rebuild for poly/mega, mine for mono, set_rally for factories.",
+            """
+            {"action":{"type":"string","enum":["move","attack","set_command","set_stance","set_rally"]},
+             "unit_ids":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"integer"}},
+             "unit_type":{"type":"string"},
+             "x":{"type":"integer"},"y":{"type":"integer"},
+             "radius":{"type":"integer","minimum":1,"maximum":256,"default":48},
+             "limit":{"type":"integer","minimum":1,"maximum":128,"default":64},
+             "include_logic_controlled":{"type":"boolean","default":false},
+             "target_x":{"type":"integer"},"target_y":{"type":"integer"},
+             "target_unit_id":{"type":"integer"},
+             "queue":{"type":"boolean","default":false},
+             "command":{"type":"string"},
+             "stance":{"type":"string"},
+             "enabled":{"type":"boolean","default":true},
+             "factory_x":{"type":"integer"},"factory_y":{"type":"integer"},
+             "dry_run":{"type":"boolean","default":false}}
+            """, "action");
+    }
+
     private static void power(ToolRegistry.Builder tools) {
         tools.add("audit_power", PowerAudit::audit,
             "Read-only. Audit friendly grids, production and demand per game second, storage and affected loads. Inspect critical_affected, requesting and truncated. Verify routes with plan_power_link.",
@@ -76,12 +110,12 @@ final class ToolCatalog {
 
     private static void blueprint(ToolRegistry.Builder tools) {
         tools.add("blueprint", BlueprintTools::handle,
-            "Read-only Serpulo schematic library (16 simulation-verified production and shallow-water power blueprints) plus custom Base64 import. action=list filters the catalog (works offline); action=preview validates id or schematic at (x,y,rotation); action=find_site searches nearby positions and rotations. Always returns dry_run=true; pass plans and allow_merge to validate_plan/execute_plan, then wire returned ports.",
+            "Read-only Serpulo schematic library (21 simulation-verified production, power, unit-factory and blackout-proof defense blueprints) plus custom Base64 import. action=list filters the catalog (works offline); action=preview validates id or schematic at (x,y,rotation); action=find_site searches nearby positions and rotations. Always returns dry_run=true; pass plans and allow_merge to validate_plan/execute_plan, then wire returned ports.",
             """
             {"action":{"type":"string","enum":["list","preview","find_site"],"default":"list"},
              "id":{"type":"string","description":"Built-in blueprint id (mutually exclusive with schematic)."},
              "schematic":{"type":"string","description":"Native Mindustry Base64 schematic string (bXNja...)."},
-             "category":{"type":"string","enum":["production","power"]},
+             "category":{"type":"string","enum":["production","power","unit","defense"]},
              "product":{"type":"string"},
              "no_titanium":{"type":"boolean"},
              "x":{"type":"integer"},"y":{"type":"integer"},
