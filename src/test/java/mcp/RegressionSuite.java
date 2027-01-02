@@ -5,6 +5,8 @@ import mcp.autonomy.AutonomyControlTest;
 import mcp.autonomy.FlightControlTest;
 import mcp.autonomy.GuardPatrolTest;
 import mcp.blueprint.BlueprintTest;
+import mcp.blueprint.LogicTemplateTest;
+import mcp.combat.AttackReconTest;
 import mcp.combat.CombatTacticsTest;
 import mcp.combat.NavalContactTest;
 import mcp.combat.WaveForecastTest;
@@ -149,6 +151,8 @@ public final class RegressionSuite implements ApplicationListener {
             new Entry("PowerAuditTest", PowerAuditTest::run),
             new Entry("SquadTest", SquadTest::run),
             new Entry("BlueprintTest", BlueprintTest::run),
+            new Entry("LogicTemplateTest", LogicTemplateTest::run),
+            new Entry("AttackReconTest", AttackReconTest::run),
             new Entry("CoastSurveyTest", CoastSurveyTest::run),
             new Entry("TurretCoverageTest", TurretCoverageTest::run),
             new Entry("CoastalDefenseTest", CoastalDefenseTest::run),

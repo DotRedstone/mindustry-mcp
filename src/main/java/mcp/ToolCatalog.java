@@ -60,8 +60,8 @@ final class ToolCatalog {
 
     private static void combat(ToolRegistry.Builder tools) {
         tools.add("get_enemies", CombatTools::enemies,
-            "List visible enemies near the bot or tile (x,y), with domain, range, targets and coordinates. Optional radius in tiles. Separately check next_wave for the global timer, estimated ground/naval/air totals and entry points. Null totals mean no complete forecast.",
-            "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100},\"include_buildings\":{\"type\":\"boolean\"}}");
+            "List visible enemies near the bot or tile (x,y), with domain, range, targets and coordinates. Optional radius in tiles. Separately check next_wave for the global timer, estimated ground/naval/air totals and entry points. Set attack_recon=true on attack maps to inspect enemy cores, power nodes, factories and turret gap bearings.",
+            "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"radius\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100},\"include_buildings\":{\"type\":\"boolean\"},\"attack_recon\":{\"type\":\"boolean\",\"default\":false}}");
     }
 
     private static void squad(ToolRegistry.Builder tools) {
@@ -113,9 +113,9 @@ final class ToolCatalog {
 
     private static void blueprint(ToolRegistry.Builder tools) {
         tools.add("blueprint", BlueprintTools::handle,
-            "Read-only Serpulo schematic library (21 simulation-verified production, power, unit-factory and blackout-proof defense blueprints) plus custom Base64 import. action=list filters the catalog (works offline); action=preview validates id or schematic at (x,y,rotation); action=find_site searches nearby positions and rotations. Always returns dry_run=true; pass plans and allow_merge to validate_plan/execute_plan, then wire returned ports.",
+            "Read-only Serpulo schematic library (21 simulation-verified production, power, unit-factory and blackout-proof defense blueprints), custom Base64 import, and controlled mlog logic processor templates (air_supply, retreat_repair; free-form mlog code is forbidden). Always returns dry_run=true; pass plans and allow_merge to validate_plan/execute_plan.",
             """
-            {"action":{"type":"string","enum":["list","preview","find_site"],"default":"list"},
+            {"action":{"type":"string","enum":["list","preview","find_site","logic_template"],"default":"list"},
              "id":{"type":"string","description":"Built-in blueprint id (mutually exclusive with schematic)."},
              "schematic":{"type":"string","description":"Native Mindustry Base64 schematic string (bXNja...)."},
              "category":{"type":"string","enum":["production","power","unit","defense"]},
@@ -125,6 +125,14 @@ final class ToolCatalog {
              "rotation":{"type":"integer","minimum":0,"maximum":3},
              "radius":{"type":"integer","minimum":1,"maximum":40,"default":24},
              "allow_merge":{"type":"boolean","default":false},
+             "template":{"type":"string","enum":["air_supply","retreat_repair"]},
+             "processor":{"type":"string","enum":["micro-processor","logic-processor"],"default":"micro-processor"},
+             "unit":{"type":"string"},"item":{"type":"string"},
+             "target_x":{"type":"integer"},"target_y":{"type":"integer"},
+             "retreat_pct":{"type":"integer","minimum":10,"maximum":80,"default":40},
+             "resume_pct":{"type":"integer","minimum":20,"maximum":100,"default":90},
+             "repair_x":{"type":"integer"},"repair_y":{"type":"integer"},
+             "flag":{"type":"integer","minimum":1,"maximum":99999999},
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """);
     }
@@ -276,20 +284,20 @@ final class ToolCatalog {
              "plans":{"type":"array","maxItems":1024,"items":
             """ + PLAN_ITEM + "}," + BUILD_FLAGS + "}");
         tools.add("queue_build", BuildTools::queueBuild,
-            "Validate and queue one plan. Specify at most one of bridge_to (absolute tile), config_item or config_unit when applicable.",
+            "Validate and queue one plan. Specify at most one of bridge_to (absolute tile), config_item, config_unit or config_logic when applicable.",
             SINGLE_PROPS, "x", "y", "block");
         tools.add("batch_build", BuildTools::batchBuild,
-            "Append to the current unit only. Check unit_id, queue_before, queue_after and queued. Use execute_plan for recoverable construction. Keep inputs off the factory until the final inward step. allow_merge cannot override feedback or mixed outputs. Each plan accepts at most one of bridge_to, config_item or config_unit.",
+            "Append to the current unit only. Check unit_id, queue_before, queue_after and queued. Use execute_plan for recoverable construction. Keep inputs off the factory until the final inward step. allow_merge cannot override feedback or mixed outputs. Each plan accepts at most one of bridge_to, config_item, config_unit or config_logic.",
             BATCH_PROPS, "plans");
         tools.add("configure_block", BlockConfigTools::configure,
-            "Inspect or configure a completed friendly building via Call.tileConfig. Supports set_item, set_liquid, set_unit, set_unit_command, power_link, power_unlink, bridge_link, set_switch and clear. Use dry_run=true to preview.",
+            "Inspect or configure a completed friendly building via Call.tileConfig. Supports set_item, set_liquid, set_unit, set_unit_command, power_link, power_unlink, bridge_link, set_switch, set_logic_template and clear. Use dry_run=true to preview.",
             """
-            {"action":{"type":"string","enum":["inspect","set_item","set_liquid","set_unit","set_unit_command","power_link","power_unlink","bridge_link","set_switch","clear"],"default":"inspect"},
+            {"action":{"type":"string","enum":["inspect","set_item","set_liquid","set_unit","set_unit_command","power_link","power_unlink","bridge_link","set_switch","set_logic_template","clear"],"default":"inspect"},
              "x":{"type":"integer"},"y":{"type":"integer"},
              "item":{"type":"string"},"liquid":{"type":"string"},
              "unit":{"type":"string"},"command":{"type":"string"},
              "target_x":{"type":"integer"},"target_y":{"type":"integer"},
-             "enabled":{"type":"boolean"},"dry_run":{"type":"boolean","default":false}}
+             "enabled":{"type":"boolean"},"logic_template":{"type":"object"},"dry_run":{"type":"boolean","default":false}}
             """, "x", "y");
         tools.add("validate_plan", ConstructionTask::validate,
             "Check placement, costs, producer side dumps and first construction batch without queuing. Skips matching buildings.", TASK_PROPS, "plans");
@@ -333,7 +341,7 @@ final class ToolCatalog {
         "x":{"type":"integer"},"y":{"type":"integer"},"block":{"type":"string"},
         "rotation":{"type":"integer","minimum":0,"maximum":3},"rot":{"type":"integer","minimum":0,"maximum":3},
         "bridge_to":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},
-        "config_item":{"type":"string"},"config_unit":{"type":"string"}
+        "config_item":{"type":"string"},"config_unit":{"type":"string"},"config_logic":{"type":"object"}
         """;
     private static final String PLAN_ITEM = "{\"type\":\"object\",\"required\":[\"x\",\"y\",\"block\"],\"properties\":{" + PLAN_FIELDS + "}}";
     private static final String FLOW_FIELDS = "\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},"

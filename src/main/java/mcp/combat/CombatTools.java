@@ -1,5 +1,6 @@
 package mcp.combat;
 
+import mcp.core.Plans;
 import mcp.mining.AutoMiner;
 
 import arc.math.geom.Position;
@@ -57,6 +58,10 @@ public final class CombatTools {
         if (!state.isGame()) return "{\"ok\":false,\"error\":\"not in game\"}";
         if (args == null) args = new JsonValue(JsonValue.ValueType.object);
         if (args.has("x") != args.has("y")) return "{\"ok\":false,\"error\":\"supply both x and y\"}";
+        if (args.has("attack_recon") && !args.get("attack_recon").isBoolean()) {
+            return "{\"ok\":false,\"error\":\"attack_recon must be a boolean\"}";
+        }
+        boolean attackRecon = args.getBoolean("attack_recon", false);
         int limit = args.getInt("limit", 24);
         int radius = args.getInt("radius", -1);
         if (limit < 1 || limit > 100 || (args.has("radius") && radius < 0)) {
@@ -92,6 +97,7 @@ public final class CombatTools {
             + ",\"tick\":" + state.tick + ",\"wave_enemies\":" + state.enemies
             + ",\"visible_units\":" + units + ",\"visible_naval\":" + navalUnits + ",\"matched\":" + seen.size()
             + ",\"truncated\":" + (seen.size() > limit) + ",\"tile_size\":" + tilesize
+            + (attackRecon ? ",\"attack_recon\":" + Plans.toJson(AttackRecon.analyze()) : "")
             + ",\"origin_world\":[" + x + "," + y + "],\"enemies\":" + list + "}";
     }
 

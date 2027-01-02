@@ -70,12 +70,13 @@ def verify(port, token):
         schema = schemas[name]
         check(schema["required"] == ["plans"], name)
         fields = schema["properties"]["plans"]["items"]["properties"]
-        check({"bridge_to", "config_item", "config_unit"} <= fields.keys(), name)
+        check({"bridge_to", "config_item", "config_unit", "config_logic"} <= fields.keys(), name)
     cfg_schema = schemas["configure_block"]
     check(set(cfg_schema["required"]) == {"x", "y"}, cfg_schema)
     check({"inspect", "set_item", "set_liquid", "set_unit", "set_unit_command",
-           "power_link", "power_unlink", "bridge_link", "set_switch", "clear"}
+           "power_link", "power_unlink", "bridge_link", "set_switch", "set_logic_template", "clear"}
           <= set(cfg_schema["properties"]["action"]["enum"]), cfg_schema)
+    check("logic_template" in cfg_schema["properties"], cfg_schema)
     check(call("configure_block", {"x": 1, "y": 1})["ok"] is False, "configure_block requires game")
     check("allow_bridges" in schemas["route_conveyor"]["properties"], "allow_bridges")
     for name in ("set_guard", "set_patrol", "set_auto_target", "set_auto_retreat", "set_auto_mine"):
@@ -103,6 +104,7 @@ def verify(port, token):
     check({"autonomy", "duty", "auto_retreat", "supply", "auto_mine", "auto_target", "salvage"} <= status.keys(), "modes")
     check(not status["connected"] and not status["duty"]["enabled"], "standby")
     check(not schemas["get_enemies"].get("required"), "enemy forecast needs no arguments")
+    check("attack_recon" in schemas["get_enemies"]["properties"], "attack_recon schema")
     check(not call("get_enemies", {})["ok"], "enemy query without game")
     list_u = schemas["list_units"]
     check(not list_u.get("required") and {"unit_type", "include_factories"} <= list_u["properties"].keys(), list_u)
@@ -122,14 +124,17 @@ def verify(port, token):
     check(status["construction_task"]["state"] == "idle" and status["construction_task"]["task_id"] is None, status["construction_task"])
     blueprint = schemas["blueprint"]
     bp_props = blueprint["properties"]
-    check(not blueprint.get("required") and bp_props["action"]["enum"] == ["list", "preview", "find_site"], blueprint)
+    check(not blueprint.get("required")
+          and bp_props["action"]["enum"] == ["list", "preview", "find_site", "logic_template"], blueprint)
+    check(bp_props["template"]["enum"] == ["air_supply", "retreat_repair"], bp_props["template"])
     check(bp_props["rotation"]["minimum"] == 0 and bp_props["rotation"]["maximum"] == 3, bp_props["rotation"])
     check(bp_props["radius"]["minimum"] == 1 and bp_props["radius"]["maximum"] == 40
           and bp_props["radius"]["default"] == 24, bp_props["radius"])
     check(bp_props["category"]["enum"] == ["production", "power", "unit", "defense"], bp_props["category"])
     listed = call("blueprint", {"action": "list"})
     check(listed["ok"] is True and listed["in_game"] is False and listed["count"] == 21
-          and len(listed["blueprints"]) == 21, listed)
+          and len(listed["blueprints"]) == 21
+          and len(listed["logic_templates"]) == 2, listed)
     no_ti = call("blueprint", {"action": "list", "no_titanium": True})
     check(no_ti["ok"] is True and no_ti["count"] == 14
           and all(not b["requires_titanium"] for b in no_ti["blueprints"]), no_ti)
