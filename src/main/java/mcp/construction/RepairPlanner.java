@@ -10,13 +10,20 @@ import mindustry.content.Blocks;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
 import mindustry.game.Teams.BlockPlan;
+import mindustry.type.Category;
 import mindustry.type.Item;
 import mindustry.world.Build;
 import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
+import mindustry.world.blocks.defense.turrets.ItemTurret.ItemTurretBuild;
+import mindustry.world.blocks.defense.turrets.LiquidTurret.LiquidTurretBuild;
+import mindustry.world.blocks.defense.turrets.Turret;
 import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
+import mindustry.world.blocks.power.PowerGenerator;
 import mindustry.world.blocks.power.PowerNode;
+import mindustry.world.blocks.power.SolarGenerator;
+import mindustry.world.blocks.sandbox.PowerSource;
 import mindustry.world.blocks.storage.CoreBlock;
 
 import java.util.*;
@@ -38,7 +45,9 @@ public final class RepairPlanner {
     private final Map<Tile, BuildPlan> selected = new LinkedHashMap<>();
     private final Map<Item, Integer> spent = new HashMap<>();
     private final Jval result = base(), reasons = newObject(), skipped = newArray(), damaged = newArray();
+    private final Jval criticalDamaged = newArray(), unpoweredTurrets = newArray(), emptyTurrets = newArray(), starvedGenerators = newArray();
     private int known, damagedCount;
+    private int criticalDamagedCount, unpoweredTurretCount, emptyTurretCount, starvedGeneratorCount;
 
     public static String plan(JsonValue args) {
         try {
@@ -96,12 +105,52 @@ public final class RepairPlanner {
             for (int ty = Math.max(0, y - radius); ty <= Math.min(world.height() - 1, y + radius); ty++) {
                 var b = world.build(tx, ty);
                 if (b == null || b.team != player.team() || b.tileX() != tx || b.tileY() != ty
-                    || b instanceof ConstructBuild || !b.damaged() || distance(tx, ty) > radius * radius || !visible(b.tile)) continue;
-                damagedCount++;
-                if (damagedCount <= limit) damaged.add(newObject().put("x", tx).put("y", ty)
-                    .put("block", b.block.name).put("health", b.health).put("max_health", b.maxHealth));
+                    || b instanceof ConstructBuild || distance(tx, ty) > radius * radius || !visible(b.tile)) continue;
+                if (b.damaged()) {
+                    damagedCount++;
+                    if (damagedCount <= limit) damaged.add(newObject().put("x", tx).put("y", ty)
+                        .put("block", b.block.name).put("health", b.health).put("max_health", b.maxHealth));
+                    if (isCritical(b.block)) {
+                        criticalDamagedCount++;
+                        if (criticalDamagedCount <= limit) criticalDamaged.add(newObject().put("x", tx).put("y", ty)
+                            .put("block", b.block.name).put("health", b.health).put("max_health", b.maxHealth));
+                    }
+                }
+                if (b.block instanceof Turret && b.block.consPower != null
+                    && (b.power == null || b.power.status < 0.99f)) {
+                    unpoweredTurretCount++;
+                    if (unpoweredTurretCount <= limit) unpoweredTurrets.add(newObject().put("x", tx).put("y", ty)
+                        .put("block", b.block.name).put("power_status", b.power == null ? 0f : b.power.status));
+                }
+                if ((b instanceof ItemTurretBuild it && it.totalAmmo <= 0)
+                    || (b instanceof LiquidTurretBuild lt && (lt.liquids == null || lt.liquids.currentAmount() < 0.1f))) {
+                    emptyTurretCount++;
+                    if (emptyTurretCount <= limit) emptyTurrets.add(newObject().put("x", tx).put("y", ty)
+                        .put("block", b.block.name));
+                }
+                if (b instanceof PowerGenerator.GeneratorBuild gb
+                    && !(b.block instanceof SolarGenerator) && !(b.block instanceof PowerSource)
+                    && gb.productionEfficiency < 0.5f) {
+                    starvedGeneratorCount++;
+                    if (starvedGeneratorCount <= limit) starvedGenerators.add(newObject().put("x", tx).put("y", ty)
+                        .put("block", b.block.name).put("efficiency", gb.productionEfficiency));
+                }
             }
         }
+    }
+
+    private static boolean isCritical(mindustry.world.Block block) {
+        if (block instanceof CoreBlock) return true;
+        return block.category == Category.turret || block.category == Category.defense
+            || block.category == Category.power || block.category == Category.effect;
+    }
+
+    private Jval hazardsReport() {
+        return newObject()
+            .put("critical_damaged_count", criticalDamagedCount).put("critical_damaged", criticalDamaged)
+            .put("unpowered_turret_count", unpoweredTurretCount).put("unpowered_turrets", unpoweredTurrets)
+            .put("empty_turret_count", emptyTurretCount).put("empty_turrets", emptyTurrets)
+            .put("starved_generator_count", starvedGeneratorCount).put("starved_generators", starvedGenerators);
     }
 
     private void skip(int tx, int ty, String reason) {
@@ -356,7 +405,8 @@ public final class RepairPlanner {
         collect(plans);
         String source = ghosts.isEmpty() ? known == 0 ? "none" : "plans" : known == 0 ? "team" : "mixed";
         result.put("source", source).put("team_records", ghosts.size()).put("known_records", known)
-            .put("damaged_count", damagedCount).put("damaged", damaged).put("skipped", skipped).put("skip_reasons", reasons);
+            .put("damaged_count", damagedCount).put("damaged", damaged).put("hazards", hazardsReport())
+            .put("skipped", skipped).put("skip_reasons", reasons);
         var core = player.bestCore();
         if (core == null || core.team != player.team() || !core.isValid()) return result.put("error", "no_core");
         if (source.equals("none")) return result.put("error", "no_data");

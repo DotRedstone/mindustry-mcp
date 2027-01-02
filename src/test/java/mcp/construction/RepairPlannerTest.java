@@ -398,6 +398,27 @@ public final class RepairPlannerTest {
             + "/" + nativeDelivery + " fallback=" + restored);
     }
 
+    private static void hazards() {
+        RegressionSuite.reset();
+        var team = player.team();
+        world.tile(8, 8).setBlock(Blocks.coreShard, team, 0);
+        world.build(8, 8).health *= 0.6f;
+        world.tile(10, 8).setBlock(Blocks.copperWall, team, 0);
+        world.build(10, 8).health *= 0.5f;
+        world.tile(12, 8).setBlock(Blocks.arc, team, 0);
+        world.build(12, 8).power.status = 0f;
+        world.tile(14, 8).setBlock(Blocks.duo, team, 0);
+        world.tile(16, 8).setBlock(Blocks.steamGenerator, team, 0);
+        // 无战损记录时仍应完整返回 hazards 综合体检。
+        var r = preview("{x:12,y:8,radius:12}");
+        check(r.getString("error").equals("no_data") && r.has("hazards"), r.toString());
+        var h = r.get("hazards");
+        check(h.getInt("critical_damaged_count") >= 2, h.toString());
+        check(h.getInt("unpowered_turret_count") == 1, h.toString());
+        check(h.getInt("empty_turret_count") == 1, h.toString());
+        check(h.getInt("starved_generator_count") == 1, h.toString());
+    }
+
     public static void run() {
         boolean ghostBlocks = state.rules.ghostBlocks;
         float delta = Time.delta, time = Time.time;
@@ -410,6 +431,7 @@ public final class RepairPlannerTest {
             bridges();
             power();
             beltConflicts();
+            hazards();
             longLine();
         } finally {
             ConstructionTask.reset();
