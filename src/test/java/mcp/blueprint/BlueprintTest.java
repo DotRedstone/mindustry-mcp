@@ -18,6 +18,7 @@ import mindustry.game.Schematics;
 import mindustry.gen.Groups;
 import mindustry.type.Item;
 import mindustry.type.Liquid;
+import mindustry.world.blocks.defense.turrets.ItemTurret.ItemTurretBuild;
 import mindustry.world.blocks.power.PowerGenerator;
 import mindustry.world.blocks.production.GenericCrafter.GenericCrafterBuild;
 
@@ -82,10 +83,10 @@ public final class BlueprintTest {
 
     private static void testCatalogAndFilters() {
         Jval all = call("{\"action\":\"list\"}");
-        check(all.getBool("ok", false) && all.getInt("count", -1) == 16, "expected 16 blueprints: " + all);
+        check(all.getBool("ok", false) && all.getInt("count", -1) == 21, "expected 21 blueprints: " + all);
 
         Jval noTi = call("{\"action\":\"list\",\"no_titanium\":true}");
-        check(noTi.getBool("ok", false) && noTi.getInt("count", -1) == 9, "expected 9 no-titanium blueprints: " + noTi);
+        check(noTi.getBool("ok", false) && noTi.getInt("count", -1) == 14, "expected 14 no-titanium blueprints: " + noTi);
         for (Jval bp : noTi.get("blueprints").asArray()) {
             check(!bp.getBool("requires_titanium", true), "titanium blueprint leaked into no_titanium filter: " + bp);
         }
@@ -93,13 +94,19 @@ public final class BlueprintTest {
         Jval power = call("{\"action\":\"list\",\"category\":\"power\"}");
         check(power.getBool("ok", false) && power.getInt("count", -1) == 3, "expected 3 power blueprints: " + power);
 
+        Jval units = call("{\"action\":\"list\",\"category\":\"unit\"}");
+        check(units.getBool("ok", false) && units.getInt("count", -1) == 3, "expected 3 unit blueprints: " + units);
+
+        Jval defense = call("{\"action\":\"list\",\"category\":\"defense\"}");
+        check(defense.getBool("ok", false) && defense.getInt("count", -1) == 2, "expected 2 defense blueprints: " + defense);
+
         Jval silicon = call("{\"action\":\"list\",\"product\":\"silicon\"}");
         check(silicon.getBool("ok", false) && silicon.getInt("count", -1) == 4, "expected 4 silicon blueprints: " + silicon);
         Set<String> ids = new HashSet<>();
         for (Jval bp : silicon.get("blueprints").asArray()) ids.add(bp.getString("id", ""));
         check(ids.equals(Set.of("silicon_2", "silicon_4", "silicon_6", "silicon_8")), "bad silicon ids: " + ids);
 
-        Jval badCat = call("{\"action\":\"list\",\"category\":\"defense\"}");
+        Jval badCat = call("{\"action\":\"list\",\"category\":\"invalid\"}");
         check(!badCat.getBool("ok", false), "invalid category must fail");
     }
 
@@ -232,6 +239,14 @@ public final class BlueprintTest {
             } else if (p.has("bridge_to")) {
                 var arr = p.get("bridge_to").asArray();
                 build.configureAny(Point2.pack(arr.get(0).asInt(), arr.get(1).asInt()));
+            } else if (p.has("config_unit") && block instanceof mindustry.world.blocks.units.UnitFactory uf) {
+                String uName = p.getString("config_unit");
+                for (int i = 0; i < uf.plans.size; i++) {
+                    if (uf.plans.get(i).unit.name.equals(uName)) {
+                        build.configureAny(Integer.valueOf(i));
+                        break;
+                    }
+                }
             }
         }
     }
@@ -359,6 +374,44 @@ public final class BlueprintTest {
         }
         double netPower = (prodSum - needSum) / 2400.0;
         check(netPower > 200.0, "steam_water_1 net power too low: " + netPower);
+
+        // unit_poly_1 实放仿真产出真实 Poly
+        setupFlat(48, 48, false);
+        Groups.unit.clear();
+        state.rules.unitCap = 100;
+        Jval poly1 = call("{\"action\":\"preview\",\"id\":\"unit_poly_1\",\"x\":14,\"y\":14,\"rotation\":0}");
+        check(poly1.getBool("ok", false), "unit_poly_1 preview failed");
+        placePreview(poly1);
+        linkAllPower(true);
+        wirePorts(poly1);
+        Time.delta = 1f;
+        for (int t = 0; t < 3600; t++) {
+            Time.time += 1f;
+            state.tick += 1;
+            Groups.powerGraph.update();
+            Groups.build.update();
+            Groups.unit.update();
+        }
+        int polys = 0;
+        for (var u : Groups.unit) if (u.team == player.team() && u.type == UnitTypes.poly) polys++;
+        check(polys >= 1, "unit_poly_1 did not spawn poly: " + polys);
+        Groups.unit.clear();
+
+        // defense_hail_4 实放仿真 4/4 hail 全部装弹
+        setupFlat(48, 48, false);
+        Jval hail4 = call("{\"action\":\"preview\",\"id\":\"defense_hail_4\",\"x\":14,\"y\":14,\"rotation\":0}");
+        check(hail4.getBool("ok", false), "defense_hail_4 preview failed");
+        placePreview(hail4);
+        wirePorts(hail4);
+        step(1200);
+        int hailTotal = 0, hailLoaded = 0;
+        for (var b : Groups.build) {
+            if (b instanceof ItemTurretBuild tb && b.team == player.team()) {
+                hailTotal++;
+                if (tb.totalAmmo > 0) hailLoaded++;
+            }
+        }
+        check(hailTotal == 4 && hailLoaded == 4, "defense_hail_4 loaded=" + hailLoaded + "/" + hailTotal);
     }
 
     private static void check(boolean ok, String message) {

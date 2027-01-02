@@ -29,7 +29,7 @@ public final class BlueprintTools {
         "action", "id", "schematic", "category", "product", "no_titanium",
         "x", "y", "rotation", "radius", "allow_merge", "dry_run"
     );
-    private static final Set<String> CATEGORIES = Set.of("production", "power");
+    private static final Set<String> CATEGORIES = Set.of("production", "power", "unit", "defense");
     private static final String INSUFFICIENT = "insufficient core resources";
 
     public static String handle(JsonValue args) {
@@ -55,7 +55,7 @@ public final class BlueprintTools {
     private static String list(JsonValue args) {
         String category = args != null && args.has("category") ? Args.reqString(args, "category").trim().toLowerCase(Locale.ROOT) : null;
         if (category != null && !category.isEmpty() && !CATEGORIES.contains(category)) {
-            throw new IllegalArgumentException("category must be production or power");
+            throw new IllegalArgumentException("category must be production, power, unit or defense");
         }
         String product = args != null && args.has("product") ? Args.reqString(args, "product") : null;
         Boolean noTitanium = args != null && args.has("no_titanium") ? Args.optBool(args, "no_titanium", false) : null;

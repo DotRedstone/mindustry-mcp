@@ -299,6 +299,85 @@ public final class BlueprintCatalog {
                 new Port("input", "scrap", "item", 3, 6, 3),
                 new Port("output", "sand", "item", 2, -1, 3)
             )
+        ),
+        new Entry(
+            "unit_mono_1",
+            "1x Mono Air Factory (Auto-Miner No-Ti)",
+            "unit",
+            "mono",
+            false,
+            false,
+            -72,
+            "1 mono / 35s (sim verified)",
+            "No titanium. Pre-configured air-factory for mono + power-node. Feed silicon (x+0) and lead (x+2) from south; use command_units set_command mine for auto-mining.",
+            "bXNjaAF4nBWLWwrCMBQFJw9E2rX0w4W4ApES6xUK7b0lRqWIezf5mRk4HCIx0E2mRbSc04b//jgs6SbLE3+5EjWtQv/SuYyrqY2nQJ/mPDzSVCzvHOv5Lbtlus0+kge1uwARHN7Vcq6xGd/kCXXiD91uGoA=",
+            List.of(
+                new Port("input", "silicon", "item", 0, -1, 1),
+                new Port("input", "lead", "item", 2, -1, 1)
+            )
+        ),
+        new Entry(
+            "unit_flare_1",
+            "1x Flare Air Factory (Raider/Scout No-Ti)",
+            "unit",
+            "flare",
+            false,
+            false,
+            -72,
+            "1 flare / 15s (sim verified)",
+            "No titanium. Pre-configured air-factory for flare + power-node. Feed silicon (x+1) from south.",
+            "bXNjaAF4nBWLUQrCQAwFX3YXkdar9MODeAKREmsKhW1S4lYpxbu7/ZphYJCQIprBtIiWGy8I+w+nzE/Jb4T7A0l5FlxWnUo/ZnbprxEtT96NPBTzDed6f2QzR7PYV7xTewmACBACVQMRDlKoscofR2IazQ==",
+            List.of(
+                new Port("input", "silicon", "item", 1, -1, 1)
+            )
+        ),
+        new Entry(
+            "unit_poly_1",
+            "1x Poly Auto-Repair/Rebuild Line (No-Ti)",
+            "unit",
+            "poly",
+            false,
+            false,
+            -252,
+            "1 poly / 35s (sim verified)",
+            "Zero titanium! air-factory (mono) directly feeds additive-reconstructor to produce poly drones. Feed silicon+lead from south and silicon+graphite from east; then set_command repair or rebuild.",
+            "bXNjaAF4nBXMQQrCMBAF0D9JbKXde4suPIgnECmxGSEQk5KmlSDe3cls/vszMDDoNYYlxcKx3OwK9f2hC/bJYYO6P2CifTPGPfoyrynU+WowWp+nl11KyhUX65wv/uAps/zZSt7bAWcpB1fRsKYP5ykmxwB6gKBIRETCE0ihjUQDaWhZizUMVIsO6g8VpiPf",
+            List.of(
+                new Port("input", "silicon", "item", 0, -1, 1),
+                new Port("input", "lead", "item", 2, -1, 1),
+                new Port("input", "silicon", "item", 4, 4, 2),
+                new Port("input", "graphite", "item", 4, 6, 2)
+            )
+        ),
+        new Entry(
+            "defense_hail_4",
+            "4x Hail Blackout-Proof Bunker (No-Ti)",
+            "defense",
+            "defense",
+            false,
+            false,
+            -36,
+            "4 graphite hail + 3 large walls + 2 menders (4/4 loaded sim)",
+            "No titanium, fires during blackouts! Front walls face north (rotate to match enemy direction). Feed graphite (or silicon/pyratite) from west at y+0; battery buffers menders.",
+            "bXNjaAF4nCWMXQrCMBCEp/lT+lDwwWP0zWt4AhGJdqtCTEoaLUW8u9kkS/Zjd2YHBlqivQWfyKejnSC+Pxhnr+RmiNMZytsXoRtoJD/T5WGf7nLYYHcL00SxX6xzvbPxTlCswbzIDxSxzZkfWkNEO4UlO30YCJurTYniiu7NrtGFpb/bRAD2+UNyExWK0ZQ5o2GIUsVQlqpCM/gm22TxNqzkWw2ec1NV0wyD8kwJr1EMWZeqTprj/tnIKzA=",
+            List.of(
+                new Port("input", "graphite", "item", -1, 0, 0)
+            )
+        ),
+        new Entry(
+            "defense_duo_4",
+            "4x Duo Blackout-Proof Bunker (No-Ti)",
+            "defense",
+            "defense",
+            false,
+            false,
+            -36,
+            "4 copper/graphite duo + 3 large walls + 2 menders (4/4 loaded sim)",
+            "No titanium, zero-power firing backup bunker. Front walls face north (rotate to match enemy direction). Feed copper or graphite from west at y+0.",
+            "bXNjaAF4nCWMXQ6CMBCEB/qjIdHEB4/Bm9fwBMaQAgsvtSW1SIjx7nbbbrpfdmd2oKEEmsG7SC7ezYL6+4O2pif7Rv14QjrzIpxGmsi9qRtX390OuAx+WSi0m7G2tSbMBJEk6Be5kQKOKfFDuw9oFr8lo/Mj4dCbGCnsOK/smqzf2tlEAnBNH4JbXSAZVZ4TKkadKxvyUhYoBt8km8jeipV0q8BzarJoiqGRn87hJYohylKWSXHcHx4OKoI=",
+            List.of(
+                new Port("input", "copper", "item", -1, 0, 0)
+            )
         )
     );
 
