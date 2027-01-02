@@ -9,6 +9,7 @@ import mindustry.type.Item;
 import mindustry.world.Tile;
 import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
+import mindustry.world.blocks.units.UnitFactory;
 
 import java.util.Collection;
 import java.util.Map;
@@ -56,16 +57,38 @@ public final class BuildConfig {
         return null;
     }
 
+    static String applyUnit(BuildPlan plan, String unitName) {
+        if (!(plan.block instanceof UnitFactory factory)) return plan.block.name + " does not support config_unit";
+        if (unitName == null || unitName.isBlank()) return "config_unit must be a non-empty unit name";
+        String needle = unitName.trim();
+        for (int i = 0; i < factory.plans.size; i++) {
+            var unit = factory.plans.get(i).unit;
+            if (unit.name.equalsIgnoreCase(needle)) {
+                if (state.rules.isBanned(unit)) return "config_unit banned: " + unit.name;
+                plan.config = Integer.valueOf(i);
+                return null;
+            }
+        }
+        return "unsupported unit " + needle + " for " + factory.name;
+    }
+
     static String apply(BuildPlan plan, JsonValue args) {
         JsonValue target = args.get("bridge_to");
         JsonValue item = args.get("config_item");
-        if (target != null && item != null) return "bridge_to and config_item are mutually exclusive";
+        JsonValue unit = args.get("config_unit");
+        int count = (target != null ? 1 : 0) + (item != null ? 1 : 0) + (unit != null ? 1 : 0);
+        if (count > 1) return "bridge_to, config_item and config_unit are mutually exclusive";
         if (item != null) {
             if (!plan.block.configurations.containsKey(Item.class)) return plan.block.name + " does not support config_item";
             if (!item.isString() || item.asString().isBlank()) return "config_item must be a non-empty item name";
             String name = item.asString().trim();
             Item selected = content.items().find(i -> i.name.equalsIgnoreCase(name));
             return applyItem(plan, selected);
+        }
+        if (unit != null) {
+            if (!(plan.block instanceof UnitFactory)) return plan.block.name + " does not support config_unit";
+            if (!unit.isString() || unit.asString().isBlank()) return "config_unit must be a non-empty unit name";
+            return applyUnit(plan, unit.asString());
         }
         if (target != null) {
             if (!(plan.block instanceof ItemBridge)) return plan.block.name + " does not support bridge_to";

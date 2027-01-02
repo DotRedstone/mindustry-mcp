@@ -2,6 +2,7 @@ package mcp;
 
 import mcp.blueprint.BlueprintTools;
 import mcp.combat.CombatTools;
+import mcp.construction.BlockConfigTools;
 import mcp.construction.BuildTools;
 import mcp.construction.ConstructionTask;
 import mcp.construction.RepairPlanner;
@@ -238,11 +239,21 @@ final class ToolCatalog {
              "plans":{"type":"array","maxItems":1024,"items":
             """ + PLAN_ITEM + "}," + BUILD_FLAGS + "}");
         tools.add("queue_build", BuildTools::queueBuild,
-            "Validate and queue one plan. Specify either bridge_to (absolute tile) or config_item when applicable.",
+            "Validate and queue one plan. Specify at most one of bridge_to (absolute tile), config_item or config_unit when applicable.",
             SINGLE_PROPS, "x", "y", "block");
         tools.add("batch_build", BuildTools::batchBuild,
-            "Append to the current unit only. Check unit_id, queue_before, queue_after and queued. Use execute_plan for recoverable construction. Keep inputs off the factory until the final inward step. allow_merge cannot override feedback or mixed outputs. Each plan accepts either bridge_to or config_item.",
+            "Append to the current unit only. Check unit_id, queue_before, queue_after and queued. Use execute_plan for recoverable construction. Keep inputs off the factory until the final inward step. allow_merge cannot override feedback or mixed outputs. Each plan accepts at most one of bridge_to, config_item or config_unit.",
             BATCH_PROPS, "plans");
+        tools.add("configure_block", BlockConfigTools::configure,
+            "Inspect or configure a completed friendly building via Call.tileConfig. Supports set_item, set_liquid, set_unit, set_unit_command, power_link, power_unlink, bridge_link, set_switch and clear. Use dry_run=true to preview.",
+            """
+            {"action":{"type":"string","enum":["inspect","set_item","set_liquid","set_unit","set_unit_command","power_link","power_unlink","bridge_link","set_switch","clear"],"default":"inspect"},
+             "x":{"type":"integer"},"y":{"type":"integer"},
+             "item":{"type":"string"},"liquid":{"type":"string"},
+             "unit":{"type":"string"},"command":{"type":"string"},
+             "target_x":{"type":"integer"},"target_y":{"type":"integer"},
+             "enabled":{"type":"boolean"},"dry_run":{"type":"boolean","default":false}}
+            """, "x", "y");
         tools.add("validate_plan", ConstructionTask::validate,
             "Check placement, costs, producer side dumps and first construction batch without queuing. Skips matching buildings.", TASK_PROPS, "plans");
         tools.add("execute_plan", ConstructionTask::execute,
@@ -275,7 +286,7 @@ final class ToolCatalog {
         "x":{"type":"integer"},"y":{"type":"integer"},"block":{"type":"string"},
         "rotation":{"type":"integer","minimum":0,"maximum":3},"rot":{"type":"integer","minimum":0,"maximum":3},
         "bridge_to":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},
-        "config_item":{"type":"string"}
+        "config_item":{"type":"string"},"config_unit":{"type":"string"}
         """;
     private static final String PLAN_ITEM = "{\"type\":\"object\",\"required\":[\"x\",\"y\",\"block\"],\"properties\":{" + PLAN_FIELDS + "}}";
     private static final String FLOW_FIELDS = "\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},"

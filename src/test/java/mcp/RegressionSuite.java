@@ -9,6 +9,7 @@ import mcp.combat.CombatTacticsTest;
 import mcp.combat.NavalContactTest;
 import mcp.combat.WaveForecastTest;
 import mcp.construction.BuildConfigTest;
+import mcp.construction.ConfigureBlockTest;
 import mcp.construction.ConstructionResumeTest;
 import mcp.construction.ConstructionTaskTest;
 import mcp.construction.RepairPlannerTest;
@@ -118,6 +119,7 @@ public final class RegressionSuite implements ApplicationListener {
             new Entry("CapacityAnalysisTest", CapacityAnalysisTest::run),
             new Entry("GeneratorAuditTest", GeneratorAuditTest::run),
             new Entry("BuildConfigTest", BuildConfigTest::run),
+            new Entry("ConfigureBlockTest", ConfigureBlockTest::run),
             new Entry("BridgeRouteTest", BridgeRouteTest::run),
             new Entry("FlowAnalysisTest", FlowAnalysisTest::run),
             new Entry("BeltIsolationTest", BeltIsolationTest::run),

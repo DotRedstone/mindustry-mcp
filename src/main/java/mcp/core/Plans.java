@@ -7,6 +7,7 @@ import mindustry.entities.units.BuildPlan;
 import mindustry.gen.Unit;
 import mindustry.type.Item;
 import mindustry.world.Tile;
+import mindustry.world.blocks.units.UnitFactory;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -42,6 +43,9 @@ public final class Plans {
             obj.put("config_item", item.name);
         } else if (plan.config instanceof Point2 offset) {
             obj.put("bridge_to", Jval.newArray().add(plan.x + offset.x).add(plan.y + offset.y));
+        } else if (plan.config instanceof Integer idx && plan.block instanceof UnitFactory factory
+            && idx >= 0 && idx < factory.plans.size) {
+            obj.put("config_unit", factory.plans.get(idx).unit.name);
         }
         return obj;
     }

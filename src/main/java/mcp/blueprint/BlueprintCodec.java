@@ -9,10 +9,12 @@ import mindustry.game.Schematic.Stile;
 import mindustry.game.Schematics;
 import mindustry.type.Item;
 import mindustry.type.ItemStack;
+import mindustry.type.UnitType;
 import mindustry.world.Block;
 import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.logic.MessageBlock;
 import mindustry.world.blocks.power.PowerNode;
+import mindustry.world.blocks.units.UnitFactory;
 import mindustry.world.meta.BuildVisibility;
 
 import java.util.*;
@@ -147,6 +149,19 @@ public final class BlueprintCodec {
                 }
             } else if (rt.config instanceof Point2[] && rt.block instanceof PowerNode) {
                 cfg = null;
+            } else if (rt.block instanceof UnitFactory uf) {
+                if (rt.config instanceof Integer idx && idx >= 0 && idx < uf.plans.size) {
+                    cfg = idx;
+                } else if (rt.config instanceof UnitType ut) {
+                    for (int i = 0; i < uf.plans.size; i++) {
+                        if (uf.plans.get(i).unit == ut) {
+                            cfg = Integer.valueOf(i);
+                            break;
+                        }
+                    }
+                } else if (rt.config != null && custom) {
+                    strippedConfigs++;
+                }
             } else if (rt.config != null && custom) {
                 strippedConfigs++;
             }

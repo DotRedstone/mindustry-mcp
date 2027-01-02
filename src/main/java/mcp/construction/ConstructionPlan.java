@@ -14,6 +14,7 @@ import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
+import mindustry.world.blocks.units.UnitFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -116,6 +117,8 @@ final class ConstructionPlan {
     // 配置只读。桥的建造参数为相对偏移，落成后的 link 为绝对格坐标。
     private String configurationIssue() {
         if (goal.config instanceof Item item && tile.build.config() != item) return "config_item mismatch";
+        if (goal.config instanceof Integer idx && goal.block instanceof UnitFactory
+            && !Integer.valueOf(idx).equals(tile.build.config())) return "config_unit mismatch";
         if (receiver != null) {
             if (!(tile.build instanceof ItemBridgeBuild bridge) || bridge.link != receiver.pos()) return "bridge_to mismatch";
             if (!receiverReady() || !((ItemBridge)goal.block).linkValid(tile, receiver)) return "invalid bridge_to receiver";
@@ -168,6 +171,14 @@ final class ConstructionPlan {
             Item actual = placed() && tile.build.config() instanceof Item value ? value : null;
             out.put("config_item", item.name);
             Plans.putNullable(out, "actual_config_item", actual == null ? null : actual.name);
+        } else if (goal.config instanceof Integer idx && goal.block instanceof UnitFactory uf
+            && idx >= 0 && idx < uf.plans.size) {
+            out.put("config_unit", uf.plans.get(idx).unit.name);
+            String actualUnit = null;
+            if (placed() && tile.build.config() instanceof Integer aIdx && aIdx >= 0 && aIdx < uf.plans.size) {
+                actualUnit = uf.plans.get(aIdx).unit.name;
+            }
+            Plans.putNullable(out, "actual_config_unit", actualUnit);
         } else if (receiver != null) {
             int link = placed() && tile.build instanceof ItemBridgeBuild bridge ? bridge.link : -1;
             out.put("bridge_to", Jval.newArray().add(receiver.x).add(receiver.y));

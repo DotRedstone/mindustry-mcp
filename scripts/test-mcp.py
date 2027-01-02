@@ -70,7 +70,13 @@ def verify(port, token):
         schema = schemas[name]
         check(schema["required"] == ["plans"], name)
         fields = schema["properties"]["plans"]["items"]["properties"]
-        check({"bridge_to", "config_item"} <= fields.keys(), name)
+        check({"bridge_to", "config_item", "config_unit"} <= fields.keys(), name)
+    cfg_schema = schemas["configure_block"]
+    check(set(cfg_schema["required"]) == {"x", "y"}, cfg_schema)
+    check({"inspect", "set_item", "set_liquid", "set_unit", "set_unit_command",
+           "power_link", "power_unlink", "bridge_link", "set_switch", "clear"}
+          <= set(cfg_schema["properties"]["action"]["enum"]), cfg_schema)
+    check(call("configure_block", {"x": 1, "y": 1})["ok"] is False, "configure_block requires game")
     check("allow_bridges" in schemas["route_conveyor"]["properties"], "allow_bridges")
     for name in ("set_guard", "set_patrol", "set_auto_target", "set_auto_retreat", "set_auto_mine"):
         check(schemas[name]["required"] == ["enabled"], name)
@@ -105,6 +111,8 @@ def verify(port, token):
         check(prop["minimum"] == 1 and prop["maximum"] == maximum and prop["default"] == default, prop)
     check(not call("audit_power", {})["ok"], "power audit without game")
     check(status["power"] == {"grids": 0, "produced_per_sec": 0, "needed_per_sec": 0}, status["power"])
+    check(status["power_alert"] == {"deficit_grids": 0, "unpowered_loads": 0, "critical_affected": 0}, status["power_alert"])
+    check(status["construction_task"]["state"] == "idle" and status["construction_task"]["task_id"] is None, status["construction_task"])
     blueprint = schemas["blueprint"]
     bp_props = blueprint["properties"]
     check(not blueprint.get("required") and bp_props["action"]["enum"] == ["list", "preview", "find_site"], blueprint)
