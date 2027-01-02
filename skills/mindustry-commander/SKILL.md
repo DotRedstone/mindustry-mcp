@@ -45,6 +45,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 ## 验收到前线用电端和整条防空线
 
 - 支持 `audit_power` 时，先查 `networks[].affected_loads`，优先恢复正在请求供电的关键负载。结合 `audit_production` 的 `missing_inputs` 核对蒸汽机燃料和水。修复电杆时参考 `plan_repairs.power_nodes` 的旧端点，建成后仍须查实际通路。
+- 常规加工与水冷钻头的液体管线优先用 `route_conduit`（默认 `dry_run: true`，跨传送带开 `allow_bridges: true`）直接对接 `blueprint` 的液体端口。前线拉电给关键防区可传 `plan_power_link` 的 `redundant: true` 规划双链路绕开单点故障，多座孤立炮台用 `targets` 合并中继。波间用 `plan_repairs` 时一并查看 `hazards`（受损关键建筑、失电/空弹炮塔和低效发电机）。
 - 从在线电源向前线分段拉电。用 `plan_power_link` 从电源或已通网节点 `from_x,from_y` 查到炮台 `x,y`。同网欠电先补发电和燃料。断线时用有弹的独立炮兜底，查 `gap`、`steps` 后再补接。遇到 `manual_link` 先核实连接并用 `configure_block`（`power_link`/`power_unlink`）执行手连，避免反复切换。新建兵厂时可在计划中填 `config_unit` 或建成后用 `configure_block`（`set_unit`/`set_unit_command`）设定产线。每段完工及波后重查 `connected`、`target.delivery` 和炮台 `ready`、`reason`、`power_pct`，交火负载下再查一次。无法验证连通时标记待查，全图余电不能证明前线通电。
 - 用 `plan_air_defense` 的 `action: "audit"` 检查截线两端 `from_x,from_y,to_x,to_y` 之间的缺口。用 `inner_x,inner_y,inner_radius` 圈定后方，另用 `inner_points` 指定关键电杆。用 `action: "plan"` 补炮，装铅后同参数复查 `current.continuous` 和 `current.inner_uncovered`。采样点全覆盖仍可能有格间空隙。
 - 沿空军入侵方向横向铺一条射程相互重叠的防空线，跨过水面、山脊和陆地，查两端绕入、接缝和最小射程盲区。空军会跨山，按地图边缘、角落及实测航向核实入口。向内再给发电设施、工厂、关键中继和核心分散补防空。只算已能对空开火的炮，优先恢复缺弹或断电点。岸防的 `current.air` 只采样水面上空，不能据此判定整条线连续。

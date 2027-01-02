@@ -57,9 +57,9 @@
 
 **目标**：解放水冷钻头、冷冻液、塑料、石油发电与炮塔水冷的铺管和拉电轮次。
 
-- [ ] 新增液体管网路由（`route_conduit` 或扩展路由能力），支持 `conduit` / `pulse-conduit` / `liquid-junction` / `bridge-conduit` 自动寻路、异种液体（水/油/冷冻液/矿渣）隔离，并直接对接 `blueprint` 的 `kind: "liquid"` 端口。
-- [ ] 增强 `PowerLink` / `RelayRoute` 支持多目标冗余双链路供电规划，减少单节点被毁导致防线和维修器同时瘫痪的风险。
-- [ ] 增强战损综合体检输出（汇总关键残血未毁建筑、失电/空弹炮塔与断煤电厂），方便波间一次定位全部隐患。
+- [x] 新增液体管网路由（`route_conduit` 或扩展路由能力），支持 `conduit` / `pulse-conduit` / `liquid-junction` / `bridge-conduit` 自动寻路、异种液体（水/油/冷冻液/矿渣）隔离，并直接对接 `blueprint` 的 `kind: "liquid"` 端口。
+- [x] 增强 `PowerLink` / `RelayRoute` 支持多目标冗余双链路供电规划，减少单节点被毁导致防线和维修器同时瘫痪的风险。
+- [x] 增强战损综合体检输出（汇总关键残血未毁建筑、失电/空弹炮塔与断煤电厂），方便波间一次定位全部隐患。
 
 **验收标准**：
 - `./scripts/test.sh` 全量通过（含液体混管拦截、跨带架液桥、`cryofluid_3`/`plastanium_3` 接管仿真与多目标供电用例）。

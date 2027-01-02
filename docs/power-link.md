@@ -49,6 +49,15 @@
 
 `dry_run` 恒为 true，`queued` 恒为 0。`validation` 为现有批量建造预检，`batch_ready` 只表示当前蓝图、施工单位和库存满足预检。蓝图仅包含 `power-node`，不含电网配置。逐段检查 `verify_after_build` 的自动连接；仅靠远端大节点射程覆盖的段标为 `manual_link`。自动选点、其他电网占用连接槽和施工顺序都可能改变实际连线。完工后用原参数复查 `connected`、末端 `delivery`、`enabled` 和带载供需，另查炮台射程、弹药或冷却条件。
 
+## 冗余双链路与多目标
+
+`plan_power_link` 可选传入两个扩展字段（省略时保持原行为）：
+
+- `redundant: true`：
+  - 未连通时先规划主中继路径，再排除主路径及其邻格（无解时退化为仅排除主路径本身）规划点不相交备份路径，合并输出 `plans`、`primary_nodes`、`backup_nodes`、`backup_found` 和 `redundant_ok`。
+  - 已连通时对连通分量做割点检测，输出 `single_points_of_failure`；发现单点故障时尝试规划绕过首个割点的冗余旁路（`repair: "build_redundant_bypass"` 或 `"manual_link"`）。
+- `targets: [{x, y}, ...]`（1–8 项）：与主终点合并去重后依次规划，复用已规划节点避免重复占位，返回 `target_results` 与合并预检结果。
+
 ## 范围和限制
 
 按原版激光圆与建筑占地判距。两侧先尝试直接连接，否则用 A* 按新增节点数搜索。规划跳过满载节点，避开两向绝缘射线、不可见格、已占地、当前单位队列预留和出生冲击区（另留一格），用 `Build.validPlace` 校验。不会拆旧线、调度其他单位或锁定其他玩家的计划。

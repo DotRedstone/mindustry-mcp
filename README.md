@@ -81,7 +81,7 @@ ln -s "$PWD/skills/mindustry-commander" "$skill_dir/"
 
 ## 模块与工具
 
-[模块导航](docs/architecture.md)按职责列出 47 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，十一个业务包分别处理地图、采矿、物流、生产、施工、电力、蓝图、军团、防御、战斗和机体调度。
+[模块导航](docs/architecture.md)按职责列出 48 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，十一个业务包分别处理地图、采矿、物流、生产、施工、电力、蓝图、军团、防御、战斗和机体调度。
 
 `get_status` 单独返回 `game_over`、`result`、`winner_team` 和己方有效 `core_count`。未进入对局时核心数为 `null`，结果为 `unknown`。局中未结算为 `ongoing`，暂停或零核心不能单独判负。收到终局标志但尚无胜方包时结果仍为 `unknown`，有胜方后按当前队伍显示 `victory` 或 `defeat`。
 
@@ -140,6 +140,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 
 ### 手工建造
 
+- `route_conduit` 为水、油、冷冻液等规划隔离导管路线，默认 `dry_run: true`，支持 `liquid-junction` 交叉和一对 `bridge-conduit` 液桥，见[液体管网路由](docs/conduit-routing.md)。
 - `route_conveyor` 的起点是空取料格或已有己方传送带。已有起点保留原朝向。向核心或工厂供料时，终点应指定建筑占地内的坐标。空终点沿到达方向出料，不自动向核心转向。
 - `dry_run: true` 只预览，返回的 `plans` 按起点至终点排列。默认允许在一至两条直线上放交叉器，`allow_junctions: false` 禁止替换旧带。无法避开侧向来料时可能无解。
 - `route_conveyor` 可用 `allow_bridges: true` 启用[自动架桥](docs/bridge-routing.md)，限一对新桥。要保留所有旧带，同时关闭 `allow_junctions`。
