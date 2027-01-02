@@ -21,7 +21,7 @@ import static mindustry.Vars.*;
 
 /** 用两个已核实连通的分量作为起终点，不靠推测的旧线跨越断口。 */
 final class RelayRoute {
-    private static final int MAX_PORTS = 128, MAX_EXPANDED = 8192, MAX_SITES = 32768;
+    private static final int MAX_PORTS = 256, MAX_EXPANDED = 16384, MAX_SITES = 32768;
     private final PowerNode relay = (PowerNode)Blocks.powerNode;
     private final Circle circle = new Circle();
     private final Rect rect = new Rect();
@@ -225,7 +225,11 @@ final class RelayRoute {
                     if (!auto && (range == 0 || !Intersector.overlaps(
                         circle.set(b.x, b.y, range * tilesize), t.getHitbox(rect)))) continue;
                     Building prior = sites.get(t);
-                    if (prior != null && (!auto || reaches(t, prior))) continue;
+                    if (prior != null) {
+                        boolean priorAuto = reaches(t, prior);
+                        if (priorAuto && !auto) continue;
+                        if (auto == priorAuto && endpointPenalty(t, b.tile) >= endpointPenalty(t, prior.tile)) continue;
+                    }
                     if (!blocked(t, b.tile)) sites.put(t, b);
                 }
             }
@@ -233,7 +237,7 @@ final class RelayRoute {
         return sites;
     }
 
-    private record Hop(Tile tile, Hop previous, int count, int estimate, int bendPenalty, int axis, float tie) {}
+    private record Hop(Tile tile, Hop previous, int cost, int estimate, int turns, int axis, float tie) {}
 
     private static int stepAxis(Tile from, Tile to) {
         int dx = Math.abs(to.x - from.x), dy = Math.abs(to.y - from.y);
@@ -241,37 +245,60 @@ final class RelayRoute {
         return dy == 0 ? 1 : dx == 0 ? 2 : 3;
     }
 
-    private static int stepPenalty(Tile from, Tile to, int prevAxis) {
-        int dx = Math.abs(to.x - from.x), dy = Math.abs(to.y - from.y);
-        int diag = Math.min(dx, dy) * 10;
-        int curAxis = stepAxis(from, to);
-        int turn = (prevAxis == 1 && curAxis == 2) || (prevAxis == 2 && curAxis == 1) ? 15 : 0;
-        return diag + turn;
+    // 首跳与末跳只施加轻度斜角惩罚，避免单节点跨障/贴端用例多塞无用中继。
+    private static int endpointPenalty(Tile a, Tile b) {
+        int dx = Math.abs(b.x - a.x), dy = Math.abs(b.y - a.y);
+        return Math.min(40, Math.min(dx, dy) * 8);
     }
 
-    // 到终点候选包围盒的欧氏距离给出剩余跳数下界。半格对角线计入命中框。
+    // 中继间跳跃强偏好满 6 格等距正交主干与单次 90° L 弯，斜跳仅在正交受阻时退化使用。
+    private static int relayStepCost(Tile from, Tile to, int prevAxis) {
+        int dx = Math.abs(to.x - from.x), dy = Math.abs(to.y - from.y);
+        int curAxis = stepAxis(from, to);
+        if (dx == 0 || dy == 0) {
+            int len = dx + dy;
+            int base = 100 + Math.max(0, 6 - len);
+            boolean turned = (prevAxis == 1 && curAxis == 2) || (prevAxis == 2 && curAxis == 1);
+            return base + (turned ? 25 : 0);
+        }
+        return 100 + 80 + 30 * Math.min(dx, dy);
+    }
+
+    // 以目标包围盒的 L1 下界除以最大正交跨度 6 构造可采纳启发值（所有跳跃单位 L1 代价均 >= 100/6）。
     private Hop hop(Tile t, Hop previous, Tile origin, Building goalTarget, Building target) {
-        int count = previous == null ? 1 : previous.count + 1;
-        Tile from = previous == null ? origin : previous.tile;
-        int prevAxis = previous == null ? 0 : previous.axis;
-        int curAxis = stepAxis(from, t);
-        int bend = (previous == null ? 0 : previous.bendPenalty) + stepPenalty(from, t, prevAxis);
-        if (goalTarget != null) bend += stepPenalty(t, goalTarget.tile, curAxis);
+        int curAxis, cost, turns;
+        if (previous == null) {
+            curAxis = stepAxis(origin, t);
+            cost = 100 + endpointPenalty(origin, t);
+            turns = 0;
+        } else {
+            curAxis = stepAxis(previous.tile, t);
+            cost = previous.cost + relayStepCost(previous.tile, t, previous.axis);
+            boolean turned = (previous.axis == 1 && curAxis == 2) || (previous.axis == 2 && curAxis == 1);
+            turns = previous.turns + (turned ? 1 : 0);
+        }
+        if (goalTarget != null) cost += endpointPenalty(t, goalTarget.tile);
         int dx = Math.max(0, Math.max(minX - t.x, t.x - maxX));
         int dy = Math.max(0, Math.max(minY - t.y, t.y - maxY));
-        int extra = (int)Math.ceil(Math.hypot(dx, dy) / (relay.laserRange + Math.sqrt(0.5)));
-        return new Hop(t, previous, count, count + extra, bend, curAxis, target.dst2(t));
+        int l1 = dx + dy;
+        int heuristic = ((l1 + 5) / 6) * 100;
+        return new Hop(t, previous, cost, cost + heuristic, turns, curAxis, target.dst2(t));
+    }
+
+    private static long stateKey(Tile t, int axis) {
+        return (((long) t.pos() & 0xFFFFFFFFL) << 2) | (axis & 3);
     }
 
     private void search(Map<Tile, Tile> seedOrigin, Map<Tile, Boolean> seedManual, Map<Tile, Building> goals, Building target) {
         var open = new PriorityQueue<>(Comparator.comparingInt(Hop::estimate)
-            .thenComparingInt(Hop::bendPenalty)
+            .thenComparingInt(Hop::turns)
+            .thenComparingInt(h -> -h.cost)
             .thenComparingDouble(Hop::tie)
             .thenComparingInt(h -> h.tile.pos()));
-        Map<Tile, Hop> best = new HashMap<>();
+        Map<Long, Hop> best = new HashMap<>();
         for (Tile t : seedOrigin.keySet()) {
             Hop first = hop(t, null, seedOrigin.get(t), goals.get(t), target);
-            best.put(t, first);
+            best.put(stateKey(t, first.axis), first);
             open.add(first);
         }
         int radius = (int)Math.ceil(relay.laserRange);
@@ -279,7 +306,7 @@ final class RelayRoute {
         while (!open.isEmpty()) {
             Hop h = open.remove();
             Tile t = h.tile;
-            if (best.get(t) != h) continue;
+            if (best.get(stateKey(t, h.axis)) != h) continue;
             if (goals.containsKey(t)) {
                 describe(h, seedOrigin, seedManual, goals.get(t));
                 return;
@@ -293,11 +320,12 @@ final class RelayRoute {
                     Tile next = world.tile(x, y);
                     if (next == null || !relay.overlaps(t, next)
                         || !buildable.computeIfAbsent(next, this::available) || blocked(t, next)) continue;
-                    Hop old = best.get(next);
-                    if (old != null && old.count < h.count + 1) continue;
                     Hop updated = hop(next, h, null, goals.get(next), target);
-                    if (old == null || old.count > updated.count || updated.bendPenalty < old.bendPenalty) {
-                        best.put(next, updated);
+                    long key = stateKey(next, updated.axis);
+                    Hop old = best.get(key);
+                    if (old == null || updated.cost < old.cost
+                        || (updated.cost == old.cost && updated.turns < old.turns)) {
+                        best.put(key, updated);
                         open.add(updated);
                     }
                 }

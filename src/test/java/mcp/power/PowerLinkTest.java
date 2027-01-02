@@ -334,6 +334,31 @@ public final class PowerLinkTest {
         }
     }
 
+    private static void orthogonalLSpine() {
+        RegressionSuite.reset();
+        place(Blocks.coreShard, 2, 26);
+        for (var req : Blocks.powerNode.requirements) player.bestCore().items.set(req.item, 200);
+        var source = place(Blocks.powerSource, 2, 2);
+        var gun = place(Blocks.lancer, 26, 20);
+        var q = preview("{from_x:2,from_y:2,x:26,y:20}");
+        check(q.getBoolean("ok") && q.getBoolean("batch_ready"), q);
+        var plans = q.get("plans");
+        check(plans.size >= 4, "expected multi-hop L spine: " + q);
+        int turns = 0, prevAxis = 0;
+        for (int i = 1; i < plans.size; i++) {
+            int dx = Math.abs(plans.get(i).getInt("x") - plans.get(i - 1).getInt("x"));
+            int dy = Math.abs(plans.get(i).getInt("y") - plans.get(i - 1).getInt("y"));
+            check(dx == 0 || dy == 0, "diagonal relay edge in L spine: " + q);
+            int axis = dy == 0 ? 1 : 2;
+            if (prevAxis != 0 && axis != prevAxis) turns++;
+            prevAxis = axis;
+        }
+        check(turns <= 2, "too many bends in L spine: turns=" + turns + " " + q);
+        construct(q);
+        source.power.graph.update();
+        check(plan(source, gun).getBoolean("connected") && gun.power.status == 1, q);
+    }
+
     private static void autoSource() {
         RegressionSuite.reset();
         place(Blocks.coreShard, 2, 26);
@@ -359,6 +384,7 @@ public final class PowerLinkTest {
             corner();
             longSpan();
             straightAlignment();
+            orthogonalLSpine();
             autoSource();
             supply();
             obstacles();
