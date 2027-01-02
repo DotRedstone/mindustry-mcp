@@ -34,7 +34,11 @@ final class BlueprintFuelSupply {
     private static final int MAX_BRIDGES = 2;
 
     record Result(boolean supplied, boolean allowMerge, String reason, int drills, String drillBlock,
-                  List<BuildPlan> extraPlans) {}
+                  double coalRate, double targetRate, List<BuildPlan> extraPlans) {
+        boolean fullFuel() {
+            return supplied && coalRate + 1e-6 >= targetRate * 0.94;
+        }
+    }
 
     private record Step(Tile tile, Step prev, int dir, int cost, int length, int turns, int bridgesUsed,
                         Tile bridgeSender, Tile bridgeReceiver, int bridgeDir, int junctions) {}
@@ -84,8 +88,9 @@ final class BlueprintFuelSupply {
         if (candidates.isEmpty()) return fail("no_safe_coal_ore_nearby");
 
         int tried = 0;
+        Result bestPartial = null;
         for (Tile dAnchor : candidates) {
-            if (++tried > 12) break;
+            if (++tried > 16) break;
             Set<Tile> drillFoot = footprintSet(drill, dAnchor.x, dAnchor.y);
             if (!drillClear(drillFoot, bpSet, reserved, Set.of())) continue;
 
@@ -95,14 +100,14 @@ final class BlueprintFuelSupply {
             List<BuildPlan> route = routeToPort(starts, portTile, coalPort.dir(), drillFoot, bpSet, reserved);
             if (route == null) continue;
 
+            double coalRate = DrillOre.count(drill, dAnchor, Items.coal) * perTile;
             List<BuildPlan> extras = new ArrayList<>();
             extras.add(new BuildPlan(dAnchor.x, dAnchor.y, 0, drill));
             extras.addAll(route);
-            Result best = validateCombined(bpPlans, extras, 1, drill.name);
+            Result best = validateCombined(bpPlans, extras, 1, drill.name, coalRate, targetRate);
             if (best == null) continue;
 
             int drillCount = 1;
-            double coalRate = DrillOre.count(drill, dAnchor, Items.coal) * perTile;
             Map<Tile, Integer> coalBelts = new LinkedHashMap<>();
             Set<Tile> used = new LinkedHashSet<>(drillFoot);
             for (BuildPlan bp : route) {
@@ -121,13 +126,14 @@ final class BlueprintFuelSupply {
                     List<BuildPlan> trial = new ArrayList<>(extras.size() + 1);
                     trial.addAll(extras);
                     trial.add(new BuildPlan(d2.x, d2.y, 0, drill));
-                    Result ok = validateCombined(bpPlans, trial, drillCount + 1, drill.name);
+                    double nextRate = coalRate + DrillOre.count(drill, d2, Items.coal) * perTile;
+                    Result ok = validateCombined(bpPlans, trial, drillCount + 1, drill.name, nextRate, targetRate);
                     if (ok != null) {
                         extras = trial;
                         best = ok;
                         used.addAll(foot2);
                         drillCount++;
-                        coalRate += DrillOre.count(drill, d2, Items.coal) * perTile;
+                        coalRate = nextRate;
                         added = true;
                         break;
                     }
@@ -137,13 +143,14 @@ final class BlueprintFuelSupply {
                 for (Tile d2 : more) {
                     Set<Tile> foot2 = footprintSet(drill, d2.x, d2.y);
                     if (!drillClear(foot2, bpSet, reserved, used)) continue;
-                    List<BuildPlan> tap = findCoalTap(foot2, coalBelts, used, bpSet, reserved, 10);
+                    List<BuildPlan> tap = findCoalTap(foot2, coalBelts, used, bpSet, reserved, 16);
                     if (tap == null) continue;
                     List<BuildPlan> trial = new ArrayList<>(extras.size() + 1 + tap.size());
                     trial.addAll(extras);
                     trial.add(new BuildPlan(d2.x, d2.y, 0, drill));
                     trial.addAll(tap);
-                    Result ok = validateCombined(bpPlans, trial, drillCount + 1, drill.name);
+                    double nextRate = coalRate + DrillOre.count(drill, d2, Items.coal) * perTile;
+                    Result ok = validateCombined(bpPlans, trial, drillCount + 1, drill.name, nextRate, targetRate);
                     if (ok != null) {
                         extras = trial;
                         best = ok;
@@ -153,16 +160,17 @@ final class BlueprintFuelSupply {
                             coalBelts.put(bp.tile(), bp.rotation);
                         }
                         drillCount++;
-                        coalRate += DrillOre.count(drill, d2, Items.coal) * perTile;
+                        coalRate = nextRate;
                         added = true;
                         break;
                     }
                 }
                 if (!added) break;
             }
-            return best;
+            if (best.fullFuel()) return best;
+            if (bestPartial == null || best.coalRate() > bestPartial.coalRate()) bestPartial = best;
         }
-        return fail("no_isolated_coal_route_to_port");
+        return bestPartial != null ? bestPartial : fail("no_isolated_coal_route_to_port");
     }
 
     private record TapStep(Tile tile, TapStep prev, int dir, int len) {}
@@ -233,10 +241,11 @@ final class BlueprintFuelSupply {
     }
 
     private static Result fail(String reason) {
-        return new Result(false, false, reason, 0, null, List.of());
+        return new Result(false, false, reason, 0, null, 0.0, 0.0, List.of());
     }
 
-    private static Result validateCombined(List<BuildPlan> bpPlans, List<BuildPlan> extras, int drills, String drillName) {
+    private static Result validateCombined(List<BuildPlan> bpPlans, List<BuildPlan> extras, int drills, String drillName,
+                                           double coalRate, double targetRate) {
         List<BuildPlan> combined = new ArrayList<>(bpPlans.size() + extras.size());
         combined.addAll(bpPlans);
         combined.addAll(extras);
@@ -253,7 +262,7 @@ final class BlueprintFuelSupply {
             Jval check = ConstructionTask.validatePlans(combined, allowMerge);
             if (!check.getBool("ok", false)) return null;
         }
-        return new Result(true, allowMerge, null, drills, drillName, extras);
+        return new Result(true, allowMerge, null, drills, drillName, coalRate, targetRate, extras);
     }
 
     private static List<Tile> findCoalDrillSites(

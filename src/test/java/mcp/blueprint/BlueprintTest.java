@@ -38,6 +38,7 @@ public final class BlueprintTest {
         testCustomBase64AndSafety();
         testFindSiteCoastAndObstacles();
         testSteamCoalAutoSupply();
+        testSteamCoalPrefersFullFuelSite();
         testSimulations();
         System.out.println("BlueprintTest OK");
     }
@@ -268,6 +269,7 @@ public final class BlueprintTest {
         Jval site = call("{\"action\":\"find_site\",\"id\":\"steam_coal_2\"}");
         check(site.getBool("ok", false) && site.getBool("auto_selected_site", false)
             && site.getBool("coal_supplied", false) && site.getInt("coal_drills", 0) >= 2
+            && site.getBool("coal_full_supply", false)
             && site.getBool("batch_ready", false) && site.getInt("dry_pumps", -1) == 0,
             "steam_coal_2 auto-supply failed: " + site);
         placePreview(site);
@@ -280,6 +282,34 @@ public final class BlueprintTest {
             }
         }
         check(gens == 2 && full == 2, "steam_coal_2 auto-supplied generators full=" + full + "/" + gens);
+    }
+
+    private static void testSteamCoalPrefersFullFuelSite() {
+        setupCoastline();
+        // 近核只有 2x2 小煤块（单钻不足满供），稍远处有 6x6 大煤块（满供 2 台蒸汽机）。
+        world.tile(18, 20).setOverlay(Blocks.oreCoal);
+        world.tile(19, 20).setOverlay(Blocks.oreCoal);
+        world.tile(18, 21).setOverlay(Blocks.oreCoal);
+        world.tile(19, 21).setOverlay(Blocks.oreCoal);
+        world.tile(20, 20).setOverlay(Blocks.oreCoal);
+        world.tile(20, 21).setOverlay(Blocks.oreCoal);
+        for (int x = 32; x <= 37; x++) {
+            for (int y = 20; y <= 24; y++) world.tile(x, y).setOverlay(Blocks.oreCoal);
+        }
+        Jval site = call("{\"action\":\"find_site\",\"id\":\"steam_coal_2\"}");
+        check(site.getBool("ok", false) && site.getBool("coal_full_supply", false)
+            && site.getInt("coal_drills", 0) >= 3 && site.getFloat("coal_rate_per_sec", 0f) >= 1.34f,
+            "expected steam_coal_2 to tap distant coal for full fuel supply: " + site);
+        placePreview(site);
+        step(3600);
+        int gens = 0, full = 0;
+        for (var b : Groups.build) {
+            if (b instanceof PowerGenerator.GeneratorBuild gb && gb.block == Blocks.steamGenerator) {
+                gens++;
+                if (gb.productionEfficiency >= 0.99f) full++;
+            }
+        }
+        check(gens == 2 && full == 2, "preferred full-fuel steam_coal_2 full=" + full + "/" + gens);
     }
 
     private static void placePreview(Jval preview) {

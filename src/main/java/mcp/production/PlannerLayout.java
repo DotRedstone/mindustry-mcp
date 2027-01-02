@@ -37,7 +37,7 @@ final class PlannerLayout {
     static final int MAX_LENGTH = 380;
     private static final int JUNCTION_PENALTY = 24;
     private static final int BRIDGE_PENALTY = 64;
-    private static final int MAX_BRIDGES_PER_ROUTE = 2;
+    private static final int MAX_BRIDGES_PER_ROUTE = 4;
     record ExistingLink(int planMark, Drill.DrillBuild drill, Item item, double rate) {}
     private record ExistingMergeLink(int planMark, List<Tile> path, double rate) {}
     private record ExistingMergeTarget(Tile tile, int distToSink, List<Tile> downstream) {}
@@ -919,6 +919,7 @@ final class PlannerLayout {
                 for (int d = 0; d < 4; d++) offer(t.nearby(d), null, sink, targets, mergeAnchors, bestCost, open, 0, 0, -1, 0);
             }
         }
+        int maxLen = sink == destination ? MAX_LENGTH : 96;
         int visits = 0;
         while (!open.isEmpty() && visits++ < 24000) {
             if (--remaining < 0) throw new NoPlan("route search limit");
@@ -948,7 +949,7 @@ final class PlannerLayout {
                     if (other == null && !mergeMap.isEmpty()) {
                         ExistingMergeTarget mt = mergeMap.get(n);
                         if (mt != null && n.build != null && n.build.rotation != (d + 2) % 4
-                            && s.length + mt.distToSink <= MAX_LENGTH
+                            && s.length + mt.distToSink <= maxLen
                             && currentMergeHeadroom(mt) >= cargo.rate()) {
                             if (mergeEnd < 0) {
                                 mergeEnd = d;
@@ -988,7 +989,7 @@ final class PlannerLayout {
                 for (int crossDir = 0; crossDir < 4; crossDir++) {
                     if ((parallelMask & (1 << crossDir)) == 0) continue;
                     Tile c = s.tile.nearby(crossDir);
-                    for (int k = 1; k <= 2 && s.length + k <= MAX_LENGTH && isCrossableConveyor(c, crossDir); k++) {
+                    for (int k = 1; k <= 2 && s.length + k <= maxLen && isCrossableConveyor(c, crossDir); k++) {
                         Tile land = c.nearby(crossDir);
                         if (land == null) break;
                         BuildPlan landOcc = occupied.get(land);
@@ -1026,7 +1027,7 @@ final class PlannerLayout {
                     for (int span = 1; span <= maxRange; span++) {
                         recv = recv.nearby(d);
                         if (recv == null) break;
-                        if (span < 2 || s.length + span + 1 > MAX_LENGTH) continue;
+                        if (span < 2 || s.length + span + 1 > maxLen) continue;
                         if (!notInBridgeChain(s, sender, recv)) continue;
                         for (int sinkDir = 0; sinkDir < 4; sinkDir++) {
                             Tile st = recv.nearby(sinkDir);
@@ -1044,7 +1045,7 @@ final class PlannerLayout {
                     }
                 }
             }
-            if (s.length < MAX_LENGTH) {
+            if (s.length < maxLen) {
                 for (int d = 0; d < 4; d++) {
                     if (d == back || (parallelMask & (1 << d)) != 0) continue;
                     offer(s.tile.nearby(d), s, sink, targets, mergeAnchors, bestCost, open, 0, 0, d, parallelMask != 0 ? 2 : 0);
@@ -1069,7 +1070,8 @@ final class PlannerLayout {
         // 合流点与同矿余量旧带也可作为终点，不能只按到最终建筑的距离剪枝。
         for (BuildPlan b : targets) distance = Math.min(distance, Math.abs(t.x - b.x) + Math.abs(t.y - b.y));
         for (Tile mt : mergeAnchors) distance = Math.min(distance, Math.abs(t.x - mt.x) + Math.abs(t.y - mt.y));
-        if (length + distance - 1 > MAX_LENGTH || !conveyorValid.computeIfAbsent(
+        int maxLen = sink == destination ? MAX_LENGTH : 96;
+        if (length + distance - 1 > maxLen || !conveyorValid.computeIfAbsent(
             t, tile -> Build.validPlace(Blocks.conveyor, player.team(), tile.x, tile.y, 0))) return;
         int junctions = prev == null ? 0 : prev.junctions + crossings;
         int bridges = prev == null ? 0 : prev.bridges + (bridgeSpan > 0 ? 1 : 0);

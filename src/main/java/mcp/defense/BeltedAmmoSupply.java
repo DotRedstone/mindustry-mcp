@@ -296,9 +296,10 @@ final class BeltedAmmoSupply {
         List<Tile> candidates = findDrillSites(drill, Items.coal, inletTile, bx, by, fortressSet, reserved, Set.of());
         if (candidates.isEmpty()) return fail("no_safe_coal_ore_nearby");
 
-        // 优先尝试零煤带直贴石墨机（彻底杜绝 factory_feedback），最多试前 24 个煤钻位。
+        // 优先尝试零煤带直贴石墨机（彻底杜绝 factory_feedback），最多试前 24 个煤钻位，并优先选双煤钻满供解。
         int tried = 0;
         boolean sawInsufficient = false;
+        Result bestSingle = null;
         for (Tile dAnchor : candidates) {
             if (++tried > 24) break;
             Set<Tile> drillFoot = footprintSet(drill, dAnchor.x, dAnchor.y);
@@ -316,7 +317,7 @@ final class BeltedAmmoSupply {
                 Set<Tile> allDrills = new HashSet<>(drillFoot);
                 Set<Tile> pressAndDrill = new HashSet<>(drillFoot);
                 pressAndDrill.addAll(pressFoot);
-                for (int[] dOff : new int[][]{{2, 0}, {-2, 0}, {0, 2}, {0, -2}}) {
+                for (int[] dOff : new int[][]{{2, 0}, {-2, 0}, {0, 2}, {0, -2}, {2, 1}, {2, -1}, {-2, 1}, {-2, -1}, {1, 2}, {-1, 2}, {1, -2}, {-1, -2}}) {
                     int dx2 = px + dOff[0], dy2 = py + dOff[1];
                     Tile t2 = world.tile(dx2, dy2);
                     if (t2 == null || !canPlaceBlock(drill, dx2, dy2, fortressSet, reserved, pressAndDrill)) continue;
@@ -341,10 +342,15 @@ final class BeltedAmmoSupply {
                 extras.add(new BuildPlan(px, py, 0, press));
                 extras.addAll(route);
                 ValidationOutcome verified = validateCombined(fortressGoals, extras, d2Tile != null ? 2 : 1, 1);
-                if (verified.result() != null) return verified.result();
-                if (verified.insufficient()) sawInsufficient = true;
+                if (verified.result() != null) {
+                    if (d2Tile != null) return verified.result();
+                    if (bestSingle == null) bestSingle = verified.result();
+                } else if (verified.insufficient()) {
+                    sawInsufficient = true;
+                }
             }
         }
+        if (bestSingle != null) return bestSingle;
         return fail(sawInsufficient ? "insufficient_core_resources" : "no_valid_local_graphite_press_site");
     }
 

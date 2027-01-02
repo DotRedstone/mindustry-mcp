@@ -21,6 +21,33 @@ public final class ConstructionTask {
     private static final ArrayDeque<QueuedOrder> pendingQueue = new ArrayDeque<>();
     private static ConstructionTask current;
     private static long sequence;
+    private static boolean suppressTaskReservations;
+
+    static {
+        Plans.registerExtraReservations(ConstructionTask::appendTaskReservations);
+    }
+
+    private static void appendTaskReservations(Map<Tile, BuildPlan> out) {
+        if (suppressTaskReservations) return;
+        if (current != null && (current.running() || current.resumable()) && current.sameGame()) {
+            for (var p : current.plans) {
+                if (p.built()) continue;
+                markPlanFootprint(out, p.goal);
+            }
+        }
+        if (!pendingQueue.isEmpty() && (current == null || current.sameGame())) {
+            for (var order : pendingQueue) {
+                for (var goal : order.goals) markPlanFootprint(out, goal);
+            }
+        }
+    }
+
+    private static void markPlanFootprint(Map<Tile, BuildPlan> out, BuildPlan p) {
+        Tile t = p.tile();
+        if (t == null) return;
+        if (p.breaking && t.build != null) t = t.build.tile;
+        t.getLinkedTilesAs(p.breaking ? t.block() : p.block, part -> out.putIfAbsent(part, p));
+    }
 
     private final Unit owner = player.unit();
     private final int ownerId = owner.id;
@@ -197,7 +224,13 @@ public final class ConstructionTask {
         if (player.bestCore() == null && !state.rules.infiniteResources && !current.team.rules().infiniteResources) {
             return error("requires a core to resume construction");
         }
-        return Plans.toJson(start(new ConstructionTask(current), false));
+        boolean prev = suppressTaskReservations;
+        suppressTaskReservations = true;
+        try {
+            return Plans.toJson(start(new ConstructionTask(current), false));
+        } finally {
+            suppressTaskReservations = prev;
+        }
     }
 
     private static Jval prepare(JsonValue args, boolean preview) {
@@ -274,7 +307,14 @@ public final class ConstructionTask {
     private BuildTools.BatchResult submit(List<ConstructionPlan> targets, boolean preview) {
         List<BuildPlan> goals = targets.stream().map(p -> p.goal).toList();
         int start = owner.plans.size;
-        BuildTools.BatchResult result = BuildTools.submitPlans(goals, allowMerge, preview);
+        boolean prev = suppressTaskReservations;
+        if (!preview) suppressTaskReservations = true;
+        BuildTools.BatchResult result;
+        try {
+            result = BuildTools.submitPlans(goals, allowMerge, preview);
+        } finally {
+            suppressTaskReservations = prev;
+        }
         if (!preview && result.ok()) {
             for (var p : targets) {
                 p.queued = owner.plans.get(start++);
@@ -325,7 +365,14 @@ public final class ConstructionTask {
             return;
         }
         nextTask.id = next.id;
-        Jval res = start(nextTask, false);
+        boolean prev = suppressTaskReservations;
+        suppressTaskReservations = true;
+        Jval res;
+        try {
+            res = start(nextTask, false);
+        } finally {
+            suppressTaskReservations = prev;
+        }
         if (!res.getBool("ok", false)) {
             current = new ConstructionTask(next.id, next.allowMerge,
                 res.getString("error", "queued task failed"), res);

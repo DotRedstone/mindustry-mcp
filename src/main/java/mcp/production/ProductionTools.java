@@ -161,7 +161,7 @@ public final class ProductionTools {
         boolean fd = true, fc = true, fg = true;
         CoreBuild core = GameGuards.activeCore();
         int drillCount = 0, crafterCount = 0, genCount = 0, freeDerelictUseful = 0;
-        int firstDeadEndX = -1, firstDeadEndY = -1;
+        int firstDeadEndX = -1, firstDeadEndY = -1, fullDownstreamDrills = 0;
         Map<String, List<int[]>> blockedDrills = new LinkedHashMap<>();
 
         for (Building b : Groups.build) {
@@ -210,10 +210,14 @@ public final class ProductionTools {
                       .append(",\"touching_core\":").append(touchingCore).append("}");
 
                 if (blocked) {
-                    warnings.add("drill(" + db.tileX() + "," + db.tileY() + ") " + oreName + " output is FULL/BLOCKED");
-                    if (!"none".equals(oreName)) {
-                        blockedDrills.computeIfAbsent(oreName, k -> new ArrayList<>())
-                            .add(new int[]{db.tileX(), db.tileY()});
+                    if (hasOutgoingConnection(db)) {
+                        fullDownstreamDrills++;
+                    } else {
+                        warnings.add("drill(" + db.tileX() + "," + db.tileY() + ") " + oreName + " output is FULL/BLOCKED");
+                        if (!"none".equals(oreName)) {
+                            blockedDrills.computeIfAbsent(oreName, k -> new ArrayList<>())
+                                .add(new int[]{db.tileX(), db.tileY()});
+                        }
                     }
                 }
                 if (touchingCore && ("coal".equals(oreName) || "sand".equals(oreName))) {
@@ -339,6 +343,9 @@ public final class ProductionTools {
                     + first[0] + ",from_y=" + first[1] + ",to_x=" + core.tileX() + ",to_y=" + core.tileY()
                     + ",allow_bridges=true,dry_run=true)");
             }
+            if (fullDownstreamDrills > 0) {
+                warnings.add(fullDownstreamDrills + " connected drill(s) paused because downstream (turrets/storage/crafters) is full");
+            }
             if (freeDerelictUseful > 0) {
                 warnings.add(freeDerelictUseful + " useful Team.derelict ruin(s) (drills/turrets/power) near core can be reclaimed for 0 resources via plan_repairs(x="
                     + core.tileX() + ",y=" + core.tileY() + ",radius=40,include_team=false)");
@@ -356,6 +363,26 @@ public final class ProductionTools {
         String orePatches = patches.report(warnings);
         return "{\"drills\":" + drills + ",\"crafters\":" + crafters + ",\"generators\":" + gens
             + ",\"ore_patches\":" + orePatches + ",\"warnings\":" + strArray(warnings) + "}";
+    }
+
+    private static boolean hasOutgoingConnection(DrillBuild db) {
+        boolean[] connected = {false};
+        db.tile.getLinkedTilesAs(db.block, t -> {
+            if (connected[0]) return;
+            for (int d = 0; d < 4; d++) {
+                Tile n = t.nearby(d);
+                if (n == null || n.build == null || n.build == db || n.team() != player.team()) continue;
+                if (n.build instanceof DrillBuild) continue;
+                if (n.block() instanceof mindustry.world.blocks.distribution.Conveyor) {
+                    if (n.build.rotation != (d + 2) % 4) { connected[0] = true; return; }
+                } else if (n.block().acceptsItems || n.block() instanceof mindustry.world.blocks.storage.StorageBlock
+                    || n.block() instanceof mindustry.world.blocks.production.GenericCrafter) {
+                    connected[0] = true;
+                    return;
+                }
+            }
+        });
+        return connected[0];
     }
 
     private static boolean isAdjacentToCore(Building b) {

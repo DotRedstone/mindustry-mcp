@@ -12,6 +12,7 @@ import mindustry.world.blocks.units.UnitFactory;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static mindustry.Vars.player;
 import static mindustry.Vars.state;
@@ -19,7 +20,13 @@ import static mindustry.Vars.world;
 
 /** [Plans] BuildPlan 占地、朝向解析与 Jval 序列化辅助工具。 */
 public final class Plans {
+    private static volatile Consumer<Map<Tile, BuildPlan>> extraReservations;
+
     private Plans() {}
+
+    public static void registerExtraReservations(Consumer<Map<Tile, BuildPlan>> provider) {
+        extraReservations = provider;
+    }
 
     public static boolean isFreeDerelictRepair(BuildPlan plan) {
         if (plan == null || plan.breaking || plan.block == null || !plan.block.allowDerelictRepair
@@ -39,6 +46,8 @@ public final class Plans {
             if (p.breaking && t.build != null) t = t.build.tile;
             t.getLinkedTilesAs(p.breaking ? t.block() : p.block, part -> result.put(part, p));
         }
+        Consumer<Map<Tile, BuildPlan>> extra = extraReservations;
+        if (extra != null && unit == player.unit()) extra.accept(result);
         return result;
     }
 

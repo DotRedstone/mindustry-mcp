@@ -20,12 +20,15 @@ import mindustry.world.Build;
 import mindustry.world.Tile;
 import mindustry.world.blocks.defense.turrets.ItemTurret;
 import mindustry.world.blocks.distribution.Conveyor;
+import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.distribution.Junction;
+import mindustry.world.blocks.distribution.OverflowGate;
 import mindustry.world.blocks.power.PowerGenerator;
 import mindustry.world.blocks.production.Drill;
 import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.blocks.sandbox.ItemSource;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
+import mindustry.world.blocks.storage.StorageBlock;
 import mindustry.world.blocks.storage.Unloader;
 
 import java.util.*;
@@ -251,41 +254,77 @@ public final class BeltedDefense {
             }
         }
 
-        // 2. 炮塔与供弹总线
+        // 2. 炮塔与供弹总线（遇障碍只落位最大连续连通段，避免断联孤立炮塔与死头尾带）
+        boolean addInternalNodes = wantMenders && !state.rules.isBanned(Blocks.powerNode);
         if (turret == Blocks.duo || turret == Blocks.hail) {
             int r1 = wallLayers;
             int rMan = wallLayers + 1;
             int r2 = wallLayers + 2;
-            int lastGateK = Integer.MIN_VALUE;
-            int firstGateK = Integer.MAX_VALUE;
-            for (int idx = 0; idx < width; idx++) {
+            List<List<Integer>> runs = new ArrayList<>();
+            List<Integer> curRun = new ArrayList<>();
+            int prevValidIdx = -999;
+            for (int idx = 0; idx < width; idx += 2) {
                 int k = startK + idx;
-                if (idx % 2 == 0) {
-                    boolean anyTurret = false;
-                    int t1x = ox + bx * r1 + lx * k, t1y = oy + by * r1 + ly * k;
-                    if (canPlace(turret, t1x, t1y, used, reserved)) {
-                        goals.add(new BuildPlan(t1x, t1y, facing, turret));
-                        claim(turret, t1x, t1y, used);
-                        turretCount++;
-                        anyTurret = true;
-                    }
-                    int t2x = ox + bx * r2 + lx * k, t2y = oy + by * r2 + ly * k;
-                    if (canPlace(turret, t2x, t2y, used, reserved)) {
-                        goals.add(new BuildPlan(t2x, t2y, facing, turret));
-                        claim(turret, t2x, t2y, used);
-                        turretCount++;
-                        anyTurret = true;
-                    }
-                    if (anyTurret) {
-                        firstGateK = Math.min(firstGateK, k);
-                        lastGateK = Math.max(lastGateK, k);
-                    }
-                } else if (wantMenders && idx % 4 == 1) {
-                    int mx = ox + bx * r1 + lx * k, my = oy + by * r1 + ly * k;
+                int t1x = ox + bx * r1 + lx * k, t1y = oy + by * r1 + ly * k;
+                int t2x = ox + bx * r2 + lx * k, t2y = oy + by * r2 + ly * k;
+                int gx = ox + bx * rMan + lx * k, gy = oy + by * rMan + ly * k;
+                boolean hasGun = canPlace(turret, t1x, t1y, used, reserved)
+                    || canPlace(turret, t2x, t2y, used, reserved);
+                boolean hasGate = canPlace(Blocks.underflowGate, gx, gy, used, reserved);
+                if (!hasGun || !hasGate) continue;
+                boolean linked = false;
+                if (prevValidIdx == idx - 2) {
+                    int ck = startK + idx - 1;
+                    linked = canPlace(Blocks.conveyor, ox + bx * rMan + lx * ck, oy + by * rMan + ly * ck, used, reserved);
+                }
+                if (!linked) {
+                    curRun = new ArrayList<>();
+                    runs.add(curRun);
+                }
+                curRun.add(idx);
+                prevValidIdx = idx;
+            }
+            List<Integer> bestRun = List.of();
+            int bestRunGuns = 0;
+            for (var run : runs) {
+                int gCount = 0;
+                for (int idx : run) {
+                    int k = startK + idx;
+                    if (canPlace(turret, ox + bx * r1 + lx * k, oy + by * r1 + ly * k, used, reserved)) gCount++;
+                    if (canPlace(turret, ox + bx * r2 + lx * k, oy + by * r2 + ly * k, used, reserved)) gCount++;
+                }
+                if (gCount > bestRunGuns) {
+                    bestRunGuns = gCount;
+                    bestRun = run;
+                }
+            }
+            int firstIdx = bestRun.isEmpty() ? 0 : bestRun.get(0);
+            int lastIdx = bestRun.isEmpty() ? -1 : bestRun.get(bestRun.size() - 1);
+            int firstGateK = startK + firstIdx, lastGateK = startK + lastIdx;
+            List<Integer> menderIdxs = new ArrayList<>();
+            for (int idx : bestRun) {
+                int k = startK + idx;
+                int t1x = ox + bx * r1 + lx * k, t1y = oy + by * r1 + ly * k;
+                if (canPlace(turret, t1x, t1y, used, reserved)) {
+                    goals.add(new BuildPlan(t1x, t1y, facing, turret));
+                    claim(turret, t1x, t1y, used);
+                    turretCount++;
+                }
+                int t2x = ox + bx * r2 + lx * k, t2y = oy + by * r2 + ly * k;
+                if (canPlace(turret, t2x, t2y, used, reserved)) {
+                    goals.add(new BuildPlan(t2x, t2y, facing, turret));
+                    claim(turret, t2x, t2y, used);
+                    turretCount++;
+                }
+                if (wantMenders && idx + 1 < width && idx + 1 < lastIdx && idx % 4 == 0) {
+                    int mIdx = idx + 1;
+                    int mk = startK + mIdx;
+                    int mx = ox + bx * r1 + lx * mk, my = oy + by * r1 + ly * mk;
                     if (canPlace(Blocks.mender, mx, my, used, reserved)) {
                         goals.add(new BuildPlan(mx, my, 0, Blocks.mender));
                         claim(Blocks.mender, mx, my, used);
                         menderCount++;
+                        menderIdxs.add(mIdx);
                     }
                 }
             }
@@ -311,13 +350,57 @@ public final class BeltedDefense {
                     inlet = new int[]{ox + bx * rMan + lx * firstGateK, oy + by * rMan + ly * firstGateK};
                 }
             }
+            if (addInternalNodes && menderIdxs.size() >= 2) {
+                int maxMIdx = menderIdxs.get(menderIdxs.size() - 1);
+                for (int nIdx : new int[]{3, 9}) {
+                    if (nIdx == 9 && maxMIdx <= 5) continue;
+                    int nk = startK + nIdx;
+                    if (nk < startK || nk > endK) continue;
+                    for (int row : new int[]{r2, r2 + 1}) {
+                        int nx = ox + bx * row + lx * nk, ny = oy + by * row + ly * nk;
+                        if (canPlace(Blocks.powerNode, nx, ny, used, reserved)) {
+                            goals.add(new BuildPlan(nx, ny, 0, Blocks.powerNode));
+                            claim(Blocks.powerNode, nx, ny, used);
+                            break;
+                        }
+                    }
+                }
+            }
         } else if (turret == Blocks.scatter) {
             int rNear = wallLayers;
             int rFar = wallLayers + 1;
             int rMan = wallLayers + 2;
             int rSup = wallLayers + 3;
-            int firstK = Integer.MAX_VALUE, lastK = Integer.MIN_VALUE;
+            List<List<Integer>> runs = new ArrayList<>();
+            List<Integer> curRun = new ArrayList<>();
+            int prevValidIdx = -999;
             for (int idx = 0; idx + 1 < width; idx += 2) {
+                int k = startK + idx;
+                int p1x = ox + bx * rNear + lx * k, p1y = oy + by * rNear + ly * k;
+                int p2x = ox + bx * rFar + lx * (k + 1), p2y = oy + by * rFar + ly * (k + 1);
+                int ax = Math.min(p1x, p2x), ay = Math.min(p1y, p2y);
+                int gx = ox + bx * rMan + lx * k, gy = oy + by * rMan + ly * k;
+                if (!canPlace(Blocks.scatter, ax, ay, used, reserved)
+                    || !canPlace(Blocks.underflowGate, gx, gy, used, reserved)) continue;
+                boolean linked = false;
+                if (prevValidIdx == idx - 2) {
+                    int ck = startK + idx - 1;
+                    linked = canPlace(Blocks.conveyor, ox + bx * rMan + lx * ck, oy + by * rMan + ly * ck, used, reserved);
+                }
+                if (!linked) {
+                    curRun = new ArrayList<>();
+                    runs.add(curRun);
+                }
+                curRun.add(idx);
+                prevValidIdx = idx;
+            }
+            List<Integer> bestRun = List.of();
+            for (var run : runs) {
+                if (run.size() > bestRun.size()) bestRun = run;
+            }
+            int firstK = Integer.MAX_VALUE, lastK = Integer.MIN_VALUE;
+            List<Integer> menderIdxs = new ArrayList<>();
+            for (int idx : bestRun) {
                 int k = startK + idx;
                 int p1x = ox + bx * rNear + lx * k, p1y = oy + by * rNear + ly * k;
                 int p2x = ox + bx * rFar + lx * (k + 1), p2y = oy + by * rFar + ly * (k + 1);
@@ -327,13 +410,14 @@ public final class BeltedDefense {
                     claim(Blocks.scatter, ax, ay, used);
                     turretCount++;
                     firstK = Math.min(firstK, k);
-                    lastK = Math.max(lastK, k + 1);
+                    lastK = Math.max(lastK, k);
                     if (wantMenders && (idx / 2) % 2 == 0) {
                         int mx = ox + bx * rSup + lx * k, my = oy + by * rSup + ly * k;
                         if (canPlace(Blocks.mender, mx, my, used, reserved)) {
                             goals.add(new BuildPlan(mx, my, 0, Blocks.mender));
                             claim(Blocks.mender, mx, my, used);
                             menderCount++;
+                            menderIdxs.add(idx);
                         }
                     }
                 }
@@ -358,6 +442,20 @@ public final class BeltedDefense {
                     inletPlaced = true;
                 } else {
                     inlet = new int[]{ox + bx * rMan + lx * firstK, oy + by * rMan + ly * firstK};
+                }
+            }
+            if (addInternalNodes && menderIdxs.size() >= 2) {
+                for (int i = 0; i + 1 < menderIdxs.size(); i++) {
+                    int midIdx = (menderIdxs.get(i) + menderIdxs.get(i + 1)) / 2;
+                    int mk = startK + midIdx;
+                    for (int row : new int[]{rSup, rSup + 1}) {
+                        int nx = ox + bx * row + lx * mk, ny = oy + by * row + ly * mk;
+                        if (canPlace(Blocks.powerNode, nx, ny, used, reserved)) {
+                            goals.add(new BuildPlan(nx, ny, 0, Blocks.powerNode));
+                            claim(Blocks.powerNode, nx, ny, used);
+                            break;
+                        }
+                    }
                 }
             }
         } else {
@@ -529,6 +627,7 @@ public final class BeltedDefense {
                 int c2x = b.x + sdX * 2 + fdX, c2y = b.y + sdY * 2 + fdY;
                 int sx = Math.min(c1x, c2x), sy = Math.min(c1y, c2y);
                 if (!used.contains(b) && !reserved.containsKey(b) && !inDropZone(b)
+                    && isSafeUnderflowTap(b, rot, dir, reserved)
                     && Build.validPlace(Blocks.underflowGate, player.team(), b.x, b.y, 0)
                     && canPlace(Blocks.scatter, sx, sy, used, reserved)) {
                     goals.add(new BuildPlan(b.x, b.y, 0, Blocks.underflowGate));
@@ -592,6 +691,77 @@ public final class BeltedDefense {
         return out;
     }
 
+    // 防止 underflow-gate 装在侧排拐角造成空炮，或对侧紧贴异物传送带/建筑造成串料。
+    private static boolean isSafeUnderflowTap(Tile bt, int rot, int sideDir, Map<Tile, BuildPlan> reserved) {
+        if (bt == null) return false;
+        Tile up = bt.nearby((rot + 2) % 4);
+        if (up == null || up.build == null || up.team() != player.team()) return false;
+        Block ub = up.block();
+        boolean validUp = (ub instanceof Conveyor && up.build.rotation == rot)
+            || ub instanceof Junction
+            || ub instanceof OverflowGate
+            || ub instanceof ItemBridge
+            || ub.outputsItems();
+        if (!validUp) return false;
+        if (ub instanceof Conveyor) {
+            for (int d = 0; d < 4; d++) {
+                if (d == rot || d == (rot + 2) % 4) continue;
+                Tile sideOfUp = up.nearby(d);
+                if (sideOfUp != null && sideOfUp.build != null && sideOfUp.team() == player.team()) {
+                    Block sb = sideOfUp.block();
+                    if (sb instanceof Conveyor && sideOfUp.build.rotation == (d + 2) % 4) return false;
+                    if (sb.outputsItems() && !(sb instanceof Conveyor) && !(sb instanceof Junction)) return false;
+                }
+            }
+        }
+
+        Tile down = bt.nearby(rot);
+        if (down == null || down.build == null || down.team() != player.team()) return false;
+        Block db = down.block();
+        boolean validDown = (db instanceof Conveyor && down.build.rotation != (rot + 2) % 4)
+            || db instanceof Junction
+            || db instanceof OverflowGate
+            || db instanceof StorageBlock
+            || down.build instanceof CoreBuild;
+        if (!validDown) return false;
+
+        Tile opp = bt.nearby((sideDir + 2) % 4);
+        if (opp != null) {
+            if (reserved.containsKey(opp)) return false;
+            if (opp.build != null && opp.team() == player.team()) {
+                Block ob = opp.block();
+                if (ob.acceptsItems || ob.outputsItems() || ob.hasItems) return false;
+            }
+        }
+        return true;
+    }
+
+    // 顺流追踪判断传送带是否专供加工厂，避免空袭期抢占窑炉/工厂进料。
+    private static boolean feedsCrafter(List<Tile> line, int rot) {
+        if (line.isEmpty()) return false;
+        Tile cur = line.get(line.size() - 1);
+        int dir = rot;
+        Set<Integer> seen = new HashSet<>();
+        for (int steps = 0; steps < 260 && cur != null; steps++) {
+            Tile next = cur.nearby(dir);
+            if (next == null || next.build == null || next.team() != player.team()) return false;
+            if (!seen.add((next.pos() << 2) | (dir & 3))) return false;
+            Block nb = next.block();
+            if (nb instanceof GenericCrafter) return true;
+            if (nb instanceof StorageBlock || next.build instanceof CoreBuild) return false;
+            if (nb instanceof Conveyor) {
+                if (next.build.rotation == (dir + 2) % 4) return false;
+                dir = next.build.rotation;
+                cur = next;
+            } else if (nb instanceof Junction || nb instanceof OverflowGate) {
+                cur = next;
+            } else {
+                return false;
+            }
+        }
+        return false;
+    }
+
     private static boolean hasAdjacentOverflowGate(Tile t) {
         for (int d = 0; d < 4; d++) {
             Tile adj = t.nearby(d);
@@ -626,7 +796,7 @@ public final class BeltedDefense {
         AaChoice bestChoice = null;
         Tile bestAnchor = null;
         int bestRot = 0, bestLen = -1, bestAssetGain = -1;
-        boolean bestSeparated = false;
+        boolean bestSeparated = false, bestNonCrafter = false;
         double bestDist = Double.POSITIVE_INFINITY;
         Item bestItem = null;
 
@@ -640,6 +810,7 @@ public final class BeltedDefense {
 
             Item ammo = firstAaAmmo(detectBeltItems(line), ammoTypes);
             if (ammo == null) continue;
+            boolean nonCrafter = !feedsCrafter(line, rot);
             AaChoice choice = pickBeltAaSide(line, rot, count, side, reserved);
             if (choice.count == 0) continue;
 
@@ -665,6 +836,8 @@ public final class BeltedDefense {
             boolean better;
             if (bestChoice == null) {
                 better = true;
+            } else if (nonCrafter != bestNonCrafter) {
+                better = nonCrafter;
             } else if (!existingAir.isEmpty()) {
                 better = (separated && !bestSeparated)
                     || (separated == bestSeparated && assetGain > bestAssetGain)
@@ -685,6 +858,7 @@ public final class BeltedDefense {
                 bestItem = ammo;
                 bestAssetGain = assetGain;
                 bestSeparated = separated;
+                bestNonCrafter = nonCrafter;
             }
         }
 
@@ -729,10 +903,12 @@ public final class BeltedDefense {
             }
         }
 
-        // 1. 扫描全图含 scatter 弹药（lead/metaglass/scrap）的传送带挂点（按直线段缓存弹药检测）
+        // 1. 扫描全图含 scatter 弹药（lead/metaglass/scrap）的传送带挂点（优先跳过工厂专用进料带）
         List<String> sides = side.equals("auto") ? List.of("left", "right") : List.of(side);
         Map<Long, Item> lineAmmoCache = new HashMap<>();
-        List<SpreadCand> cands = new ArrayList<>();
+        Map<Long, Boolean> lineCrafterCache = new HashMap<>();
+        List<SpreadCand> nonCrafterCands = new ArrayList<>();
+        List<SpreadCand> crafterCands = new ArrayList<>();
         Set<Tile> seenBelts = new HashSet<>();
 
         for (Building b : Groups.build) {
@@ -749,6 +925,8 @@ public final class BeltedDefense {
                 lineAmmoCache.put(lineKey, ammo);
             }
             if (ammo == null) continue;
+            boolean toCrafter = lineCrafterCache.computeIfAbsent(lineKey, k -> feedsCrafter(line, rot));
+            List<SpreadCand> bucket = toCrafter ? crafterCands : nonCrafterCands;
 
             for (Tile bt : line) {
                 if (!seenBelts.add(bt)) continue;
@@ -757,16 +935,18 @@ public final class BeltedDefense {
                 int fdX = Geometry.d4x(rot), fdY = Geometry.d4y(rot);
                 for (String s : sides) {
                     int dir = s.equals("left") ? (rot + 1) % 4 : (rot + 3) % 4;
+                    if (!isSafeUnderflowTap(bt, rot, dir, reserved)) continue;
                     int sdX = Geometry.d4x(dir), sdY = Geometry.d4y(dir);
                     int c1x = bt.x + sdX, c1y = bt.y + sdY;
                     int c2x = bt.x + sdX * 2 + fdX, c2y = bt.y + sdY * 2 + fdY;
                     int sx = Math.min(c1x, c2x), sy = Math.min(c1y, c2y);
                     if (canPlace(Blocks.scatter, sx, sy, Set.of(), reserved)) {
-                        cands.add(new SpreadCand(bt, sx, sy, rot, s, ammo, lineKey));
+                        bucket.add(new SpreadCand(bt, sx, sy, rot, s, ammo, lineKey));
                     }
                 }
             }
         }
+        List<SpreadCand> cands = nonCrafterCands.isEmpty() ? crafterCands : nonCrafterCands;
         if (cands.isEmpty()) {
             return base().put("mode", "belt_aa").put("spread", true)
                 .put("error", "no_friendly_lead_belt_found (build a lead conveyor to core via plan_production(product=lead) first)");

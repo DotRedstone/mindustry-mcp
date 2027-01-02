@@ -550,6 +550,95 @@ public final class BeltedDefenseTest {
             "spread belt_aa sim failed: loaded=" + loaded + "/" + total + " lead=" + core.items.get(Items.lead));
     }
 
+    private static void verifyBeltAaNoCrossLeak() {
+        setup();
+        player.team().cores().clear();
+        world.tile(42, 24).setAir();
+        world.tile(36, 24).setBlock(Blocks.coreShard, player.team(), 0);
+        var core = player.bestCore();
+        core.storageCapacity = 4000;
+        for (var it : content.items()) core.items.set(it, 1000);
+        // 铅带 y=24 紧邻铜带 y=23（南侧），belt_aa 只能向北（无对侧泄漏）放置 underflow-gate！
+        world.tile(9, 24).setBlock(Blocks.itemSource, player.team(), 0);
+        world.build(9, 24).configureAny(Items.lead);
+        world.tile(9, 23).setBlock(Blocks.itemSource, player.team(), 0);
+        world.build(9, 23).configureAny(Items.copper);
+        for (int x = 10; x <= 34; x++) {
+            world.tile(x, 24).setBlock(Blocks.conveyor, player.team(), 0);
+            world.tile(x, 23).setBlock(Blocks.conveyor, player.team(), 0);
+        }
+        var res = parse(BeltedDefense.plan(parse("{mode:belt_aa,x:20,y:24,count:3,side:auto}")));
+        check(!res.getBoolean("ok"), "underflow-gate adjacent to parallel copper belt must be rejected: " + res);
+        // 在 y=25 紧贴北侧无铜带时允许，且侧向接矿转角处不得挂 underflow-gate。
+        setup();
+        world.tile(9, 24).setBlock(Blocks.itemSource, player.team(), 0);
+        world.build(9, 24).configureAny(Items.lead);
+        for (int x = 10; x <= 30; x++) world.tile(x, 24).setBlock(Blocks.conveyor, player.team(), 0);
+        // 把 x=12 改成从 y=23 转上来的拐角，确保 (12,24) 不会被选中放置 underflow-gate。
+        world.tile(9, 24).setAir();
+        world.tile(10, 24).setAir();
+        world.tile(11, 24).setAir();
+        world.tile(12, 23).setBlock(Blocks.conveyor, player.team(), 1);
+        world.tile(12, 22).setBlock(Blocks.itemSource, player.team(), 0);
+        world.build(12, 22).configureAny(Items.lead);
+        var corner = parse(BeltedDefense.plan(parse("{mode:belt_aa,x:15,y:24,count:3,side:auto}")));
+        check(corner.getBoolean("ok"), "straight tail after corner should still succeed: " + corner);
+        for (var p : corner.get("plans")) {
+            if ("underflow-gate".equals(p.getString("block"))) {
+                check(p.getInt("x") != 12, "underflow-gate must not sit on a 90-degree corner: " + p);
+            }
+        }
+    }
+
+    private static void verifyFrontLineContiguousAndInternalNodes() {
+        setup();
+        // 在 width=12 facing=3 的南向 duo 阵列中间 (x=21, y=22) 放石头墙隔断左侧单列
+        world.tile(21, 22).setBlock(Blocks.stoneWall);
+        var res = parse(BeltedDefense.plan(parse(
+            "{mode:front_line,x:24,y:24,facing:3,width:12,turret:duo,wall_layers:1,menders:true,auto_supply_ammo:false}")));
+        check(res.getBoolean("ok") && res.getBoolean("batch_ready"), "contiguous duo failed: " + res);
+        int gates = 0, nodes = 0, menders = 0;
+        for (var p : res.get("plans")) {
+            if ("underflow-gate".equals(p.getString("block"))) gates++;
+            if ("power-node".equals(p.getString("block"))) nodes++;
+            if ("mender".equals(p.getString("block"))) menders++;
+        }
+        check(gates >= 2 && menders >= 2 && nodes >= 1,
+            "expected internal power-node linking menders: gates=" + gates + " menders=" + menders + " nodes=" + nodes + " " + res);
+        placePlans(res.get("plans"));
+        int ix = res.get("ammo_inlet").get(0).asInt(), iy = res.get("ammo_inlet").get(1).asInt();
+        world.tile(ix, iy + 1).setBlock(Blocks.itemSource, player.team(), 0);
+        world.build(ix, iy + 1).configureAny(Items.copper);
+        step(3600);
+        int total = 0, loaded = 0;
+        for (var b : Groups.build) {
+            if (b instanceof ItemTurretBuild tb && b.team == player.team() && tb.block == Blocks.duo) {
+                total++;
+                if (tb.totalAmmo > 0) loaded++;
+            }
+        }
+        check(total == res.getInt("turret_count") && loaded == total,
+            "no orphan duo allowed: loaded=" + loaded + "/" + total);
+        // 核实 scatter 无死头尾带且含内部 power-node
+        setup();
+        var sc = parse(BeltedDefense.plan(parse(
+            "{mode:front_line,x:24,y:24,facing:3,width:8,turret:scatter,wall_layers:0,menders:true,auto_supply_ammo:false}")));
+        check(sc.getBoolean("ok") && sc.getBoolean("batch_ready"), "scatter contiguous failed: " + sc);
+        int scNodes = 0, scMenders = 0;
+        for (var p : sc.get("plans")) {
+            if ("power-node".equals(p.getString("block"))) scNodes++;
+            if ("mender".equals(p.getString("block"))) scMenders++;
+        }
+        check(scMenders >= 2 && scNodes >= 1, "expected internal power-node on scatter line: " + sc);
+        placePlans(sc.get("plans"));
+        for (var p : sc.get("plans")) {
+            if ("conveyor".equals(p.getString("block"))) {
+                var b = world.build(p.getInt("x"), p.getInt("y"));
+                check(b != null && b.front() != null, "dead-end conveyor in scatter front_line at " + p);
+            }
+        }
+    }
+
     public static void run() {
         float delta = Time.delta, time = Time.time;
         double tick = state.tick;
@@ -565,6 +654,8 @@ public final class BeltedDefenseTest {
             verifyScatterBeltNudge();
             verifyWalllessScatter();
             verifySpreadBeltAa();
+            verifyBeltAaNoCrossLeak();
+            verifyFrontLineContiguousAndInternalNodes();
             verifyAutoBeltAa();
             verifySealWall();
             verifyZeroLeadLongRangeDuo();

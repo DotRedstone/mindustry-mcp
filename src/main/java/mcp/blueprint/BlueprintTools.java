@@ -241,6 +241,7 @@ public final class BlueprintTools {
         if (isCoalWaterPower && !args.has("x") && !args.has("y")) {
             autoSelectedSite = true;
             List<int[]> waterAnchors = findSafeCoalWaterAnchors(spawns);
+            SiteCandidate bestPartialFuel = null;
             SiteCandidate bestWaterOnly = null;
             for (int[] anchor : waterAnchors) {
                 for (PreparedRot v : variants) {
@@ -264,7 +265,12 @@ public final class BlueprintTools {
                             if (isAcceptableForSite(preview)) {
                                 if (!hasBuilder || !preview.ok() || ConstructionTask.validatePlans(combined, effMerge).getBool("ok", false)) {
                                     SiteCandidate hit = new SiteCandidate(d, ox, oy, v.rotation, preview, fuel);
-                                    return Plans.toJson(evaluateCandidate(hit, effMerge, checked, false, execute, true));
+                                    if (fuel.fullFuel()) {
+                                        return Plans.toJson(evaluateCandidate(hit, effMerge, checked, false, execute, true));
+                                    }
+                                    if (bestPartialFuel == null || fuel.coalRate() > bestPartialFuel.fuel.coalRate()) {
+                                        bestPartialFuel = hit;
+                                    }
                                 }
                             }
                         }
@@ -277,6 +283,14 @@ public final class BlueprintTools {
                         }
                     }
                 }
+            }
+            if (bestPartialFuel != null) {
+                boolean effMerge = allowMerge || bestPartialFuel.fuel.allowMerge();
+                Jval res = evaluateCandidate(bestPartialFuel, effMerge, checked, false, execute, true);
+                res.get("warnings").asArray().add(Jval.valueOf(
+                    "partial coal supply: " + Math.round(bestPartialFuel.fuel.coalRate() * 100.0) / 100.0
+                        + "/" + Math.round(bestPartialFuel.fuel.targetRate() * 100.0) / 100.0 + " coal/s"));
+                return Plans.toJson(res);
             }
             if (bestWaterOnly != null) {
                 return Plans.toJson(evaluateCandidate(bestWaterOnly, allowMerge, checked, false, execute, true));
@@ -622,7 +636,9 @@ public final class BlueprintTools {
             out.put("site_found", true).put("candidates_checked", candidatesChecked);
             if (autoSelectedSite) out.put("auto_selected_site", true);
             if (fuel != null) {
-                out.put("coal_supplied", fuel.supplied()).put("coal_drills", fuel.drills());
+                out.put("coal_supplied", fuel.supplied()).put("coal_drills", fuel.drills())
+                    .put("coal_rate_per_sec", Math.round(fuel.coalRate() * 100.0) / 100.0)
+                    .put("coal_full_supply", fuel.fullFuel());
                 if (fuel.drillBlock() != null) out.put("coal_drill_block", fuel.drillBlock());
                 if (fuel.reason() != null) out.put("coal_supply_reason", fuel.reason());
             }

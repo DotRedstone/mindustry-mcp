@@ -351,6 +351,25 @@ public final class ConstructionTaskTest {
         world.tile(15, 10).setAir();
         world.tile(16, 10).setAir();
         ConstructionTask.reset();
+        // 验证运行中任务的未建批次与 FIFO 排队任务均计入 Plans.reservations
+        world.tile(15, 10).setAir();
+        world.tile(16, 10).setAir();
+        String multi = "{batch_size:2,plans:[{block:conveyor,x:10,y:10,rot:0},{block:conveyor,x:11,y:10,rot:0},"
+            + "{block:conveyor,x:12,y:10,rot:0},{block:conveyor,x:13,y:10,rot:0}]}";
+        for (int x = 10; x <= 14; x++) world.tile(x, 10).setAir();
+        var m = start(multi);
+        check(m.getBoolean("ok") && m.getInt("queued") == 2, "multi start: " + m);
+        var qTask = ConstructionTask.executeOrQueue(java.util.List.of(new BuildPlan(14, 10, 0, Blocks.conveyor)), false);
+        check(qTask.getBool("ok", false) && "queued".equals(qTask.getString("state")), "qTask: " + qTask);
+        var resv = mcp.core.Plans.reservations(player.unit());
+        check(resv.containsKey(world.tile(12, 10)) && resv.containsKey(world.tile(13, 10))
+            && resv.containsKey(world.tile(14, 10)), "missing deferred/FIFO task reservations: " + resv.keySet());
+        for (int i = 0; i < 600; i++) buildFrame();
+        check(status("completed").getInt("pending_tasks") == 0
+            && world.build(13, 10) != null && world.build(14, 10) != null,
+            "deferred + FIFO tasks did not complete cleanly");
+        for (int x = 10; x <= 14; x++) world.tile(x, 10).setAir();
+        ConstructionTask.reset();
     }
 
     private static void check(boolean ok, String reason) {
