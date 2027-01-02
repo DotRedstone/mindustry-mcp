@@ -1,5 +1,6 @@
 package mcp;
 
+import mcp.blueprint.BlueprintTools;
 import mcp.combat.CombatTools;
 import mcp.construction.BuildTools;
 import mcp.construction.ConstructionTask;
@@ -37,6 +38,7 @@ final class ToolCatalog {
         mining(tools);
         construction(tools);
         power(tools);
+        blueprint(tools);
         interaction(tools, server);
         return tools.build();
     }
@@ -69,6 +71,24 @@ final class ToolCatalog {
             """
             {"from_x":{"type":"integer"},"from_y":{"type":"integer"},"x":{"type":"integer"},"y":{"type":"integer"}}
             """, "from_x", "from_y", "x", "y");
+    }
+
+    private static void blueprint(ToolRegistry.Builder tools) {
+        tools.add("blueprint", BlueprintTools::handle,
+            "Read-only Serpulo schematic library (16 simulation-verified production and shallow-water power blueprints) plus custom Base64 import. action=list filters the catalog (works offline); action=preview validates id or schematic at (x,y,rotation); action=find_site searches nearby positions and rotations. Always returns dry_run=true; pass plans and allow_merge to validate_plan/execute_plan, then wire returned ports.",
+            """
+            {"action":{"type":"string","enum":["list","preview","find_site"],"default":"list"},
+             "id":{"type":"string","description":"Built-in blueprint id (mutually exclusive with schematic)."},
+             "schematic":{"type":"string","description":"Native Mindustry Base64 schematic string (bXNja...)."},
+             "category":{"type":"string","enum":["production","power"]},
+             "product":{"type":"string"},
+             "no_titanium":{"type":"boolean"},
+             "x":{"type":"integer"},"y":{"type":"integer"},
+             "rotation":{"type":"integer","minimum":0,"maximum":3},
+             "radius":{"type":"integer","minimum":1,"maximum":40,"default":24},
+             "allow_merge":{"type":"boolean","default":false},
+             "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
+            """);
     }
 
     private static void world(ToolRegistry.Builder tools) {

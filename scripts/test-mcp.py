@@ -105,6 +105,24 @@ def verify(port, token):
         check(prop["minimum"] == 1 and prop["maximum"] == maximum and prop["default"] == default, prop)
     check(not call("audit_power", {})["ok"], "power audit without game")
     check(status["power"] == {"grids": 0, "produced_per_sec": 0, "needed_per_sec": 0}, status["power"])
+    blueprint = schemas["blueprint"]
+    bp_props = blueprint["properties"]
+    check(not blueprint.get("required") and bp_props["action"]["enum"] == ["list", "preview", "find_site"], blueprint)
+    check(bp_props["rotation"]["minimum"] == 0 and bp_props["rotation"]["maximum"] == 3, bp_props["rotation"])
+    check(bp_props["radius"]["minimum"] == 1 and bp_props["radius"]["maximum"] == 40
+          and bp_props["radius"]["default"] == 24, bp_props["radius"])
+    listed = call("blueprint", {"action": "list"})
+    check(listed["ok"] is True and listed["in_game"] is False and listed["count"] == 16
+          and len(listed["blueprints"]) == 16, listed)
+    no_ti = call("blueprint", {"action": "list", "no_titanium": True})
+    check(no_ti["ok"] is True and no_ti["count"] == 9
+          and all(not b["requires_titanium"] for b in no_ti["blueprints"]), no_ti)
+    for bp_args in (
+        {"action": "preview", "id": "silicon_4", "x": 10, "y": 10},
+        {"action": "find_site", "id": "silicon_4", "x": 10, "y": 10},
+    ):
+        bp_off = call("blueprint", bp_args)
+        check(not bp_off["ok"] and bp_off["dry_run"] and bp_off["queued"] == 0, bp_off)
     power = schemas["plan_power_link"]
     coords = {"from_x": 2, "from_y": 5, "x": 20, "y": 28}
     check(set(power["required"]) == coords.keys() == power["properties"].keys(), power)
