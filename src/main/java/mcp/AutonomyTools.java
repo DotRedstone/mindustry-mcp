@@ -70,7 +70,7 @@ final class AutonomyTools {
              "reserve":{"type":"integer","minimum":0,"maximum":2147483647,"default":0}}
             """);
         tools.add("supply_items", args -> driver.rearm.supplyCommand(driver.supply, args),
-            "Preview or start a finite core delivery. Supply x,y,item,amount and optional reserve. For status or stop send only action.",
+            "Preview or start a finite core delivery. Automatically caps amount to target remaining capacity and completes cleanly with reason=target_full if filled mid-run. Supply x,y,item,amount and optional reserve. For status or stop send only action.",
             """
             { "action": { "type": "string", "enum": [ "preview", "start", "status", "stop" ] },
              "x": { "type": "integer" },
@@ -80,7 +80,7 @@ final class AutonomyTools {
              "reserve": { "type": "integer", "minimum": 0, "maximum": 2147483647, "default": 0 } }
             """);
         tools.add("salvage_ruins", driver.salvage::command,
-            "Preview neutral low-risk ruins. Start dismantles one fixed batch. Status reads progress. Stop cancels pending salvage.",
+            "Preview neutral low-risk ruins for demolition. Call plan_repairs first to reclaim useful derelict drills/turrets/power nodes at ZERO cost; salvage only blocking or junk debris. Start dismantles one fixed batch. Status reads progress. Stop cancels pending salvage.",
             """
             { "action": { "type": "string", "enum": [ "preview", "start", "status", "stop" ] },
              "x": { "type": "integer" },

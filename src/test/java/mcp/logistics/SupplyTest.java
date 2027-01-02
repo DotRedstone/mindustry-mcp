@@ -50,6 +50,7 @@ public final class SupplyTest implements AutoSupply.Requests {
         test.interruptions();
         test.turret();
         test.pending();
+        test.capacityCap();
         System.out.println("SupplyTest OK");
     }
 
@@ -306,5 +307,51 @@ public final class SupplyTest implements AutoSupply.Requests {
         world.tile(3, 3).setBlock(Blocks.coreShard, unit.team, 0);
         supply.update(unit);
         phase("failed");
+    }
+
+    private void capacityCap() {
+        core = (CoreBuild)world.build(3, 3);
+        press = world.build(28, 28);
+        supply.reset();
+        at(core);
+        core.items.set(Items.coal, 50);
+        press.items.set(Items.coal, 6);
+        var preview = command("x:28,y:28,item:coal,amount:20", true);
+        check(preview.getInt("requested_amount") == 20 && preview.getInt("amount") == 4
+            && preview.getBoolean("capped_to_capacity") && preview.getInt("first_batch") == 4, "cap preview");
+        command("action:start,x:28,y:28,item:coal,amount:20", true);
+        supply.update(unit);
+        InputHandler.takeItems(core, kind, quantity, unit);
+        supply.update(unit);
+        at(press);
+        time += 3000;
+        supply.update(unit);
+        InputHandler.transferItemTo(unit, kind, quantity, unit.x, unit.y, receiver);
+        supply.update(unit);
+        phase("completed");
+        check(press.items.get(Items.coal) == 10, "capped delivery count");
+
+        supply.reset();
+        at(core);
+        press.items.clear();
+        core.items.set(Items.coal, 14);
+        command("action:start,x:28,y:28,item:coal,amount:8,reserve:10", true);
+        supply.update(unit);
+        InputHandler.takeItems(core, kind, quantity, unit);
+        supply.update(unit);
+        at(press);
+        time += 3000;
+        supply.update(unit);
+        InputHandler.transferItemTo(unit, kind, quantity, unit.x, unit.y, receiver);
+        supply.update(unit);
+        at(core);
+        core.items.set(Items.coal, 20);
+        press.items.set(Items.coal, press.getMaximumAccepted(Items.coal));
+        time += 3000;
+        supply.update(unit);
+        var done = command("action:status", true);
+        check(done.getString("phase").equals("completed")
+            && "target_full".equals(done.getString("reason"))
+            && done.getInt("delivered") == 4, "mid-run target_full: " + done);
     }
 }

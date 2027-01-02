@@ -467,8 +467,45 @@ public final class RepairPlannerTest {
         build(hist);
     }
 
+    private static void derelictRepair() {
+        setup();
+        state.rules.derelictRepair = true;
+        player.bestCore().items.clear();
+        for (int ox = 12; ox <= 13; ox++) {
+            for (int oy = 12; oy <= 13; oy++) world.tile(ox, oy).setOverlay(Blocks.oreCopper);
+        }
+        for (int ox = 16; ox <= 17; ox++) {
+            for (int oy = 12; oy <= 13; oy++) world.tile(ox, oy).setOverlay(Blocks.oreLead);
+        }
+        world.tile(12, 12).setBlock(Blocks.mechanicalDrill, Team.derelict, 0);
+        world.tile(14, 12).setBlock(Blocks.conveyor, Team.derelict, 0);
+        world.tile(16, 12).setBlock(Blocks.pneumaticDrill, Team.derelict, 0);
+        world.tile(20, 12).setBlock(Blocks.scatter, Team.derelict, 0);
+
+        var disabled = preview("{x:16,y:12,radius:12,include_derelict:false}");
+        check(disabled.getString("error").equals("no_data") && disabled.getInt("derelict_records") == 0,
+            disabled.toString());
+
+        var r = preview("{x:16,y:12,radius:12}");
+        check(r.getBoolean("ok") && r.getString("source").equals("derelict")
+            && r.getInt("derelict_records") == 4 && r.get("plans").size == 4
+            && r.get("validation").get("total_cost").size == 0, r.toString());
+        for (var src : r.get("plan_sources")) {
+            check("derelict".equals(src.asString()), r.toString());
+        }
+        build(r);
+        for (int[] xy : new int[][]{{12, 12}, {14, 12}, {16, 12}, {20, 12}}) {
+            check(world.build(xy[0], xy[1]) != null && world.build(xy[0], xy[1]).team == player.team(),
+                "derelict not reclaimed at " + xy[0] + "," + xy[1]);
+        }
+        for (var item : content.items()) {
+            check(player.bestCore().items.get(item) == 0, "expected zero resource cost for " + item.name);
+        }
+    }
+
     public static void run() {
         boolean ghostBlocks = state.rules.ghostBlocks;
+        boolean derelictRepair = state.rules.derelictRepair;
         float delta = Time.delta, time = Time.time;
         double tick = state.tick;
         try {
@@ -480,12 +517,14 @@ public final class RepairPlannerTest {
             power();
             beltConflicts();
             factoriesAndProcessors();
+            derelictRepair();
             hazards();
             longLine();
         } finally {
             ConstructionTask.reset();
             player.team().data().plans.clear();
             state.rules.ghostBlocks = ghostBlocks;
+            state.rules.derelictRepair = derelictRepair;
             Time.delta = delta;
             Time.time = time;
             state.tick = tick;

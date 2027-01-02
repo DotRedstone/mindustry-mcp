@@ -184,6 +184,16 @@ public final class BlueprintTools {
         if (!GameGuards.inGame()) return error("find_site", "not in game");
         Args.requireObject(args);
         ResolvedInput input = resolveInput(args);
+        if ("defense".equals(input.category)) {
+            if (!args.has("x") || !args.has("y")) {
+                throw new IllegalArgumentException(
+                    "defense blueprints require explicit front-line x,y coordinates (never default to core)");
+            }
+            if (!args.has("rotation")) {
+                throw new IllegalArgumentException(
+                    "defense blueprints require explicit rotation (0=east, 1=north, 2=west, 3=south) facing enemy approach");
+            }
+        }
 
         int cx, cy;
         if (args.has("x") || args.has("y")) {
@@ -332,6 +342,14 @@ public final class BlueprintTools {
         if (invisible) errors.add("blueprint covers fogged or hidden tiles");
         if (dropZoneTiles > 0) warnings.add(dropZoneTiles + " tile(s) inside enemy drop zone");
         if (dryPumps > 0) warnings.add(dryPumps + " pump tile(s) not on shallow water");
+        int inputPortsToConnect = 0;
+        for (BlueprintCatalog.Port p : d.ports()) {
+            if ("input".equals(p.role())) inputPortsToConnect++;
+        }
+        if (inputPortsToConnect > 0) {
+            warnings.add(inputPortsToConnect
+                + " input port(s) require immediate conveyor/conduit/power connection before this blueprint operates");
+        }
 
         Map<String, Integer> totalCost = BlueprintCodec.cost(d, state.rules.buildCostMultiplier);
         Map<String, Integer> missingCost = new LinkedHashMap<>();
@@ -383,6 +401,7 @@ public final class BlueprintTools {
             .put("batch_ready", batchReady)
             .put("dry_pumps", dryPumps)
             .put("drop_zone_tiles", dropZoneTiles)
+            .put("input_ports_to_connect", inputPortsToConnect)
             .put("warnings", toJvalList(warnings))
             .put("errors", toJvalList(errors))
             .put("total_cost", toJvalMap(totalCost))
@@ -504,11 +523,12 @@ public final class BlueprintTools {
             String id = Args.reqString(args, "id");
             BlueprintCatalog.Entry entry = BlueprintCatalog.find(id);
             if (entry == null) throw new IllegalArgumentException("unknown blueprint id: " + id);
-            return new ResolvedInput(entry.id(), entry.name(), BlueprintCodec.decodeBase64(entry.base64()), entry.ports());
+            return new ResolvedInput(entry.id(), entry.name(), entry.category(),
+                BlueprintCodec.decodeBase64(entry.base64()), entry.ports());
         }
         String raw = Args.reqString(args, "schematic");
         Schematic schematic = BlueprintCodec.decodeBase64(raw);
-        return new ResolvedInput(null, schematic.name(), schematic, List.of());
+        return new ResolvedInput(null, schematic.name(), null, schematic, List.of());
     }
 
     private static Jval portsJval(List<BlueprintCatalog.Port> ports, int ox, int oy, boolean worldCoords) {
@@ -556,7 +576,7 @@ public final class BlueprintTools {
         return Plans.toJson(out);
     }
 
-    private record ResolvedInput(String id, String name, Schematic schematic, List<BlueprintCatalog.Port> ports) {}
+    private record ResolvedInput(String id, String name, String category, Schematic schematic, List<BlueprintCatalog.Port> ports) {}
     private record PreparedRot(int rotation, BlueprintCodec.Decoded decoded) {}
     private record SiteCandidate(BlueprintCodec.Decoded decoded, int ox, int oy, int rotation, BuildTools.BatchResult preview) {}
 }

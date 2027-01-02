@@ -4,6 +4,7 @@ import arc.math.geom.Point2;
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;
 import mindustry.entities.units.BuildPlan;
+import mindustry.game.Team;
 import mindustry.gen.Unit;
 import mindustry.type.Item;
 import mindustry.world.Tile;
@@ -12,9 +13,22 @@ import mindustry.world.blocks.units.UnitFactory;
 import java.util.HashMap;
 import java.util.Map;
 
+import static mindustry.Vars.player;
+import static mindustry.Vars.state;
+import static mindustry.Vars.world;
+
 /** [Plans] BuildPlan 占地、朝向解析与 Jval 序列化辅助工具。 */
 public final class Plans {
     private Plans() {}
+
+    public static boolean isFreeDerelictRepair(BuildPlan plan) {
+        if (plan == null || plan.breaking || plan.block == null || !plan.block.allowDerelictRepair
+            || state == null || state.rules == null || !state.rules.derelictRepair
+            || world == null || player == null || player.team() == Team.derelict) return false;
+        Tile t = world.tile(plan.x, plan.y);
+        return t != null && t.build != null && t.team() == Team.derelict
+            && t.build.tile == t && t.block() == plan.block;
+    }
 
     public static Map<Tile, BuildPlan> reservations(Unit unit) {
         Map<Tile, BuildPlan> result = new HashMap<>();

@@ -321,12 +321,26 @@ public final class PowerLinkTest {
             && spofMulti.get("target_results").get(0).get("single_points_of_failure").size == 1, spofMulti);
     }
 
+    private static void straightAlignment() {
+        RegressionSuite.reset();
+        place(Blocks.coreShard, 2, 26);
+        for (var req : Blocks.powerNode.requirements) player.bestCore().items.set(req.item, 200);
+        place(Blocks.powerSource, 2, 12);
+        place(Blocks.lancer, 20, 12);
+        var q = preview("{from_x:2,from_y:12,x:20,y:12}");
+        check(q.getBoolean("ok") && q.get("plans").size >= 2, q);
+        for (var p : q.get("plans")) {
+            check(p.getInt("y") == 12, "relay deviated from straight line: " + q);
+        }
+    }
+
     public static void run() {
         float old = Time.delta;
         try {
             Time.delta = 1;
             corner();
             longSpan();
+            straightAlignment();
             supply();
             obstacles();
             reservations();

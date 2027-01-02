@@ -38,10 +38,11 @@ public final class GroundDefense {
             var core = GameGuards.activeCore();
             if (core == null) throw new IllegalArgumentException("no_core");
             if (args.has("x") != args.has("y")) throw new IllegalArgumentException("expected x and y");
+            boolean defaultedToCore = !args.has("x");
             int x = number(args, "x", core.tileX()), y = number(args, "y", core.tileY());
             if (world.tile(x, y) == null) throw new IllegalArgumentException("invalid center");
             return run(action, x, y, radius, limit, core.tile, args.getBoolean("forward", true),
-                args.getBoolean("blackout", false)).toString(Jformat.plain);
+                args.getBoolean("blackout", false), defaultedToCore).toString(Jformat.plain);
         } catch (IllegalArgumentException e) {
             return base().put("error", e.getMessage()).toString(Jformat.plain);
         }
@@ -61,13 +62,32 @@ public final class GroundDefense {
         return GameGuards.carrierIssue(core);
     }
 
-    private static Jval run(String action, int x, int y, int radius, int limit, Tile core, boolean forward, boolean blackout) {
+    private static Jval run(String action, int x, int y, int radius, int limit, Tile core,
+                            boolean forward, boolean blackout, boolean defaultedToCore) {
         var coverage = new TurretCoverage(x, y, radius);
         var routes = new GroundRoutes(x, y, radius, core, coverage);
         var current = routes.defenseSnapshot("current");
+        int readyTurrets = 0, unreadyTurrets = 0;
+        for (Jval t : coverage.reportJval().asArray()) {
+            if (t.getBool("ready", false)) readyTurrets++;
+            else unreadyTurrets++;
+        }
+        Jval warnings = newArray();
+        if (defaultedToCore) {
+            warnings.add("x,y omitted; defaulted to core — pass explicit front-line spawn exit coordinates for forward defense");
+        }
+        if (unreadyTurrets > 0) {
+            warnings.add(unreadyTurrets + " turret(s) in zone are NOT ready (empty ammo, unpowered, or missing liquid) and do not provide fire");
+        }
+        int entryUncovered = current.getInt("entry_uncovered_routes", 0);
+        if (entryUncovered > 0) {
+            warnings.add(entryUncovered + " route(s) enter the defense zone uncovered before reaching fire");
+        }
         var result = base().put("action", action).put("forward", forward).put("x", x).put("y", y).put("radius", radius)
             .put("core", xy(core)).put("drop_zone_radius_tiles", state.rules.dropZoneRadius / tilesize)
-            .put("turrets", coverage.reportJval()).put("ground_routes", routes.prediction).put("current", current)
+            .put("turrets", coverage.reportJval())
+            .put("ready_turrets", readyTurrets).put("unready_turrets", unreadyTurrets).put("warnings", warnings)
+            .put("ground_routes", routes.prediction).put("current", current)
             .put("blackout", blackout).put("without_power", routes.withoutPower());
         if (!routes.prediction.getBool("ok", false)) return result.put("error", routes.prediction.get("error"));
         if (routes.path.isEmpty()) return result.put("error", "no_ground_route_in_zone");

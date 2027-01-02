@@ -243,6 +243,10 @@ public final class AutoSupply {
         if (!u.within(goal, itemTransferRange * 0.8f)) return goal;
         if (now < nextRequest || !player.within(goal, itemTransferRange)) return null;
 
+        if (taking && delivered > 0 && cargo == 0 && order.room(order.amount - delivered) <= 0) {
+            finish(Phase.completed, "target_full");
+            return null;
+        }
         // 每次发送前重算库存与容量。仅对尚未发出的受阻请求重试。
         int batch = taking ? order.batch(order.amount - delivered) : order.room(cargo);
         if (batch <= 0 || !taking && batch < cargo) {

@@ -103,7 +103,7 @@ final class ToolCatalog {
              "load_limit":{"type":"integer","minimum":1,"maximum":8,"default":4}}
             """);
         tools.add("plan_power_link", PowerLink::plan,
-            "Read-only. Diagnose a friendly generator, battery or power node (from_x,from_y) to consumer (x,y) or multiple targets. Set redundant=true to plan disjoint backup relays or detect/bypass single points of failure. Check connected and target.delivery.",
+            "Read-only. Plan neat orthogonal straight power spines (with minimal L-bends) and multi-target trunk reuse from a friendly generator, battery or power node (from_x,from_y) to consumer (x,y) or multiple targets. Set redundant=true to plan disjoint backup relays or detect/bypass single points of failure. Check connected and target.delivery.",
             """
             {"from_x":{"type":"integer"},"from_y":{"type":"integer"},"x":{"type":"integer"},"y":{"type":"integer"},
              "redundant":{"type":"boolean","default":false},
@@ -113,7 +113,7 @@ final class ToolCatalog {
 
     private static void blueprint(ToolRegistry.Builder tools) {
         tools.add("blueprint", BlueprintTools::handle,
-            "Read-only Serpulo schematic library (21 simulation-verified production, power, unit-factory and blackout-proof defense blueprints), custom Base64 import, and controlled mlog logic processor templates (air_supply, retreat_repair; free-form mlog code is forbidden). Always returns dry_run=true; pass plans and allow_merge to validate_plan/execute_plan.",
+            "Read-only Serpulo schematic library (21 simulation-verified production, power, unit-factory and blackout-proof defense blueprints), custom Base64 import, and controlled mlog logic processor templates (air_supply, retreat_repair; free-form mlog code is forbidden). For category=defense, find_site requires explicit front-line x,y and rotation (never place next to core); immediately connect all returned input ports. Always returns dry_run=true; pass plans and allow_merge to validate_plan/execute_plan.",
             """
             {"action":{"type":"string","enum":["list","preview","find_site","logic_template"],"default":"list"},
              "id":{"type":"string","description":"Built-in blueprint id (mutually exclusive with schematic)."},
@@ -161,7 +161,7 @@ final class ToolCatalog {
              "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
             """);
         tools.add("plan_ground_defense", GroundDefense::plan,
-            "Preview ground interception near each safe spawn exit (x,y, default core). Compare current with without_power and inspect outside_routes and nearest_core_gap. Use blackout=true to plan backup fire that needs no electricity. Check affordable_blocks and stop_reason, load and audit again.",
+            "Preview ground interception near each safe spawn exit. Always pass explicit front-line x,y (omitting defaults to core with a warning). Mine and craft ammo locally near front-line defenses when ores exist. Compare current with without_power, inspect warnings/ready_turrets/unready_turrets/outside_routes/nearest_core_gap. Use blackout=true to plan backup fire that needs no electricity. Check affordable_blocks and stop_reason, load and audit again.",
             """
             {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
              "x":{"type":"integer"},"y":{"type":"integer"},
@@ -251,7 +251,7 @@ final class ToolCatalog {
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """, "x", "y", "product", "count");
         tools.add("plan_production", ProductionPlanner::plan,
-            "Omit target_per_sec to plan rows of full drills with shared output lines to core/storage and up to two adjacent partial drills. Inspect coverage, lanes and stop_reason. For rate targets use copper, lead or a crafted product. Prefer parallel factories between ore and destination with room for input belts. At 6 silicon/s first try four smelters together between opposing coal and sand deposits with dedicated input belts. Only matching items bound for the same destination may share new belts. Preserve allow_merge when validating plans. Preview only.",
+            "Ores never deplete and drills are cheap — start by saturating entire base copper/lead/coal patches (omit target_per_sec) instead of placing 1-2 drills, and keep expanding safe patches. Mine/craft front-line ammo locally near defenses. Omit target_per_sec to plan rows of full drills with shared output lines to core/storage and up to two adjacent partial drills. Inspect coverage, lanes and stop_reason, then verify after build with audit_production/analyze_logistics. For rate targets use copper, lead or a crafted product. Prefer parallel factories between ore and destination with room for input belts. At 6 silicon/s first try four smelters together between opposing coal and sand deposits with dedicated input belts. Only matching items bound for the same destination may share new belts. Preserve allow_merge when validating plans. Preview only.",
             """
             {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead","coal","titanium","thorium","scrap","sand"]},
              "target_per_sec":{"type":"number","exclusiveMinimum":0,"maximum":24,"description":"Required for crafted products. Omit to expand ore production."},
@@ -265,7 +265,7 @@ final class ToolCatalog {
 
     private static void mining(ToolRegistry.Builder tools) {
         tools.add("pack_drills", DrillPacking::pack,
-            "Prefer paired rows of fully productive drills with open exits. Add at most two partial drills, each at least half productive and near an outlet. Check full_drills, partial_drills, efficiency_pct, coverage_pct and stop_reason. Does not build belts. Use plan_production without target_per_sec for routed extraction.",
+            "Drills are cheap and ores never deplete — saturate entire patches. Prefer paired rows of fully productive drills with open exits. Add at most two partial drills, each at least half productive and near an outlet. Check full_drills, partial_drills, efficiency_pct, coverage_pct and stop_reason. Does NOT build belts; prefer plan_production without target_per_sec for routed extraction + belts.",
             """
             {"item":{"type":"string"},"drill":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":0,"maximum":35,"default":18},
@@ -276,11 +276,12 @@ final class ToolCatalog {
 
     private static void construction(ToolRegistry.Builder tools) {
         tools.add("plan_repairs", RepairPlanner::plan,
-            "Preview missing friendly defenses and broken supply lines from visible team rebuild records. Optionally supply previously completed plans. Defaults to the unit position. Check skipped[].detail and power_nodes for historical links. Validate plans and verify power under load after construction. Preview only.",
+            "Reclaim useful Team.derelict drills/turrets/power nodes at ZERO resource cost first (include_derelict defaults to true) before considering salvaging junk ruins. Also previews missing friendly defenses and broken supply lines from visible team rebuild records or supplied plans. Defaults to the unit position. Check skipped[].detail and power_nodes for historical links. Validate plans and verify power under load after construction. Preview only.",
             """
             {"x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":0,"maximum":128,"default":32},
              "limit":{"type":"integer","minimum":1,"maximum":64,"default":20},
+             "include_derelict":{"type":"boolean","default":true},
              "plans":{"type":"array","maxItems":1024,"items":
             """ + PLAN_ITEM + "}," + BUILD_FLAGS + "}");
         tools.add("queue_build", BuildTools::queueBuild,

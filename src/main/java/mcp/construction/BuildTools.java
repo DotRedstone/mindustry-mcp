@@ -223,8 +223,10 @@ public final class BuildTools {
                 errors.add("plan[" + entry.getKey() + "]: " + error);
                 continue;
             }
-            for (ItemStack req : plan.block.requirements) {
-                totalCost.merge(req.item.name, Math.round(req.amount * state.rules.buildCostMultiplier), Integer::sum);
+            if (!Plans.isFreeDerelictRepair(plan)) {
+                for (ItemStack req : plan.block.requirements) {
+                    totalCost.merge(req.item.name, Math.round(req.amount * state.rules.buildCostMultiplier), Integer::sum);
+                }
             }
             validPlans.add(plan);
         }

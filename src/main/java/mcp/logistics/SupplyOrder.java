@@ -28,13 +28,14 @@ final class SupplyOrder {
     final CoreBuild core;
     final Building target;
     final Item item;
-    final int x, y, coreX, coreY, amount, reserve, initialStock, firstBatch;
+    final int x, y, coreX, coreY, requestedAmount, amount, reserve, initialStock, firstBatch;
+    final boolean cappedToCapacity;
     final String block;
 
     SupplyOrder(JsonValue args) {
         x = integer(args, "x", 0, world.width() - 1);
         y = integer(args, "y", 0, world.height() - 1);
-        amount = integer(args, "amount", 1, Integer.MAX_VALUE);
+        requestedAmount = integer(args, "amount", 1, Integer.MAX_VALUE);
         reserve = args.has("reserve") ? integer(args, "reserve", 0, Integer.MAX_VALUE) : 0;
         JsonValue name = args.get("item");
         item = name != null && name.isString() ? content.item(name.asString()) : null;
@@ -57,6 +58,10 @@ final class SupplyOrder {
         block = target.block.name;
         initialStock = core.items.get(item);
         if (initialStock <= reserve) throw new IllegalArgumentException("insufficient_stock");
+        int availableRoom = room(requestedAmount);
+        if (availableRoom <= 0) throw new IllegalArgumentException("target_rejected");
+        amount = Math.min(requestedAmount, availableRoom);
+        cappedToCapacity = amount < requestedAmount;
         firstBatch = batch(amount);
         if (firstBatch <= 0) throw new IllegalArgumentException("target_rejected");
     }
@@ -111,7 +116,8 @@ final class SupplyOrder {
     Jval describe() {
         return Jval.newObject().put("x", x).put("y", y).put("block", block)
             .put("core_x", coreX).put("core_y", coreY).put("unit_id", unitId)
-            .put("item", item.name).put("amount", amount).put("reserve", reserve)
+            .put("item", item.name).put("requested_amount", requestedAmount).put("amount", amount)
+            .put("capped_to_capacity", cappedToCapacity).put("reserve", reserve)
             .put("initial_stock", initialStock).put("first_batch", firstBatch);
     }
 }

@@ -40,9 +40,10 @@ public final class RepairPlanner {
         "x", "y", "rotation", "rot", "block", "bridge_to", "config_item", "config_unit", "config_logic"
     );
     private final int x, y, radius, limit;
-    private final boolean allowMerge;
+    private final boolean allowMerge, includeDerelict;
     private final Set<Tile> reserved = Plans.reservations(player.unit()).keySet();
     private final Set<Tile> ghosts = new HashSet<>();
+    private final Set<Tile> derelictTiles = new HashSet<>();
     private final Set<Tile> ghostFootprint = new HashSet<>();
     private final Map<Tile, Point2[]> powerLinks = new HashMap<>();
     private final Map<Tile, Jval> logicConfigs = new HashMap<>();
@@ -78,7 +79,7 @@ public final class RepairPlanner {
             if (!fields.add(field.name)) throw new IllegalArgumentException("duplicate argument");
             switch (field.name) {
                 case "x", "y", "radius", "limit" -> ConstructionPlan.integer(field);
-                case "allow_merge", "dry_run" -> {
+                case "allow_merge", "dry_run", "include_derelict" -> {
                     if (!field.isBoolean()) throw new IllegalArgumentException("expected boolean " + field.name);
                 }
                 case "plans" -> {
@@ -95,7 +96,9 @@ public final class RepairPlanner {
             || radius < 0 || radius > 128 || limit < 1 || limit > 64)
             throw new IllegalArgumentException("invalid center, radius or limit");
         allowMerge = args.getBoolean("allow_merge", false);
-        result.put("x", x).put("y", y).put("radius", radius).put("limit", limit).put("allow_merge", allowMerge);
+        includeDerelict = args.getBoolean("include_derelict", true);
+        result.put("x", x).put("y", y).put("radius", radius).put("limit", limit)
+            .put("allow_merge", allowMerge).put("include_derelict", includeDerelict);
     }
 
     private long distance(int tx, int ty) {
@@ -330,13 +333,25 @@ public final class RepairPlanner {
         // 接收端被毁会使 built() 失败，但仍指向该格的己方发送端可作为旧线证据。
         if (p.receiver != null && p.placed() && p.tile.build instanceof ItemBridgeBuild bridge
             && bridge.link == p.receiver.pos() && p.receiver.block() == Blocks.air) return "link_down";
-        // 原版放置允许升级、旋转和续建。抢修只接受整块空地。
-        for (var t : parts) if (t.block() != Blocks.air || t.build != null) return "occupied";
+        // 原版放置允许升级、旋转和续建。抢修接受整块空地或同型中立废墟零成本接管。
+        if (Plans.isFreeDerelictRepair(g)) {
+            for (var t : parts) if (t.build != p.tile.build) return "occupied";
+        } else {
+            for (var t : parts) if (t.block() != Blocks.air || t.build != null) return "occupied";
+        }
         if (!Build.validPlace(block, player.team(), g.x, g.y, g.rotation)) return "invalid";
         return null;
     }
 
-    private static int priority(ConstructionPlan p) {
+    private int priority(ConstructionPlan p) {
+        if (derelictTiles.contains(p.tile)) {
+            return switch (p.goal.block.category) {
+                case production, power, turret -> 0;
+                case defense, effect -> 1;
+                case distribution, liquid -> 2;
+                default -> 3;
+            };
+        }
         return switch (p.goal.block.category) {
             case turret -> 0;
             case defense -> 1;
@@ -367,7 +382,8 @@ public final class RepairPlanner {
                 return;
             }
         }
-        if (!state.rules.infiniteResources) {
+        boolean freeDerelict = Plans.isFreeDerelictRepair(g);
+        if (!freeDerelict && !state.rules.infiniteResources) {
             for (var req : g.block.requirements) {
                 int cost = Math.round(req.amount * state.rules.buildCostMultiplier);
                 if (player.bestCore().items.get(req.item) - spent.getOrDefault(req.item, 0) < cost) {
@@ -388,8 +404,10 @@ public final class RepairPlanner {
             return;
         }
         selected.put(p.tile, g);
-        for (var req : g.block.requirements)
-            spent.merge(req.item, Math.round(req.amount * state.rules.buildCostMultiplier), Integer::sum);
+        if (!freeDerelict) {
+            for (var req : g.block.requirements)
+                spent.merge(req.item, Math.round(req.amount * state.rules.buildCostMultiplier), Integer::sum);
+        }
     }
 
     private String endpoint(Tile node, Tile target) {
@@ -427,11 +445,34 @@ public final class RepairPlanner {
             .put("manual_link_may_be_required", true);
     }
 
+    private void collectDerelict() {
+        if (!includeDerelict || !state.rules.derelictRepair) return;
+        for (int tx = Math.max(0, x - radius); tx <= Math.min(world.width() - 1, x + radius); tx++) {
+            for (int ty = Math.max(0, y - radius); ty <= Math.min(world.height() - 1, y + radius); ty++) {
+                var b = world.build(tx, ty);
+                if (b == null || b.team != Team.derelict || b.tileX() != tx || b.tileY() != ty
+                    || b instanceof ConstructBuild || distance(tx, ty) > (long) radius * radius
+                    || !visible(b.tile)) continue;
+                if (ghosts.contains(b.tile) || missing.containsKey(b.tile) || b.block instanceof LogicBlock
+                    || !b.block.allowDerelictRepair || state.rules.isBanned(b.block)) continue;
+                BuildPlan bp = new BuildPlan(tx, ty, b.rotation, b.block);
+                derelictTiles.add(b.tile);
+                inspect(new ConstructionPlan(0, bp));
+            }
+        }
+    }
+
     private Jval solve(JsonValue plans) {
         surveyDamage();
         collect(plans);
-        String source = ghosts.isEmpty() ? known == 0 ? "none" : "plans" : known == 0 ? "team" : "mixed";
+        collectDerelict();
+        int activeSources = (ghosts.isEmpty() ? 0 : 1) + (known == 0 ? 0 : 1) + (derelictTiles.isEmpty() ? 0 : 1);
+        String source = activeSources == 0 ? "none"
+            : activeSources > 1 ? "mixed"
+            : !ghosts.isEmpty() ? "team"
+            : known > 0 ? "plans" : "derelict";
         result.put("source", source).put("team_records", ghosts.size()).put("known_records", known)
+            .put("derelict_records", derelictTiles.size())
             .put("damaged_count", damagedCount).put("damaged", damaged).put("hazards", hazardsReport())
             .put("skipped", skipped).put("skip_reasons", reasons);
         var core = player.bestCore();
@@ -439,7 +480,7 @@ public final class RepairPlanner {
         if (source.equals("none")) return result.put("error", "no_data");
         if (player.dead() || !player.unit().canBuild()) return result.put("error", "no_builder");
         var ordered = new ArrayList<>(missing.values());
-        ordered.sort(Comparator.comparingInt(RepairPlanner::priority)
+        ordered.sort(Comparator.comparingInt(this::priority)
             .thenComparingLong(p -> distance(p.goal.x, p.goal.y)));
         Set<Tile> visited = new HashSet<>();
         for (var p : ordered) select(p, visited);
@@ -464,7 +505,7 @@ public final class RepairPlanner {
                     .put("action", "set_logic_template"));
             }
             planArray.add(encoded);
-            sources.add(ghosts.contains(t) ? "team" : "plans");
+            sources.add(ghosts.contains(t) ? "team" : derelictTiles.contains(t) ? "derelict" : "plans");
             if (selected.get(t).block instanceof PowerNode) nodes.add(powerReport(t));
         }
         var validation = ConstructionTask.validatePlans(goals, allowMerge);

@@ -225,6 +225,23 @@ public final class BlueprintTest {
             var tile = world.tile(p.getInt("x", -1), p.getInt("y", -1));
             check(tile != null && !tile.solid(), "chosen site has blocked port: " + p);
         }
+
+        // 防御蓝图必须显式指定前线坐标与朝向，且需提醒立即连接输入端口。
+        Jval defNoXY = call("{\"action\":\"find_site\",\"id\":\"defense_hail_4\"}");
+        check(!defNoXY.getBool("ok", true) && defNoXY.getString("error", "").contains("front-line x,y"),
+            "defense find_site without x,y must fail: " + defNoXY);
+        Jval defNoRot = call("{\"action\":\"find_site\",\"id\":\"defense_hail_4\",\"x\":28,\"y\":28}");
+        check(!defNoRot.getBool("ok", true) && defNoRot.getString("error", "").contains("rotation"),
+            "defense find_site without rotation must fail: " + defNoRot);
+        Jval defOk = call("{\"action\":\"find_site\",\"id\":\"defense_hail_4\",\"x\":28,\"y\":28,\"rotation\":0,\"radius\":12}");
+        check(defOk.getBool("ok", false) && defOk.getBool("site_found", false)
+            && defOk.getInt("input_ports_to_connect", 0) == 1,
+            "defense find_site explicit failed: " + defOk);
+        boolean sawPortWarn = false;
+        for (Jval w : defOk.get("warnings").asArray()) {
+            if (w.asString().contains("input port")) sawPortWarn = true;
+        }
+        check(sawPortWarn, "missing input port warning: " + defOk);
     }
 
     private static void placePreview(Jval preview) {

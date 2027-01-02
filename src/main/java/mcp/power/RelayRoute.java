@@ -233,23 +233,44 @@ final class RelayRoute {
         return sites;
     }
 
-    private record Hop(Tile tile, Hop previous, int count, int estimate, float tie) {}
+    private record Hop(Tile tile, Hop previous, int count, int estimate, int bendPenalty, int axis, float tie) {}
+
+    private static int stepAxis(Tile from, Tile to) {
+        int dx = Math.abs(to.x - from.x), dy = Math.abs(to.y - from.y);
+        if (dx == 0 && dy == 0) return 0;
+        return dy == 0 ? 1 : dx == 0 ? 2 : 3;
+    }
+
+    private static int stepPenalty(Tile from, Tile to, int prevAxis) {
+        int dx = Math.abs(to.x - from.x), dy = Math.abs(to.y - from.y);
+        int diag = Math.min(dx, dy) * 10;
+        int curAxis = stepAxis(from, to);
+        int turn = (prevAxis == 1 && curAxis == 2) || (prevAxis == 2 && curAxis == 1) ? 15 : 0;
+        return diag + turn;
+    }
 
     // 到终点候选包围盒的欧氏距离给出剩余跳数下界。半格对角线计入命中框。
-    private Hop hop(Tile t, Hop previous, Building target) {
+    private Hop hop(Tile t, Hop previous, Tile origin, Building goalTarget, Building target) {
         int count = previous == null ? 1 : previous.count + 1;
+        Tile from = previous == null ? origin : previous.tile;
+        int prevAxis = previous == null ? 0 : previous.axis;
+        int curAxis = stepAxis(from, t);
+        int bend = (previous == null ? 0 : previous.bendPenalty) + stepPenalty(from, t, prevAxis);
+        if (goalTarget != null) bend += stepPenalty(t, goalTarget.tile, curAxis);
         int dx = Math.max(0, Math.max(minX - t.x, t.x - maxX));
         int dy = Math.max(0, Math.max(minY - t.y, t.y - maxY));
         int extra = (int)Math.ceil(Math.hypot(dx, dy) / (relay.laserRange + Math.sqrt(0.5)));
-        return new Hop(t, previous, count, count + extra, target.dst2(t));
+        return new Hop(t, previous, count, count + extra, bend, curAxis, target.dst2(t));
     }
 
     private void search(Map<Tile, Tile> seedOrigin, Map<Tile, Boolean> seedManual, Map<Tile, Building> goals, Building target) {
-        var open = new PriorityQueue<>(Comparator.comparingInt(Hop::estimate).thenComparingDouble(Hop::tie)
+        var open = new PriorityQueue<>(Comparator.comparingInt(Hop::estimate)
+            .thenComparingInt(Hop::bendPenalty)
+            .thenComparingDouble(Hop::tie)
             .thenComparingInt(h -> h.tile.pos()));
         Map<Tile, Hop> best = new HashMap<>();
         for (Tile t : seedOrigin.keySet()) {
-            Hop first = hop(t, null, target);
+            Hop first = hop(t, null, seedOrigin.get(t), goals.get(t), target);
             best.put(t, first);
             open.add(first);
         }
@@ -270,12 +291,15 @@ final class RelayRoute {
             for (int x = t.x - radius; x <= t.x + radius; x++) {
                 for (int y = t.y - radius; y <= t.y + radius; y++) {
                     Tile next = world.tile(x, y);
-                    Hop old = best.get(next);
-                    if (next == null || old != null && old.count <= h.count + 1 || !relay.overlaps(t, next)
+                    if (next == null || !relay.overlaps(t, next)
                         || !buildable.computeIfAbsent(next, this::available) || blocked(t, next)) continue;
-                    Hop updated = hop(next, h, target);
-                    best.put(next, updated);
-                    open.add(updated);
+                    Hop old = best.get(next);
+                    if (old != null && old.count < h.count + 1) continue;
+                    Hop updated = hop(next, h, null, goals.get(next), target);
+                    if (old == null || old.count > updated.count || updated.bendPenalty < old.bendPenalty) {
+                        best.put(next, updated);
+                        open.add(updated);
+                    }
                 }
             }
         }

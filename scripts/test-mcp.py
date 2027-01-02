@@ -99,6 +99,7 @@ def verify(port, token):
     check(not call("rearm_turrets", {"action": "start", "x": 1, "y": 1, "items": ["copper"]})["ok"], "no carrier")
     repair = schemas["plan_repairs"]["properties"]
     check(repair["plans"]["maxItems"] == 1024 and repair["limit"]["default"] == 20, repair)
+    check(repair["include_derelict"]["type"] == "boolean" and repair["include_derelict"]["default"] is True, repair)
     offline = call("plan_repairs", {"dry_run": False})
     check(not offline["ok"] and offline["dry_run"] and offline["queued"] == 0 and not offline["plans"], offline)
     check({"autonomy", "duty", "auto_retreat", "supply", "auto_mine", "auto_target", "salvage"} <= status.keys(), "modes")
