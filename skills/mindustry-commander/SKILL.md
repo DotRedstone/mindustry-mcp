@@ -9,7 +9,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 
 ## 开局先查三路威胁，安全时先清废墟
 
-**第一波前就查陆路，海图也一样。** 确认身份和任务后立即按下节检查每个出生区到核心的陆路、舰艇来路和空袭方向。标出各自的首道拦截点和绕后口。前沿尚无火力时尽早启用获授权的漏防回援。海上暂时没船、视野内没有陆军、预测缺样都不能排除陆袭。
+**第一波前先用 `survey_map` 看全图，按「废墟接管 → 家周满采 → 铅带顺挂防空 → 封侧路 + 前线带弹防线」推进。** 确认身份和任务后立即调用 `survey_map` 一次性获取整张地图的地形/矿脉/沙地/浅水/废墟、波次节奏（含 `has_naval_waves`）、原版流场与天然狭口；先用 `plan_repairs(..., include_team=false)` 零成本接管有用废墟，再把核心周边铜、铅、煤矿整片满采并拉传送带回核，并立即用 `plan_belted_defense(mode="belt_aa")` 在铅带主干顺手挂 `scatter` 防空（溢流回核）。不要用手动搬弹代替传送带供弹，`supply_items` / `rearm_turrets` 仅作应急兜底。
 
 首波前和波间读 `get_enemies.next_wave`。按 `origins`、`totals` 和兵种的 `movement` 安排首批火力。入口明细被截断时补查其他标记。`totals` 为空、无此字段或规则未同步时继续查三路。`air_entry_world` 是世界坐标，按 `tile_size` 换算并限制在图内。
 
@@ -33,7 +33,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 - 从 `get_enemies.spawn_tiles` 逐个排查，用 `predict_enemy_routes` 分别查 `ground` 和 `naval`，结合可见单位和 `inspect_region` 的地形确认路径。注意截断、假设起点与不可达结果。空军另看飞行方向、发电区和核心，不能套陆路。
 - 沿来路从出生点往家找**冲击半径外第一个可守、能补给的出口**，再找下游收窄处作对照。用 `plan_ground_defense` 或 `plan_coastal_defense` 显式传前沿 `x,y` 和足够涵盖出口的 `radius`。省略陆防坐标会以核心为中心。支持 `forward` 时保持开启，旧版用不同中心分段预览。按 `drop_zone_radius_tiles` 核对所有出生点，墙、炮、供电和弹路整块占地都要避开冲击区并留出余量。
 - 比较同一批来路，先覆盖各方向，再选能早开火且连续覆盖长的阵位。看 `first_in_range`、`first_distance_tiles`、重炮盲区和敌方射程。岸防也查 `ground_current`。即使区内 `uncovered_routes` 为零，仍要逐条查 `outside_routes`，沿 `nearest_to_zone` 回看侧路。旧版按 `zone_visits` 或 `zone_steps` 为零且 `stop` 非 `unreachable` 筛查。对照各防区的同一起点，确认每条来路至少有一处拦截。
-- 在山体、深水之间找少数主口，炮放两侧交叉射击。**主口从入口到出口都要留宽，墙、炮、电杆和弹路都避开行进带。** 按兵种体型检查净宽和转弯。逐一找山背、浅滩和上下两翼能绕过火力的窄口，优先用短墙连接两端天然障碍。开口须先有火力，侧墙分段建。已有己方封墙先核实归属和拆改授权。
+- 在山体、深水之间找最靠前（避开 30 格冲击区）的少数主狭口，**先用 `survey_map(verify_seals=[...])` 校验侧路封墙闭合零漏口（按 `suggested_snap` 贴住山脚或深水），再用 `plan_belted_defense(mode="front_line")` 规划墙 + 维修器 + 零回流拉链传送带供弹炮阵**，并从前线附近矿物就地采矿/制弹直喂 `ammo_inlet`。禁止往后方乱塞防线，禁止用手动搬弹作为主力供弹。**主口从入口到出口都要留宽，墙、炮、电杆和弹路都避开行进带。** 按兵种体型检查净宽和转弯。已有己方封墙先核实归属和拆改授权。
 - 用 `plan_ground_funnel` 传主口中心 `gate_x,gate_y`、敌军行进轴 `axis`、净宽 `width` 和候选侧墙 `segments`。上下两线用 `other_gates` 同时留口。施工前省略起终点复查全部样本，核对 `after.routes[].gate_index` 和 `search_truncated`。先按 `gates`、`gate_sites` 补齐两侧就绪火力，再重算，确认顶层 `crossfire_ready` 和墙单 `batch_ready`。若无法引导或工具不可用，分守漏口，避免盲封。
 - 每段墙、炮建造前后，用相同的 `from_x,from_y` 与目标重算来路。检查是否经过主口和连续火力、是否转向另一侧或在 `blocked_at` 停下攻墙。改道就暂停延墙，补守新口或调整方案。无法汇流时分守几个口，下一波按真实轨迹复核。
 - 先建能及时装弹的主炮，再补挡墙、防空、供电和持续供弹线。**前线附近有矿时，直接就地采矿/制弹直供炮台，减少长途运弹。** 用 `supply_items` 首装，`rearm_turrets` 预览后用 `action: "start"` 启动，覆盖实际前线。一次只能监测一个补弹区，远端阵地要另接弹路或定点补给。施工、驻守和巡逻会抢占机体补弹，长驻前先检查弹路。

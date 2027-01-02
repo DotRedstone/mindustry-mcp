@@ -14,6 +14,6 @@
 - `CapacityAnalysis` 提供配方和供需估算，`ProductionPlanner` 生成只读计划，`PlannerSites` 逐台选择矿厂位置，`SiliconGroup` 处理[四台硅厂整组规划](docs/group-planning.md)，`FactoryArray` 单独生成并联加工区，`OreField` 负责整片直采和分线，`DrillPacking` 仅排钻，`OreAudit` 检查已开发矿脉。判矿与钻速由 `mcp.core.DrillOre` 统一提供。`FlowAnalysis` 追踪静态流向。传送带桥寻路与配置校验分别由 `BridgeRoute`、`BuildConfig` 负责。修改规划格式时同步验证批量建造和分段施工。
 - `BotDriver.beforeLogic()` 在原版逻辑之前统一复核回收目标并调用 `ConstructionTask.tick()`，`ProductionSampler.tick()` 在逻辑之后采样。换图或断线时由 `BotDriver.reset()` 清空两者。检查工具注册和 HTTP 调用时执行 `./scripts/test-mcp.py`，测试只使用独立的本地实例。
 - `CoastSurvey` 提供水域样本，`TurretCoverage` 只读统计炮塔就绪与理论射程。`EnemyRoutes` 预测来路，`RouteDefense` 评估路线覆盖，`GroundDefense` 规划陆路拦截，`CoastalDefense` 通过 `CoastalBattery` 规划岸防。修改寻路时用 `EnemyFlowTest` 对照原版流场。修改射程、供弹或放置逻辑时复核空弹与装弹后的覆盖，避免在查询中改变弹仓顺序。
-- `WaveForecast` 只读推算[下一波](docs/wave-forecast.md)，缺少规则时保留未知状态。`GroundFunnel` 在假设墙体上复算[地面路线](docs/ground-funnel.md)，`AirDefense` 检查[连续防空覆盖](docs/air-defense.md)。`PowerLink` 与 `RelayRoute` 负责[电网诊断和补接预览](docs/power-link.md)，实建回归要核实受电端同网且带载供电。
+- `WaveForecast` 只读推算[下一波](docs/wave-forecast.md)，缺少规则时保留未知状态。`GroundFunnel` 在假设墙体上复算[地面路线](docs/ground-funnel.md)，`AirDefense` 检查[连续防空覆盖](docs/air-defense.md)。`MapSurvey` 导出全图情报包并执行 `verify_seals` 封墙 BFS 漏口复核，`BeltedDefense` 生成前线零回流拉链供弹防线与铅带顺挂防空。`PowerLink` 与 `RelayRoute` 负责[电网诊断和补接预览](docs/power-link.md)，实建回归要核实受电端同网且带载供电。
 - `mcp.blueprint`（Layer 3）提供 21 套仿真验证的内置蓝图与自定义 Base64 解码、只读预览与自动旋转选址（[blueprint](docs/blueprint.md)）。新增或调整内置蓝图时须同步 `BlueprintTest` 全四向校验与无头仿真。
 - `mcp.squad`（Layer 3）封装原版 v8 RTS 单位查询与编队指挥（[squad](docs/squad.md)），修改筛选或协议分派时同步 `SquadTest`。

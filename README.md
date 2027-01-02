@@ -81,7 +81,7 @@ ln -s "$PWD/skills/mindustry-commander" "$skill_dir/"
 
 ## 模块与工具
 
-[模块导航](docs/architecture.md)按职责列出 48 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，十一个业务包分别处理地图、采矿、物流、生产、施工、电力、蓝图、军团、防御、战斗和机体调度。
+[模块导航](docs/architecture.md)按职责列出 50 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，十一个业务包分别处理地图、采矿、物流、生产、施工、电力、蓝图、军团、防御、战斗和机体调度。
 
 `get_status` 单独返回 `game_over`、`result`、`winner_team` 和己方有效 `core_count`。未进入对局时核心数为 `null`，结果为 `unknown`。局中未结算为 `ongoing`，暂停或零核心不能单独判负。收到终局标志但尚无胜方包时结果仍为 `unknown`，有胜方后按当前队伍显示 `victory` 或 `defeat`。
 
