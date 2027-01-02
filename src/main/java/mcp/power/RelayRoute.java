@@ -26,13 +26,19 @@ final class RelayRoute {
     private final Circle circle = new Circle();
     private final Rect rect = new Rect();
     private final Map<Tile, BuildPlan> reserved;
+    private final Set<Tile> excluded;
     private final Map<Tile, Boolean> buildable = new HashMap<>();
     private final Jval result, rejected = newObject();
     private int minX = world.width(), minY = world.height(), maxX, maxY;
 
     RelayRoute(Map<Tile, BuildPlan> reserved, Jval result) {
+        this(reserved, result, Set.of());
+    }
+
+    RelayRoute(Map<Tile, BuildPlan> reserved, Jval result, Set<Tile> excluded) {
         this.reserved = reserved;
         this.result = result;
+        this.excluded = excluded == null ? Set.of() : excluded;
     }
 
     void plan(Set<Building> left, Set<Building> right, Building source, Building target) {
@@ -130,6 +136,7 @@ final class RelayRoute {
         if (!GameGuards.visible(t) || !GameGuards.insideLimits(t)) reason = "outside";
         else if (t.block() != Blocks.air || t.build != null) reason = "occupied";
         else if (reserved.containsKey(t)) reason = "reserved";
+        else if (excluded.contains(t)) reason = "excluded";
         else {
             for (Tile spawn : spawner.getSpawns()) {
                 if (t.within(spawn, r.dropZoneRadius + tilesize)) {
@@ -225,8 +232,11 @@ final class RelayRoute {
     }
 
     private final List<BuildPlan> plans = new ArrayList<>();
+    private final List<Tile> plannedTiles = new ArrayList<>();
 
     List<BuildPlan> plans() { return plans; }
+
+    List<Tile> plannedTiles() { return plannedTiles; }
 
     private void describe(Hop end, Map<Tile, Building> starts, Building target) {
         var path = new ArrayDeque<Tile>();
@@ -235,6 +245,7 @@ final class RelayRoute {
         Tile previous = source.tile;
         for (Tile t : path) {
             plans.add(new BuildPlan(t.x, t.y, 0, relay));
+            plannedTiles.add(t);
             result.get("plans").add(Plans.xy(t).put("block", relay.name).put("rotation", 0));
             step(previous, t, previous == source.tile && !reaches(t, source) ? "manual_link" : "verify_after_build");
             previous = t;

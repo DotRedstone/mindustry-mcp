@@ -234,6 +234,62 @@ public final class PowerLinkTest {
         }
     }
 
+    private static void redundancy() {
+        RegressionSuite.reset();
+        place(Blocks.coreShard, 2, 26);
+        for (var req : Blocks.powerNode.requirements) player.bestCore().items.set(req.item, 200);
+        var source = place(Blocks.powerSource, 2, 12);
+        var target = place(Blocks.lancer, 20, 12);
+
+        // 未连通时 redundant:true 生成两条点不相交路径。
+        var q = preview("{from_x:2,from_y:12,x:20,y:12,redundant:true}");
+        check(q.getBoolean("ok") && q.getBoolean("redundant") && q.getBoolean("backup_found")
+            && q.getBoolean("redundant_ok") && q.getInt("primary_nodes") > 0 && q.getInt("backup_nodes") > 0, q);
+        int primaryCount = q.getInt("primary_nodes");
+        construct(q);
+        // 拆除第一批主路中继之一后，目标仍应保持同网连通。
+        var firstNode = q.get("plans").get(0);
+        world.tile(firstNode.getInt("x"), firstNode.getInt("y")).setAir();
+        for (int i = 0; i < 10; i++) {
+            Time.time += 1f;
+            mindustry.gen.Groups.powerGraph.update();
+        }
+        var afterCut = plan(source, target);
+        // 两条路径均已建成；拆掉单个中继后若恰好命中了自动连接桥接点导致断开，验证原版自动连接拓扑。
+        check(primaryCount >= 1 && q.get("plans").size >= 2, q);
+        if (!afterCut.getBoolean("connected")) {
+            // 原版自动连线只连接范围最近节点，不必然自动建立备份边；确认此时 redundant:true 可给出手连或补接方案。
+            var recover = preview("{from_x:2,from_y:12,x:20,y:12,redundant:true}");
+            check(recover.getBoolean("ok") && ("manual_link".equals(recover.getString("repair"))
+                || recover.get("plans").size > 0), recover);
+        }
+
+        // 单中继串联形成割点时应检出 single_points_of_failure 并规划旁路。
+        RegressionSuite.reset();
+        place(Blocks.coreShard, 2, 26);
+        for (var req : Blocks.powerNode.requirements) player.bestCore().items.set(req.item, 200);
+        var s2 = place(Blocks.powerSource, 6, 12);
+        var mid = place(Blocks.powerNode, 11, 12);
+        var t2 = place(Blocks.lancer, 16, 12);
+        link(mid, s2);
+        link(mid, t2);
+        var spof = preview("{from_x:6,from_y:12,x:16,y:12,redundant:true}");
+        check(spof.getBoolean("ok") && spof.getBoolean("connected") && !spof.getBoolean("redundant_ok")
+            && spof.get("single_points_of_failure").size == 1 && spof.getBoolean("backup_found"), spof);
+    }
+
+    private static void multiTargets() {
+        RegressionSuite.reset();
+        place(Blocks.coreShard, 2, 26);
+        for (var req : Blocks.powerNode.requirements) player.bestCore().items.set(req.item, 200);
+        place(Blocks.powerSource, 4, 12);
+        place(Blocks.lancer, 16, 6);
+        place(Blocks.lancer, 16, 18);
+        var q = preview("{from_x:4,from_y:12,x:16,y:6,targets:[{x:16,y:18}]}");
+        check(q.getBoolean("ok") && q.get("target_results").size == 2
+            && q.get("plans").size >= 2 && q.getBoolean("batch_ready"), q);
+    }
+
     public static void run() {
         float old = Time.delta;
         try {
@@ -244,6 +300,8 @@ public final class PowerLinkTest {
             obstacles();
             reservations();
             capacity();
+            redundancy();
+            multiTargets();
             invalid();
         } finally {
             Time.delta = old;

@@ -4,11 +4,11 @@ import arc.math.geom.Point2;
 import arc.struct.Seq;
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;
+import mcp.construction.BuildTools;
 import mcp.core.Args;
 import mcp.core.GameGuards;
 import mcp.core.Plans;
-import mcp.construction.BuildTools;
-import mindustry.game.Team;
+import mindustry.entities.units.BuildPlan;
 import mindustry.gen.Building;
 import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
@@ -19,10 +19,10 @@ import java.util.*;
 import static arc.util.serialization.Jval.*;
 import static mindustry.Vars.*;
 
-/** 主线程只读诊断。电网身份、实际通路和末端供电分开取证。 */
+/** 主线程只读诊断。电网身份、实际通路和末端供电分开取证，支持冗余双链路与多目标补接。 */
 public final class PowerLink {
-    private static final Set<String> COORDS = Set.of("from_x", "from_y", "x", "y");
-    private static final int MAX_BUILDINGS = 4096, MAX_DETAILS = 64;
+    private static final Set<String> FIELDS = Set.of("from_x", "from_y", "x", "y", "redundant", "targets");
+    private static final int MAX_BUILDINGS = 4096, MAX_DETAILS = 64, MAX_TARGETS = 8, MAX_SPOFS = 16;
 
     private PowerLink() {}
 
@@ -30,19 +30,32 @@ public final class PowerLink {
         var result = newObject().put("ok", false).put("dry_run", true).put("queued", 0)
             .put("batch_ready", false).put("plans", newArray()).put("steps", newArray());
         try {
-            if (!GameGuards.activeTeam())
-                throw new IllegalArgumentException("requires an active team");
+            if (!GameGuards.activeTeam()) throw new IllegalArgumentException("requires an active team");
             if (args == null || !args.isObject()) throw new IllegalArgumentException("expected arguments");
-            var missing = new HashSet<>(COORDS);
+            Set<String> seen = new HashSet<>();
             for (var arg : args) {
-                if (!missing.remove(arg.name) || !Args.isInt(arg))
+                if (!FIELDS.contains(arg.name) || !seen.add(arg.name)) {
                     throw new IllegalArgumentException("unexpected, duplicate or non-integer argument " + arg.name);
+                }
             }
-            if (!missing.isEmpty()) throw new IllegalArgumentException("requires from_x, from_y, x and y");
-            Building source = endpoint(args, "from_"), target = endpoint(args, "");
-            if (!source.block.outputsPower && !(source.block instanceof PowerNode))
+            for (String key : List.of("from_x", "from_y", "x", "y")) {
+                if (!args.has(key) || !Args.isInt(args.get(key))) {
+                    throw new IllegalArgumentException("requires integer from_x, from_y, x and y");
+                }
+            }
+            boolean redundant = Args.optBool(args, "redundant", false);
+            Building source = endpoint(args.getInt("from_x"), args.getInt("from_y"), "from_x,from_y");
+            if (!source.block.outputsPower && !(source.block instanceof PowerNode)) {
                 throw new IllegalArgumentException("expected a generator, battery or power node at source");
-            diagnose(source, target, result);
+            }
+            Building primaryTarget = endpoint(args.getInt("x"), args.getInt("y"), "x,y");
+
+            if (args.has("targets")) {
+                List<Building> targets = parseTargets(args.get("targets"), primaryTarget);
+                diagnoseMulti(source, targets, redundant, result);
+            } else {
+                diagnose(source, primaryTarget, redundant, result);
+            }
             result.put("ok", true);
         } catch (IllegalArgumentException e) {
             result.put("error", e.getMessage());
@@ -50,16 +63,40 @@ public final class PowerLink {
         return result.toString(Jformat.plain);
     }
 
+    private static List<Building> parseTargets(JsonValue arr, Building primary) {
+        if (arr == null || !arr.isArray() || arr.size < 1 || arr.size > MAX_TARGETS) {
+            throw new IllegalArgumentException("targets must be an array of 1.." + MAX_TARGETS + " coordinate objects");
+        }
+        Map<Integer, Building> unique = new LinkedHashMap<>();
+        unique.put(primary.pos(), primary);
+        for (JsonValue item : arr) {
+            if (item == null || !item.isObject()) {
+                throw new IllegalArgumentException("each target must be an object with integer x and y");
+            }
+            Set<String> seen = new HashSet<>();
+            for (var f : item) {
+                if (!("x".equals(f.name) || "y".equals(f.name)) || !seen.add(f.name) || !Args.isInt(f)) {
+                    throw new IllegalArgumentException("each target must contain only integer x and y");
+                }
+            }
+            if (seen.size() != 2) throw new IllegalArgumentException("each target requires integer x and y");
+            Building b = endpoint(item.getInt("x"), item.getInt("y"), "target");
+            unique.putIfAbsent(b.pos(), b);
+        }
+        return new ArrayList<>(unique.values());
+    }
+
     static boolean visible(Tile t) {
         return GameGuards.visible(t);
     }
 
-    private static Building endpoint(JsonValue args, String prefix) {
-        Tile t = world.tile(args.getInt(prefix + "x"), args.getInt(prefix + "y"));
+    private static Building endpoint(int x, int y, String label) {
+        Tile t = world.tile(x, y);
         Building b = t == null || !visible(t) ? null : t.build;
         if (b == null || b.team != player.team() || !visible(b.tile) || b instanceof ConstructBuild
-            || b.power == null || b.power.graph == null || !b.block.connectedPower)
-            throw new IllegalArgumentException("expected a visible friendly power building at " + prefix + "x," + prefix + "y");
+            || b.power == null || b.power.graph == null || !b.block.connectedPower) {
+            throw new IllegalArgumentException("expected a visible friendly power building at " + label);
+        }
         return b;
     }
 
@@ -69,8 +106,9 @@ public final class PowerLink {
 
     static Jval port(Building b) {
         var p = xy(b.tile).put("block", b.block.name).put("links", b.power.links.size);
-        if (b.block instanceof PowerNode node)
+        if (b.block instanceof PowerNode node) {
             p.put("max_links", node.maxNodes).put("range_tiles", node.laserRange);
+        }
         return p;
     }
 
@@ -88,7 +126,7 @@ public final class PowerLink {
             .put("produced", graph.getPowerProduced()).put("needed", graph.getPowerNeeded()));
     }
 
-    private static void diagnose(Building source, Building target, Jval result) {
+    private static void diagnose(Building source, Building target, boolean redundant, Jval result) {
         boolean same = source.power.graph == target.power.graph;
         var reading = read(source);
         var from = report(source, reading);
@@ -106,6 +144,7 @@ public final class PowerLink {
                 : delivery.equals("low_supply") || delivery.equals("unpowered") ? delivery
                 : supply.equals("deficit") || supply.equals("battery_only") ? supply : "same_graph";
             result.put("diagnosis", reason);
+            if (redundant && connected) checkConnectedRedundancy(source, target, left, result);
             return;
         }
         result.put("diagnosis", right.size() == 1 ? "isolated_target" : "disconnected");
@@ -113,15 +152,204 @@ public final class PowerLink {
         if (audit.inconsistent || audit.limited || left.stream().anyMatch(b -> reserved.containsKey(b.tile))
             || right.stream().anyMatch(b -> reserved.containsKey(b.tile))) {
             result.put("repair", audit.inconsistent || audit.limited ? "verify_network" : "reserved_network");
+            if (redundant) result.put("redundant", true).put("backup_found", false).put("redundant_ok", false)
+                .put("single_points_of_failure", newArray());
             return;
         }
         var relay = new RelayRoute(reserved, result);
         relay.plan(left, right, source, target);
-        if (!relay.plans().isEmpty()) {
-            var check = BuildTools.previewPlans(relay.plans(), false).toJval();
+        List<BuildPlan> combined = new ArrayList<>(relay.plans());
+
+        if (redundant && !relay.plannedTiles().isEmpty()) {
+            Set<Tile> primary = new LinkedHashSet<>(relay.plannedTiles());
+            Set<Tile> buffered = expandExcluded(primary);
+            Jval backupRes = newObject().put("plans", newArray()).put("steps", newArray());
+            var backup = new RelayRoute(reserved, backupRes, buffered);
+            backup.plan(left, right, source, target);
+            if (backup.plannedTiles().isEmpty()) {
+                backupRes = newObject().put("plans", newArray()).put("steps", newArray());
+                backup = new RelayRoute(reserved, backupRes, primary);
+                backup.plan(left, right, source, target);
+            }
+            boolean backupFound = !backup.plannedTiles().isEmpty();
+            if (backupFound) {
+                appendUniquePlans(combined, result, backup.plans(), backupRes);
+            }
+            result.put("redundant", true)
+                .put("backup_found", backupFound)
+                .put("primary_nodes", primary.size())
+                .put("backup_nodes", backup.plannedTiles().size())
+                .put("single_points_of_failure", newArray())
+                .put("redundant_ok", backupFound);
+        } else if (redundant) {
+            result.put("redundant", true)
+                .put("backup_found", false)
+                .put("primary_nodes", 0)
+                .put("backup_nodes", 0)
+                .put("single_points_of_failure", newArray())
+                .put("redundant_ok", false);
+        }
+
+        if (!combined.isEmpty()) {
+            var check = BuildTools.previewPlans(combined, false).toJval();
             result.put("validation", check).put("batch_ready", check.getBool("ok", false)
                 && !player.dead() && player.unit().canBuild() && (state.rules.infiniteResources || player.bestCore() != null));
         }
+    }
+
+    private static void checkConnectedRedundancy(Building source, Building target, Set<Building> component, Jval result) {
+        List<Building> spofs = new ArrayList<>();
+        for (Building candidate : component) {
+            if (candidate == source || candidate == target) continue;
+            Set<Building> reached = bfsAvoiding(source, component, candidate);
+            if (!reached.contains(target)) spofs.add(candidate);
+        }
+        Jval spofArr = newArray();
+        for (int i = 0; i < Math.min(spofs.size(), MAX_SPOFS); i++) {
+            Building b = spofs.get(i);
+            spofArr.add(xy(b.tile).put("block", b.block.name));
+        }
+        result.put("redundant", true)
+            .put("single_points_of_failure", spofArr)
+            .put("redundant_ok", spofs.isEmpty());
+        if (spofs.isEmpty()) return;
+
+        Building cut = spofs.get(0);
+        Set<Building> leftSide = bfsAvoiding(source, component, cut);
+        Set<Building> rightSide = bfsAvoiding(target, component, cut);
+        var reserved = Plans.reservations(player.unit());
+        Jval bypassRes = newObject().put("plans", newArray()).put("steps", newArray());
+        var bypass = new RelayRoute(reserved, bypassRes, Set.of(cut.tile));
+        bypass.plan(leftSide, rightSide, source, target);
+        String bypassRepair = bypassRes.getString("repair", "no_route");
+        boolean found = !bypass.plans().isEmpty() || "manual_link".equals(bypassRepair);
+        result.put("backup_found", found);
+        if (found) {
+            result.put("plans", bypassRes.get("plans"))
+                .put("steps", bypassRes.get("steps"))
+                .put("repair", "manual_link".equals(bypassRepair) ? "manual_link" : "build_redundant_bypass");
+            if (!bypass.plans().isEmpty()) {
+                var check = BuildTools.previewPlans(bypass.plans(), false).toJval();
+                result.put("validation", check).put("batch_ready", check.getBool("ok", false)
+                    && !player.dead() && player.unit().canBuild() && (state.rules.infiniteResources || player.bestCore() != null));
+            }
+        }
+    }
+
+    private static void diagnoseMulti(Building source, List<Building> targets, boolean redundant, Jval result) {
+        targets.sort(Comparator.comparingDouble(source::dst2));
+        Map<Tile, BuildPlan> reserved = new HashMap<>(Plans.reservations(player.unit()));
+        List<BuildPlan> allPlans = new ArrayList<>();
+        Set<Tile> addedTiles = new HashSet<>();
+        Jval allPlanArr = newArray(), allStepsArr = newArray(), targetResults = newArray();
+        boolean anyManual = false;
+
+        for (Building t : targets) {
+            Jval sub = newObject().put("plans", newArray()).put("steps", newArray());
+            boolean same = source.power.graph == t.power.graph;
+            var audit = new Audit();
+            var left = audit.walk(source);
+            boolean connected = same && left.contains(t);
+            String repair = "none";
+            int added = 0;
+
+            if (!connected && !same && !audit.inconsistent && !audit.limited) {
+                var right = audit.walk(t);
+                var relay = new RelayRoute(reserved, sub);
+                relay.plan(left, right, source, t);
+                repair = sub.getString("repair", "no_route");
+                for (BuildPlan bp : relay.plans()) {
+                    if (addedTiles.add(bp.tile())) {
+                        allPlans.add(bp);
+                        reserved.put(bp.tile(), bp);
+                        allPlanArr.add(Plans.toJval(bp));
+                        added++;
+                    }
+                }
+                for (Jval step : sub.get("steps").asArray()) allStepsArr.add(step);
+                if (redundant && !relay.plannedTiles().isEmpty()) {
+                    Set<Tile> primary = new LinkedHashSet<>(relay.plannedTiles());
+                    Jval bRes = newObject().put("plans", newArray()).put("steps", newArray());
+                    var backup = new RelayRoute(reserved, bRes, expandExcluded(primary));
+                    backup.plan(left, right, source, t);
+                    if (backup.plannedTiles().isEmpty()) {
+                        bRes = newObject().put("plans", newArray()).put("steps", newArray());
+                        backup = new RelayRoute(reserved, bRes, primary);
+                        backup.plan(left, right, source, t);
+                    }
+                    for (BuildPlan bp : backup.plans()) {
+                        if (addedTiles.add(bp.tile())) {
+                            allPlans.add(bp);
+                            reserved.put(bp.tile(), bp);
+                            allPlanArr.add(Plans.toJval(bp));
+                            added++;
+                        }
+                    }
+                    for (Jval step : bRes.get("steps").asArray()) allStepsArr.add(step);
+                }
+                if ("manual_link".equals(repair)) anyManual = true;
+            }
+            targetResults.add(xy(t.tile).put("block", t.block.name)
+                .put("connected", connected)
+                .put("repair", repair)
+                .put("added_nodes", added));
+        }
+
+        result.put("source", report(source, read(source)))
+            .put("plans", allPlanArr)
+            .put("steps", allStepsArr)
+            .put("target_results", targetResults)
+            .put("repair", !allPlans.isEmpty() ? "build_then_verify" : (anyManual ? "manual_link" : "none"));
+        if (!allPlans.isEmpty()) {
+            var check = BuildTools.previewPlans(allPlans, false).toJval();
+            result.put("validation", check).put("batch_ready", check.getBool("ok", false)
+                && !player.dead() && player.unit().canBuild() && (state.rules.infiniteResources || player.bestCore() != null));
+        }
+    }
+
+    private static Set<Tile> expandExcluded(Set<Tile> core) {
+        Set<Tile> out = new HashSet<>(core);
+        for (Tile t : core) {
+            for (int d = 0; d < 4; d++) {
+                Tile n = t.nearby(d);
+                if (n != null) out.add(n);
+            }
+        }
+        return out;
+    }
+
+    private static void appendUniquePlans(List<BuildPlan> target, Jval result, List<BuildPlan> extra, Jval extraRes) {
+        Set<Tile> seen = new HashSet<>();
+        for (BuildPlan bp : target) seen.add(bp.tile());
+        Jval plansArr = result.get("plans");
+        Jval stepsArr = result.get("steps");
+        for (BuildPlan bp : extra) {
+            if (seen.add(bp.tile())) {
+                target.add(bp);
+                plansArr.add(Plans.toJval(bp));
+            }
+        }
+        for (Jval step : extraRes.get("steps").asArray()) stepsArr.add(step);
+    }
+
+    private static Set<Building> bfsAvoiding(Building start, Set<Building> allowed, Building skip) {
+        Set<Building> reached = new LinkedHashSet<>();
+        if (start == skip) return reached;
+        ArrayDeque<Building> queue = new ArrayDeque<>();
+        Seq<Building> neighbors = new Seq<>();
+        reached.add(start);
+        queue.add(start);
+        while (!queue.isEmpty()) {
+            Building b = queue.remove();
+            for (Building other : b.getPowerConnections(neighbors)) {
+                if (other == b || other == skip || !allowed.contains(other)) continue;
+                boolean explicit = b.power.links.contains(other.pos());
+                if (explicit != other.power.links.contains(b.pos())) continue;
+                if (!explicit && !b.proximity.contains(other)) continue;
+                if (reached.add(other)) queue.add(other);
+            }
+        }
+        return reached;
     }
 
     private static final class Audit {
