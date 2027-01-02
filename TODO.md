@@ -35,15 +35,15 @@
 
 **目标**：从“单机塔防工程兵”升级为“能造 Poly 自动修重建、能编队作战和打进攻图”。
 
-- [ ] 新增 Layer 3 包 `mcp.squad` 与 2 个聚合工具：`list_units`、`command_units`
+- [x] 新增 Layer 3 包 `mcp.squad` 与 2 个聚合工具：`list_units`、`command_units`
   - `list_units`：按兵种/区域汇总己方单位（数量、血量分布、当前 `UnitCommand`/`UnitStance`、是否被处理器 `@flag` 占用）以及兵厂/重构厂状态与集结点。
   - `command_units`：封装 v160.9 原版协议：
     - `action: "move" | "attack"` → `Call.commandUnits`（支持按兵种/半径/ID 编队、集火敌兵或敌建筑、路径点排队 `queue`）。
     - `action: "set_command"` → `Call.setUnitCommand`（支持一键切换 Mono `mine`、Poly/Mega `repair`/`rebuild` 等）。
-    - `action: "set_stance"` → `Call.setUnitStance`（`patrol` / `hold_position` / `pursue_target` / `hold_fire` / `boost` / `ram` / `stop`）。
+    - `action: "set_stance"` → `Call.setUnitStance`（`patrol` / `pursuetarget` / `holdfire` / `boost` / `ram` / `stop` / `mineauto`，兼容下划线/驼峰）。
     - `action: "set_rally"` → `Call.commandBuilding`（设置兵厂/重构厂集结点）。
-- [ ] 在 `BlueprintCatalog` 补充 3–5 套经无头仿真验证的造兵蓝图（如 `mono` / `poly` / `flare` 兵厂）与模块化实弹防线微蓝图。
-- [ ] 补齐 `SquadTest` 与 `scripts/test-mcp.py` 校验，并同步 `BlueprintTest` 全四向与仿真检查。
+- [x] 在 `BlueprintCatalog` 补充 3–5 套经无头仿真验证的造兵蓝图（如 `mono` / `poly` / `flare` 兵厂）与模块化实弹防线微蓝图。
+- [x] 补齐 `SquadTest` 与 `scripts/test-mcp.py` 校验，并同步 `BlueprintTest` 全四向与仿真检查。
 
 **验收标准**：
 - `./scripts/test.sh` 全量通过（含 `ArchitectureTest`、`SquadTest`、`BlueprintTest`）。

@@ -1,10 +1,10 @@
 # 精选蓝图库 (`blueprint`)
 
-`blueprint` 工具内置 **16 套经 Mindustry v160.9 无头仿真和全四向施工校验**的赛普罗（Serpulo）蓝图，并支持导入任意原生 Mindustry Base64 蓝图串（`bXNja...`）。所有操作均为只读（`dry_run: true`、`queued: 0`）。
+`blueprint` 工具内置 **21 套经 Mindustry v160.9 无头仿真和全四向施工校验**的赛普罗（Serpulo）蓝图，并支持导入任意原生 Mindustry Base64 蓝图串（`bXNja...`）。所有操作均为只读（`dry_run: true`、`queued: 0`）。
 
 ## 工作流
 
-1. **查询目录**：调用 `blueprint` 传 `action: "list"`（待命态也可用），可按 `category`（`production` / `power`）、`product`、`no_titanium` 筛选。局内会实时返回 `cost`、`banned_blocks`、`affordable`。
+1. **查询目录**：调用 `blueprint` 传 `action: "list"`（待命态也可用），可按 `category`（`production` / `power` / `unit` / `defense`）、`product`、`no_titanium` 筛选。局内会实时返回 `cost`、`banned_blocks`、`affordable`。
 2. **选址或预览**：
    - 已知锚点时调用 `action: "preview"`，指定 `id` 或 `schematic`（二选一）、左下角 `x, y` 和可选 `rotation`（`0..3`）。
    - 自动选址时调用 `action: "find_site"`，可选 `x, y`（默认核心或机体）、`radius`（`1..40`，默认 `24`）和 `rotation`（省略时搜全部 4 个方向）。工具会避开障碍、已排队占位、刷怪冲击区与不可建地块，并对含泵蓝图强制要求泵格位于浅水。
@@ -39,6 +39,11 @@
 | `blast_3` | production | blast-compound | 是 | 否 | -72 | 2.25 blast-compound/s (100% sim) |
 | `coal_centrifuge_6` | production | coal | 是 | 否 | -252 | 12.0 coal/s (100% sim) |
 | `scrap_sand_8` | production | sand | 否 | 否 | -240 | 11.5 sand/s (96% sim) |
+| `unit_mono_1` | unit | mono | 否 | 否 | -72 | 1 mono / 35s (sim verified) |
+| `unit_flare_1` | unit | flare | 否 | 否 | -72 | 1 flare / 15s (sim verified) |
+| `unit_poly_1` | unit | poly | 否 | 否 | -252 | 1 poly / 35s (sim verified) |
+| `defense_hail_4` | defense | defense | 否 | 否 | -36 | 4 graphite hail + 3 large walls + 2 menders (4/4 loaded sim) |
+| `defense_duo_4` | defense | defense | 否 | 否 | -36 | 4 copper/graphite duo + 3 large walls + 2 menders (4/4 loaded sim) |
 
 > **提示**：`steam_water_1` 零煤自循环，但所有泵必须位于浅水，建成后需短暂接通任意电源启动培育机。
 

@@ -81,7 +81,7 @@ ln -s "$PWD/skills/mindustry-commander" "$skill_dir/"
 
 ## 模块与工具
 
-[模块导航](docs/architecture.md)按职责列出 45 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，十个业务包分别处理地图、采矿、物流、生产、施工、电力、蓝图、防御、战斗和机体调度。
+[模块导航](docs/architecture.md)按职责列出 47 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，十一个业务包分别处理地图、采矿、物流、生产、施工、电力、蓝图、军团、防御、战斗和机体调度。
 
 `get_status` 单独返回 `game_over`、`result`、`winner_team` 和己方有效 `core_count`。未进入对局时核心数为 `null`，结果为 `unknown`。局中未结算为 `ongoing`，暂停或零核心不能单独判负。收到终局标志但尚无胜方包时结果仍为 `unknown`，有胜方后按当前队伍显示 `victory` 或 `defeat`。
 
@@ -122,6 +122,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 | 只排工厂 | [`plan_factory_array`](docs/factory-array.md) 指定首排外侧原料入口、产品、台数和带型 | 逐排接通原料、成品和所需电力，保留门背面的空格 |
 | 整片矿区出货 | [`plan_production`](docs/planner.md#整片直采) 指定原矿并省略每秒产量 | 复核分线和剩余矿格 |
 | 精选蓝图与自定义 Base64 | [`blueprint`](docs/blueprint.md) 先 `list` 再 `find_site` 或 `preview` | 交 `validate_plan`/`execute_plan` 施工，按 `ports` 接线与供电 |
+| 军团与兵厂指挥 | [`list_units` / `command_units`](docs/squad.md) | 排兵移动/集火、`mono` 自动采矿、`poly` 自动修重建与兵厂集结点 |
 
 要从矿区供应四台满载硅厂，可用 `plan_production` 预览 `{"x":14,"y":16,"radius":14,"product":"silicon","target_per_sec":6}`。将中心和半径调到能覆盖相对的煤区、沙区和中间空地。规划器先尝试[整组预留进出料通道](docs/group-planning.md)，建成后需要外接电力。
 

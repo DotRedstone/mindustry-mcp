@@ -61,6 +61,8 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 
 ## 交付与停止
 
+- 硅与铅稳定后优先用 `blueprint`（`category: "unit"`）建造 `unit_mono_1` 或 `unit_poly_1`（零钛）。单位出厂后用 `list_units` 核查状态，用 `command_units` 将 `mono` 设为 `mine`、`poly` 设为 `repair` 或 `rebuild`，为兵厂设置 `set_rally`，并用 `move`/`attack` 编队支援前线。默认不抢 `LogicAI` 接管的单位。
+
 仅在授权范围内执行。核对预览、成本、缺料和外部依赖，取 `plans` 和适用的 `allow_merge` 交给 `validate_plan`。通过后用 `execute_plan` 明确传 `dry_run:false`，保留原单。一次只跑一单。`inspect_task` 按 `task_id` 查 `state`。施工被回援暂停时保留任务，受阻时查失败格和现场，避免重复整单。重生后复查旧单和队列。若 `invalidated` 且 `resumable: true`，确认同局同队新机体就绪后用 `resume_task` 仅传原 `task_id`。校验失败先排障，不重复提交。原始 `batch_build` 不支持续建。队列归零时对照原单逐段查现场，确认缺口再补。优先复查发电进料、断带两端和末端炮位，记录被跳过的抢修项。
 
 完工后让带线填充，检查末台和核心入口。用 `sample_production` 观察缺料、欠电和积压，结合货物流向、接收端库存和同期消耗判断实收。分清预览、入队、完工和稳定交货。汇报新增防区、投产矿区、实际回库、仍受阻的项目和下一步。

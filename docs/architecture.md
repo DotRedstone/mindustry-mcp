@@ -1,6 +1,6 @@
 # 模块与工具导航
 
-45 个 MCP 工具按主要职责分为十一组，底层由 `mcp.core` 支撑。点击包名可进入源码目录。在线实例提供的工具和参数以该实例的 `tools/list` 为准。
+47 个 MCP 工具按主要职责分为十二组，底层由 `mcp.core` 支撑。点击包名可进入源码目录。在线实例提供的工具和参数以该实例的 `tools/list` 为准。
 
 [整局指挥 Skill](../skills/mindustry-commander/SKILL.md) 在会话中协调各分区的工具。陆防和岸防共用 `forward` 参数语义，默认在调用者选定的防区内优先提前接敌。选区中心、跨区复查和波间扩建由指挥会话决定。
 
@@ -14,7 +14,8 @@
 | 生产 [`mcp.production`](../src/main/java/mcp/production/) | `get_recipes`、`analyze_capacity`、`audit_production`、`sample_production`、`plan_production`、`plan_factory_array` | 查询配方和基础造价、核对发电输入、[估算产能](capacity.md)、审计和[采样](sampling.md)。`ProductionPlanner` 生成[产线蓝图](planner.md)，`PlannerSites` 负责[矿厂分区](factory-layout.md)，[`SiliconGroup`](group-planning.md) 为四台满载硅厂预留进出料通道，`OreField` 负责整片直采。`FactoryArray` 单独规划[并联加工区](factory-array.md)。 |
 | 施工 [`mcp.construction`](../src/main/java/mcp/construction/) | `queue_build`、`batch_build`、`queue_deconstruct`、`configure_block`、`validate_plan`、`execute_plan`、`inspect_task`、`resume_task`、`cancel_task`、`salvage_ruins`、`plan_repairs` | `BuildSafety` 为薄门面，委托给 `Plans` 与 `PlanSafety`。`BuildTools.previewPlans/submitPlans` 和 `ConstructionTask.validatePlans` 提供强类型内部校验，避免模块间 JSON 往返。`BlockConfigTools` 通过 `Call.tileConfig` 配置已建成建筑（电杆手连、兵厂选兵、筛选与开关）。`ConstructionTask` 负责[分批执行、换机续建和验收](construction.md)。[战损抢修](repair.md)生成重建清单。`AutoSalvage` 单独复核[拆除目标](salvage.md)。 |
 | 电力 [`mcp.power`](../src/main/java/mcp/power/) | `audit_power`、`plan_power_link` | `PowerAudit` 按网统计失电负载，与状态和补接工具共用 `PowerReading`。`PowerLink` 核实电网、通路和受电状态，`RelayRoute` 生成[中继补接预览](power-link.md)。 |
-| 蓝图 [`mcp.blueprint`](../src/main/java/mcp/blueprint/) | `blueprint` | 内置 16 套仿真验证的赛普罗蓝图与自定义 Base64 解码，支持[目录筛选、只读预览与自动旋转选址](blueprint.md)。施工交给 `mcp.construction`。 |
+| 蓝图 [`mcp.blueprint`](../src/main/java/mcp/blueprint/) | `blueprint` | 内置 21 套仿真验证的赛普罗蓝图（产线/发电/造兵/实弹防线）与自定义 Base64 解码，支持[目录筛选、只读预览与自动旋转选址](blueprint.md)。施工交给 `mcp.construction`。 |
+| 军团 [`mcp.squad`](../src/main/java/mcp/squad/) | `list_units`、`command_units` | 基于原版 v8 RTS 协议查询单位与兵厂状态，执行编队移动/集火、切换单位命令/姿态与兵厂集结点（[squad](squad.md)）。 |
 | 防御 [`mcp.defense`](../src/main/java/mcp/defense/) | `predict_enemy_routes`、`plan_coastal_defense`、`plan_ground_defense`、`plan_ground_funnel`、`plan_air_defense` | 基于当前地图[预测地面和海军路线](mechanics/enemy-pathing.md)，结合现有炮台就绪状态预览[陆路防线与断电补炮](ground-defense.md)与[岸防阵地](coastal-defense.md)，核对[侧路封堵](ground-funnel.md)和[防空线](air-defense.md)。施工和装弹分别交给施工、物流模块。 |
 | 战斗 [`mcp.combat`](../src/main/java/mcp/combat/) | `get_enemies`、`set_auto_target` | 查询可见敌情，按同步规则[预估下一波](wave-forecast.md)，控制机体[瞄准、开火和追击](combat-tactics.md)。普通追击受驻守范围限制。[漏防回援](intercept.md)可跨守点保护核心或指定地点。 |
 | 机体调度 [`mcp.autonomy`](../src/main/java/mcp/autonomy/) | `move_to`、`control_autonomy`、`set_guard`、`set_patrol`、`set_auto_retreat` | Layer 1。`AutonomyControl` 决定[任务优先级](autonomy-control.md)。[驻守巡逻](guard-patrol.md)和[撤退](retreat.md)提供目的地，`FlightControl` 统一执行飞行。 |
@@ -26,7 +27,7 @@
 - **Layer 0**：`mcp.core`（零 `mcp.*` 依赖）
 - **Layer 1**：`mcp.autonomy`、`mcp.logistics`（仅依赖 `mcp.core`）
 - **Layer 2**：`mcp.world`、`mcp.construction`、`mcp.mining`（依赖 Layer 0–1）
-- **Layer 3**：`mcp.blueprint`、`mcp.combat`、`mcp.power`、`mcp.production`（依赖 Layer 0–2）
+- **Layer 3**：`mcp.blueprint`、`mcp.combat`、`mcp.power`、`mcp.production`、`mcp.squad`（依赖 Layer 0–2）
 - **Layer 4**：`mcp.defense`（依赖 Layer 0–3）
 - **Layer 5**：`mcp` 根包（禁止任何子包反向引用）
 
