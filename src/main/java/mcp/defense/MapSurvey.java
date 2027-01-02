@@ -209,6 +209,7 @@ public final class MapSurvey {
         var thClusters = findClusters(w, h, t -> t.overlay() == Blocks.oreThorium && !t.solid(), 6);
         List<Map.Entry<String, List<Cluster>>> oreEntries = new ArrayList<>();
         List<Cluster> copperClusters = List.of();
+        List<Cluster> leadClusters = List.of();
         List<Cluster> coalClusters = List.of();
         for (var entry : List.of(
             Map.entry("copper", findClusters(w, h, t -> t.overlay() == Blocks.oreCopper && !t.solid(), 6)),
@@ -221,6 +222,7 @@ public final class MapSurvey {
             var list = new ArrayList<>(entry.getValue());
             list.sort(Comparator.comparingDouble(c -> Math.hypot(c.cx - refX, c.cy - refY)));
             if (entry.getKey().equals("copper")) copperClusters = list;
+            if (entry.getKey().equals("lead")) leadClusters = list;
             if (entry.getKey().equals("coal")) coalClusters = list;
             oreEntries.add(Map.entry(entry.getKey(), list));
         }
@@ -389,6 +391,11 @@ public final class MapSurvey {
             oreObj.put(entry.getKey(), arr);
         }
         Jval recPowerArr = findRecommendedPowerSites(coalClusters, safeMask, spawns, refX, refY, w, h);
+        List<int[]> coastalCenters = new ArrayList<>();
+        Jval recCoastalArr = findRecommendedCoastalFronts(
+            core, spawns, dropR, safeMask, copperClusters, coalClusters, w, h, coastalCenters);
+        Jval recAirArr = findRecommendedAirFronts(
+            core, spawns, dropR, safeMask, minCut.fronts(), leadClusters, coastalCenters, w, h);
 
         // 波次节奏摘要
         int winWave = state.rules.winWave > 0 ? state.rules.winWave : 30;
@@ -448,6 +455,8 @@ public final class MapSurvey {
             .put("chokepoints", chokesArr)
             .put("recommended_fronts", frontsArr)
             .put("recommended_seals", recSealsArr)
+            .put("recommended_coastal_fronts", recCoastalArr)
+            .put("recommended_air_fronts", recAirArr)
             .put("forward_seals_verified", forwardSealsVerified)
             .put("recommended_power_sites", recPowerArr)
             .put("ore_clusters", oreObj)
@@ -539,6 +548,268 @@ public final class MapSurvey {
 
     private static Jval sealJval(SealSeg seg) {
         return newObject().put("x1", seg.x1).put("y1", seg.y1).put("x2", seg.x2).put("y2", seg.y2);
+    }
+
+    private static Jval findRecommendedCoastalFronts(
+        CoreBuild core, List<Tile> spawns, int dropR, boolean[] safeMask,
+        List<Cluster> copperClusters, List<Cluster> coalClusters, int w, int h,
+        List<int[]> outCenters
+    ) {
+        Jval arr = newArray();
+        if (core == null || spawns.isEmpty()) return arr;
+        int refX = core.tileX(), refY = core.tileY();
+
+        // 纯水域 4 邻接 BFS（陆地出生点用 EnemyRoutes(naval) 会报 invalid_start_terrain）。
+        boolean[] navalWater = new boolean[w * h];
+        int[] q = new int[w * h];
+        int head = 0, tail = 0;
+        int seedR = Math.max(12, dropR);
+        int seedR2 = seedR * seedR;
+        for (Tile sp : spawns) {
+            int minX = Math.max(0, sp.x - seedR), maxX = Math.min(w - 1, sp.x + seedR);
+            int minY = Math.max(0, sp.y - seedR), maxY = Math.min(h - 1, sp.y + seedR);
+            for (int y = minY; y <= maxY; y++) {
+                for (int x = minX; x <= maxX; x++) {
+                    if ((x - sp.x) * (x - sp.x) + (y - sp.y) * (y - sp.y) > seedR2) continue;
+                    int pos = y * w + x;
+                    if (navalWater[pos]) continue;
+                    Tile t = world.tile(x, y);
+                    if (t != null && !t.solid() && t.floor().isLiquid) {
+                        navalWater[pos] = true;
+                        q[tail++] = pos;
+                    }
+                }
+            }
+        }
+        int[] dx4 = {1, 0, -1, 0}, dy4 = {0, 1, 0, -1};
+        while (head < tail) {
+            int cur = q[head++];
+            int cx = cur % w, cy = cur / w;
+            for (int d = 0; d < 4; d++) {
+                int nx = cx + dx4[d], ny = cy + dy4[d];
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                int np = ny * w + nx;
+                if (navalWater[np]) continue;
+                Tile nt = world.tile(nx, ny);
+                if (nt != null && !nt.solid() && nt.floor().isLiquid) {
+                    navalWater[np] = true;
+                    q[tail++] = np;
+                }
+            }
+        }
+
+        int nwx = -1, nwy = -1;
+        double bestWaterDist = Double.POSITIVE_INFINITY;
+        for (int y = Math.max(0, refY - 36); y <= Math.min(h - 1, refY + 36); y++) {
+            for (int x = Math.max(0, refX - 36); x <= Math.min(w - 1, refX + 36); x++) {
+                if (!navalWater[y * w + x]) continue;
+                double d = Math.hypot(x - refX, y - refY);
+                if (d < bestWaterDist) {
+                    bestWaterDist = d;
+                    nwx = x; nwy = y;
+                }
+            }
+        }
+        if (nwx < 0 || bestWaterDist > 36.0) return arr;
+
+        record Cand(int x, int y, int facing, int ex, int ey, double distCore,
+                    Cluster coal, double dCoal, Cluster copper, double dCopper, double score) {}
+        List<Cand> cands = new ArrayList<>();
+        int minX = Math.max(0, refX - 32), maxX = Math.min(w - 1, refX + 32);
+        int minY = Math.max(0, refY - 32), maxY = Math.min(h - 1, refY + 32);
+        for (int y = minY; y <= maxY; y++) {
+            for (int x = minX; x <= maxX; x++) {
+                double dc = Math.hypot(x - refX, y - refY);
+                if (dc < 8.0 || dc > 32.0) continue;
+                int pos = y * w + x;
+                if (!safeMask[pos] || barrier(x, y)) continue;
+                Tile t = world.tile(x, y);
+                if (t == null || t.floor().isLiquid || t.block() != Blocks.air || inDropZone(t, spawns, 2f)) continue;
+
+                for (int facing = 0; facing < 4; facing++) {
+                    int fx = dx4[facing], fy = dy4[facing];
+                    int bx = -fx, by = -fy;
+                    int lx = dx4[(facing + 1) % 4], ly = dy4[(facing + 1) % 4];
+                    int ex = -1, ey = -1;
+                    for (int dist = 1; dist <= 3; dist++) {
+                        int wx = x + fx * dist, wy = y + fy * dist;
+                        if (wx < 0 || wy < 0 || wx >= w || wy >= h) break;
+                        if (navalWater[wy * w + wx]) { ex = wx; ey = wy; break; }
+                    }
+                    if (ex < 0) continue;
+
+                    int clearTiles = 0, dryTiles = 0;
+                    for (int r = 0; r < 4; r++) {
+                        for (int k = -4; k <= 3; k++) {
+                            int tx = x + bx * r + lx * k, ty = y + by * r + ly * k;
+                            if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
+                            if (Math.hypot(tx - refX, ty - refY) < 4.0) continue;
+                            Tile bt = world.tile(tx, ty);
+                            if (bt != null && !barrier(tx, ty) && safeMask[ty * w + tx]
+                                && bt.block() == Blocks.air && !inDropZone(bt, spawns, 1.5f)) {
+                                clearTiles++;
+                                if (!bt.floor().isLiquid) dryTiles++;
+                            }
+                        }
+                    }
+                    if (clearTiles < 26) continue;
+
+                    int waterCov = 0;
+                    for (int d = 1; d <= 16; d += 2) {
+                        for (int k = -8; k <= 8; k += 2) {
+                            int wx = x + fx * d + lx * k, wy = y + fy * d + ly * k;
+                            if (wx >= 0 && wy >= 0 && wx < w && wy < h && navalWater[wy * w + wx]) waterCov++;
+                        }
+                    }
+                    if (waterCov < 1) continue;
+
+                    Cluster nearCo = nearestSafeMaskCluster(x, y, coalClusters, safeMask, spawns, w, 80.0);
+                    Cluster nearCu = nearestSafeMaskCluster(x, y, copperClusters, safeMask, spawns, w, 80.0);
+                    double dCo = nearCo == null ? -1 : Math.hypot(x - nearCo.cx, y - nearCo.cy);
+                    double dCu = nearCu == null ? -1 : Math.hypot(x - nearCu.cx, y - nearCu.cy);
+                    double score = Math.hypot(x - nwx, y - nwy) * 2.5 - waterCov * 1.2
+                        - clearTiles * 0.8 - dryTiles * 0.25
+                        + (nearCo != null ? dCo * 0.15 : 25.0);
+                    cands.add(new Cand(x, y, facing, ex, ey, dc, nearCo, dCo, nearCu, dCu, score));
+                }
+            }
+        }
+        cands.sort(Comparator.comparingDouble(Cand::score));
+        for (Cand c : cands) {
+            if (outCenters.size() >= 2) break;
+            boolean tooClose = false;
+            for (int[] p : outCenters) {
+                if (Math.hypot(c.x - p[0], c.y - p[1]) < 22.0) { tooClose = true; break; }
+            }
+            if (tooClose) continue;
+            outCenters.add(new int[]{c.x, c.y});
+            arr.add(newObject()
+                .put("x", c.x).put("y", c.y)
+                .put("facing", c.facing)
+                .put("width", 8)
+                .put("recommended_turret", c.coal != null ? "hail" : "duo")
+                .put("naval_endpoint", newArray().add(c.ex).add(c.ey))
+                .put("dist_core", round1(c.distCore))
+                .put("nearest_coal", c.coal == null ? NULL : newObject().put("x", c.coal.cx).put("y", c.coal.cy).put("dist", round1(c.dCoal)))
+                .put("nearest_copper", c.copper == null ? NULL : newObject().put("x", c.copper.cx).put("y", c.copper.cy).put("dist", round1(c.dCopper))));
+        }
+        return arr;
+    }
+
+    private static Jval findRecommendedAirFronts(
+        CoreBuild core, List<Tile> spawns, int dropR, boolean[] safeMask,
+        List<ForwardMinCut.FrontRec> groundFronts, List<Cluster> leadClusters,
+        List<int[]> coastalCenters, int w, int h
+    ) {
+        Jval arr = newArray();
+        if (core == null || spawns.isEmpty()) return arr;
+        int refX = core.tileX(), refY = core.tileY();
+        int[] dx4 = {1, 0, -1, 0}, dy4 = {0, 1, 0, -1};
+        List<int[]> picked = new ArrayList<>();
+
+        for (Tile sp : spawns) {
+            if (picked.size() >= 2) break;
+            ForwardMinCut.FrontRec match = null;
+            for (var fr : groundFronts) {
+                if (fr.spawn() == sp || (fr.spawn().x == sp.x && fr.spawn().y == sp.y)) {
+                    match = fr;
+                    break;
+                }
+            }
+            if (match != null && pointToSegDist(match.x(), match.y(), sp.x, sp.y, refX, refY) <= 25.0) continue;
+
+            double vx = sp.x - refX, vy = sp.y - refY;
+            double vlen = Math.hypot(vx, vy);
+            if (vlen < 1.0) continue;
+            double ux = vx / vlen, uy = vy / vlen;
+            int facing = Math.abs(ux) >= Math.abs(uy) ? (ux >= 0 ? 0 : 2) : (uy >= 0 ? 1 : 3);
+            int fx = dx4[facing], fy = dy4[facing];
+            int bx = -fx, by = -fy;
+            int lx = dx4[(facing + 1) % 4], ly = dy4[(facing + 1) % 4];
+
+            int bestX = -1, bestY = -1;
+            double bestDist = 0.0, bestLeadD = -1.0, bestScore = Double.POSITIVE_INFINITY;
+            Cluster bestLead = null;
+            int minX = Math.max(0, refX - 34), maxX = Math.min(w - 1, refX + 34);
+            int minY = Math.max(0, refY - 34), maxY = Math.min(h - 1, refY + 34);
+            for (int y = minY; y <= maxY; y++) {
+                for (int x = minX; x <= maxX; x++) {
+                    double dc = Math.hypot(x - refX, y - refY);
+                    if (dc < 10.0 || dc > 34.0) continue;
+                    double dot = ((x - refX) * ux + (y - refY) * uy) / dc;
+                    if (dot < 0.35) continue;
+                    int pos = y * w + x;
+                    if (!safeMask[pos] || barrier(x, y)) continue;
+                    Tile t = world.tile(x, y);
+                    if (t == null || t.block() != Blocks.air || inDropZone(t, spawns, 2f)) continue;
+
+                    boolean nearOther = false;
+                    for (int[] c : coastalCenters) {
+                        if (Math.hypot(x - c[0], y - c[1]) < 12.0) { nearOther = true; break; }
+                    }
+                    if (!nearOther) {
+                        for (int[] p : picked) {
+                            if (Math.hypot(x - p[0], y - p[1]) < 24.0) { nearOther = true; break; }
+                        }
+                    }
+                    if (nearOther) continue;
+
+                    int clearTiles = 0;
+                    for (int r = 0; r < 5; r++) {
+                        for (int k = -4; k <= 3; k++) {
+                            int tx = x + bx * r + lx * k, ty = y + by * r + ly * k;
+                            if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
+                            if (Math.hypot(tx - refX, ty - refY) < 4.0) continue;
+                            Tile bt = world.tile(tx, ty);
+                            if (bt != null && !barrier(tx, ty) && safeMask[ty * w + tx]
+                                && bt.block() == Blocks.air && !inDropZone(bt, spawns, 1.5f)) {
+                                clearTiles++;
+                            }
+                        }
+                    }
+                    if (clearTiles < 32) continue;
+
+                    Cluster nearLe = nearestSafeMaskCluster(x, y, leadClusters, safeMask, spawns, w, 76.0);
+                    if (nearLe == null) continue;
+                    double dLe = Math.hypot(x - nearLe.cx, y - nearLe.cy);
+                    double score = Math.abs(dc - 18.0) * 1.2 + (1.0 - dot) * 28.0 + dLe * 0.25
+                        - clearTiles * 0.6 + (t.floor().isLiquid ? 4.0 : 0.0);
+                    if (score < bestScore) {
+                        bestScore = score;
+                        bestX = x; bestY = y;
+                        bestDist = dc;
+                        bestLead = nearLe;
+                        bestLeadD = dLe;
+                    }
+                }
+            }
+            if (bestX >= 0) {
+                picked.add(new int[]{bestX, bestY});
+                arr.add(newObject()
+                    .put("spawn", EnemyRoutes.xy(sp))
+                    .put("x", bestX).put("y", bestY)
+                    .put("facing", facing)
+                    .put("width", 8)
+                    .put("recommended_turret", "scatter")
+                    .put("nearest_lead", newObject().put("x", bestLead.cx).put("y", bestLead.cy).put("dist", round1(bestLeadD)))
+                    .put("dist_core", round1(bestDist)));
+            }
+        }
+        return arr;
+    }
+
+    private static Cluster nearestSafeMaskCluster(
+        int x, int y, List<Cluster> clusters, boolean[] safeMask, List<Tile> spawns, int w, double maxDist
+    ) {
+        Cluster best = null;
+        double bestD = maxDist;
+        for (Cluster c : clusters) {
+            if (!safeMask[c.cy * w + c.cx]) continue;
+            if (inDropZone(world.tile(c.cx, c.cy), spawns, 0f)) continue;
+            double d = Math.hypot(c.cx - x, c.cy - y);
+            if (d < bestD) { bestD = d; best = c; }
+        }
+        return best;
     }
 
     private static Jval findRecommendedPowerSites(

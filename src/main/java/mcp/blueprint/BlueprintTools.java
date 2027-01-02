@@ -692,7 +692,8 @@ public final class BlueprintTools {
             for (int dy = off; dy <= endOff; dy++) {
                 for (int dx = off; dx <= endOff; dx++) {
                     Tile t = world.tile(wx + dx, wy + dy);
-                    if (t == null || !GameGuards.visible(t) || reserved.containsKey(t) || inDropZone(t, spawns)) {
+                    if (t == null || !GameGuards.visible(t) || reserved.containsKey(t) || inDropZone(t, spawns)
+                        || (t.build != null && t.team() == player.team())) {
                         return false;
                     }
                     if (isPump && (t.floor().liquidDrop != Liquids.water || t.floor().isDeep())) {

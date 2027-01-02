@@ -135,25 +135,31 @@ public final class BeltedDefense {
             }
         }
 
-        int primaryBeltRot = (facing + 1) % 4;
-        int reverseBeltRot = (facing + 3) % 4;
         boolean autoSupply = Args.optBool(args, "auto_supply_ammo", true);
         boolean requiresPower = turret == Blocks.arc;
-        FrontAttempt first = frontLineAttempt(ox, oy, facing, width, turret, wallLayers, wantMenders,
-            mendersSkippedForLead, autoSupply, primaryBeltRot);
-        if (first == null) {
-            return base().put("mode", "front_line").put("error", "no_valid_turret_site");
-        }
-        FrontAttempt chosen = first;
-        if (!requiresPower && ((autoSupply && !first.ammoSupplied) || !first.inletPlaced)) {
-            FrontAttempt second = frontLineAttempt(ox, oy, facing, width, turret, wallLayers, wantMenders,
-                mendersSkippedForLead, autoSupply, reverseBeltRot);
-            if (second != null && (
-                (second.ammoSupplied && !first.ammoSupplied)
-                || (!autoSupply && second.inletPlaced && !first.inletPlaced)
-            )) {
-                chosen = second;
+        FrontAttempt chosen = tryFrontAt(ox, oy, facing, width, turret, wallLayers, wantMenders,
+            mendersSkippedForLead, autoSupply, requiresPower);
+        if (chosen == null) {
+            int fx = Geometry.d4x(facing), fy = Geometry.d4y(facing);
+            int bx = -fx, by = -fy;
+            int sideRot = (facing + 1) % 4;
+            int lx = Geometry.d4x(sideRot), ly = Geometry.d4y(sideRot);
+            int[][] nudges = {
+                {bx, by}, {2 * bx, 2 * by}, {3 * bx, 3 * by},
+                {2 * bx + 2 * lx, 2 * by + 2 * ly}, {2 * bx - 2 * lx, 2 * by - 2 * ly}
+            };
+            for (int[] off : nudges) {
+                int ax = ox + off[0], ay = oy + off[1];
+                if (world.tile(ax, ay) == null) continue;
+                FrontAttempt cand = tryFrontAt(ax, ay, facing, width, turret, wallLayers, wantMenders,
+                    mendersSkippedForLead, autoSupply, requiresPower);
+                if (cand == null) continue;
+                if (chosen == null || (cand.ammoSupplied && !chosen.ammoSupplied)) chosen = cand;
+                if (chosen.ammoSupplied || !autoSupply || requiresPower) break;
             }
+        }
+        if (chosen == null) {
+            return base().put("mode", "front_line").put("error", "no_valid_turret_site");
         }
         boolean failClosedAmmo = autoSupply && !requiresPower && !chosen.ammoSupplied;
         boolean wantExecute = !failClosedAmmo && Args.optBool(args, "execute", false);
@@ -172,6 +178,29 @@ public final class BeltedDefense {
         }
         out.put("ammo_inlet", chosen.inlet == null ? NULL : newArray().add(chosen.inlet[0]).add(chosen.inlet[1]));
         return out;
+    }
+
+    private static FrontAttempt tryFrontAt(
+        int ax, int ay, int facing, int width, Block turret, int wallLayers,
+        boolean wantMenders, boolean mendersSkippedForLead, boolean autoSupply, boolean requiresPower
+    ) {
+        int primaryBeltRot = (facing + 1) % 4;
+        int reverseBeltRot = (facing + 3) % 4;
+        FrontAttempt first = frontLineAttempt(ax, ay, facing, width, turret, wallLayers, wantMenders,
+            mendersSkippedForLead, autoSupply, primaryBeltRot);
+        if (first == null) return null;
+        FrontAttempt chosen = first;
+        if (!requiresPower && ((autoSupply && !first.ammoSupplied) || !first.inletPlaced)) {
+            FrontAttempt second = frontLineAttempt(ax, ay, facing, width, turret, wallLayers, wantMenders,
+                mendersSkippedForLead, autoSupply, reverseBeltRot);
+            if (second != null && (
+                (second.ammoSupplied && !first.ammoSupplied)
+                || (!autoSupply && second.inletPlaced && !first.inletPlaced)
+            )) {
+                chosen = second;
+            }
+        }
+        return chosen;
     }
 
     private record FrontAttempt(

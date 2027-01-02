@@ -244,6 +244,20 @@ public final class BlueprintTest {
             if (w.asString().contains("input port")) sawPortWarn = true;
         }
         check(sawPortWarn, "missing input port warning: " + defOk);
+
+        // find_site 不得通过原版快换覆盖己方已有传送带。
+        setupFlat(48, 48, false);
+        for (int x = 16; x <= 32; x++) {
+            world.tile(x, 24).setBlock(Blocks.conveyor, player.team(), 0);
+        }
+        Jval avoidBelt = call("{\"action\":\"find_site\",\"id\":\"silicon_2\",\"x\":24,\"y\":24,\"radius\":12}");
+        check(avoidBelt.getBool("ok", false) && avoidBelt.getBool("site_found", false),
+            "silicon_2 avoid belt find_site failed: " + avoidBelt);
+        for (Jval p : avoidBelt.get("plans").asArray()) {
+            var tile = world.tile(p.getInt("x", -1), p.getInt("y", -1));
+            check(tile == null || tile.build == null || tile.team() != player.team(),
+                "find_site overwrote existing friendly build: " + p);
+        }
     }
 
     private static void testSteamCoalAutoSupply() {

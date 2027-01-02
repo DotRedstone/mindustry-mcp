@@ -21,6 +21,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 2. 调 `survey_map({"include_ascii": true})`（**必须保留 ASCII 宏观图**）一次性看清：
    - `has_titanium`、`has_naval_waves`、`first_air_wave`、`first_naval_wave`、`win_wave`；
    - `recommended_fronts`（每个来路的前沿主守口 `x, y, facing, width, recommended_turret, seal_segment, wing_seals, nearest_copper, nearest_coal`）；
+   - `recommended_coastal_fronts`（可航水域直逼核心时的岸防炮阵）与 `recommended_air_fronts`（空军跨海/偏轴直插核心的防空阵线）；
    - `recommended_seals` 与 `forward_seals_verified`（侧路封墙 + 宽口翼墙清单，直接传 `seal_wall`）；
    - `shallow_water`、`sand_flats`、`derelicts.useful_count`。
 3. 开启机体拦截：`set_auto_target({"enabled": true, "intercept": true, "fire": true})`，让机体顺手拦住前几波零星敌军。
@@ -43,8 +44,11 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 2. **一键落成自给前线堡垒**（直接照抄 `recommended_fronts` 参数，铅开始入库后再下发）：
    - `plan_belted_defense({"mode": "front_line", "x": <fx>, "y": <fy>, "facing": <f>, "width": <w>, "turret": "duo"|"hail", "wall_layers": 1, "menders": true, "auto_supply_ammo": true, "execute": true})`；
    - 算法已将「前墙 + 维修器 + 零回流拉链炮阵 + 就地铜/铅钻或煤钻+石墨机 + 跨障隔离供弹带」打包成单条施工任务并直接入队；若找不到供弹线会直接返回 `ok: false` 拒绝空炮。
-3. **一键正交拉电**：`plan_power_link({"x": <mender_x>, "y": <mender_y>, "execute": true})`（省略 `from_x, from_y` 自动选最近在线电源）。前线永远**实弹为主、电炮为辅**，断电也不哑火。
-4. **验收门禁**：`audit_production` 核对 0 战损/0 堵钻，`plan_ground_defense({"action": "audit", "x": <fx>, "y": <fy>, "blackout": true})` 核对断电下仍有覆盖。
+3. **前置跨海防空与南岸海防（Wave 5–12 完成，先占防空阵位再建海防供弹线）**：
+   - 若 `recommended_air_fronts` 非空，按其参数调 `plan_belted_defense({"mode": "front_line", "x": <ax>, "y": <ay>, "facing": <f>, "width": <w>, "turret": "scatter", "wall_layers": 1, "menders": true, "auto_supply_ammo": true, "execute": true})`，并用 `plan_air_defense({"action": "audit", ...})` 复核；
+   - 若 `recommended_coastal_fronts` 非空，按其参数调 `plan_belted_defense({"mode": "front_line", "x": <cx>, "y": <cy>, "facing": <f>, "width": <w>, "turret": <recommended_turret>, "wall_layers": 1, "menders": true, "auto_supply_ammo": true, "execute": true})`，并用 `plan_coastal_defense({"action": "audit", "x": <cx>, "y": <cy>})` 复核；
+4. **一键正交拉电**：`plan_power_link({"x": <mender_x>, "y": <mender_y>, "execute": true})`（省略 `from_x, from_y` 自动选最近在线电源）。前线永远**实弹为主、电炮为辅**，断电也不哑火。
+5. **验收门禁**：`audit_production` 核对 0 战损/0 堵钻，`plan_ground_defense({"action": "audit", "x": <fx>, "y": <fy>, "blackout": true})` 核对断电下仍有覆盖。
 
 ## Phase 3：工业闭环 + 自动维修单位 + 二层防空（Wave 6–18）
 1. **Wave 6–10 前必须落地加工厂**：用 `blueprint`（按 `has_titanium` 传 `no_titanium: true`、`execute: true`）依次找位落成 `graphite_4`（防 `hail` 耗干）、`silicon_2`/`silicon_4` 与钢化玻璃厂，按 `next_steps` 接原料与正交电源。
@@ -56,8 +60,8 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
    - 扩建第 2 座 `steam_coal_2`（同样省略 `x, y`）；
    - 再调 `plan_belted_defense({"mode": "belt_aa", "count": 3, "execute": true})` 保护电厂与工厂区，并用 `plan_air_defense({"action": "audit", ...})` 复查连续防空覆盖。
 
-## Phase 4：海防与波间轻维护（Wave 19–终局）
-1. 若 `has_naval_waves == true`，在 `first_naval_wave` 前对照 `naval_routes` 用 `plan_belted_defense({"mode": "front_line", "turret": "hail", ..., "execute": true})` 部署岸防与 `plan_coastal_defense({"action": "audit", ...})` 复核。
+## Phase 4：海防强化与波间轻维护（Wave 19–终局）
+1. 若 `has_naval_waves == true`，在 `first_naval_wave` 前对照 `recommended_coastal_fronts` / `naval_routes` 复核岸防覆盖（`plan_coastal_defense({"action": "audit", ...})`），必要时补充二线 `hail` 炮阵。
 2. **每波结束必做体检**：
    - 调 `audit_production`：若开头出现 **`BATTLE DAMAGE`**，**立刻调提示中的 `plan_repairs(..., include_derelict=false, execute=true)` 原地秒修**（不要重新放蓝图或重拉带！）；
    - 调 `audit_power` 核对 `deficit_grids` 与 `critical_affected`；

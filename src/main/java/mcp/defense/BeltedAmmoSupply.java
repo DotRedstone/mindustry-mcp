@@ -31,7 +31,7 @@ final class BeltedAmmoSupply {
     private static final int SEARCH_RADIUS = 80;
     private static final int MAX_ROUTE_LEN = 144;
     private static final int MAX_VISITS = 40000;
-    private static final int MAX_BRIDGES = 2;
+    private static final int MAX_BRIDGES = 3;
 
     record Result(boolean supplied, boolean allowMerge, String reason, int drills, int crafters, List<BuildPlan> extraPlans) {}
 
@@ -270,17 +270,37 @@ final class BeltedAmmoSupply {
         Set<Tile> fortressSet,
         Map<Tile, BuildPlan> reserved
     ) {
-        Drill drill = (Drill) Blocks.mechanicalDrill;
+        var core = GameGuards.activeCore();
+        boolean usePneumatic = !state.rules.isBanned(Blocks.pneumaticDrill)
+            && (state.rules.infiniteResources || (core != null && core.items.get(Items.graphite) >= 50));
+        if (usePneumatic) {
+            Result res = attachGraphiteWithDrill((Drill) Blocks.pneumaticDrill, inletTile, facing, beltRot,
+                fortressGoals, fortressSet, reserved);
+            if (res.supplied()) return res;
+        }
+        return attachGraphiteWithDrill((Drill) Blocks.mechanicalDrill, inletTile, facing, beltRot,
+            fortressGoals, fortressSet, reserved);
+    }
+
+    private static Result attachGraphiteWithDrill(
+        Drill drill,
+        Tile inletTile,
+        int facing,
+        int beltRot,
+        List<BuildPlan> fortressGoals,
+        Set<Tile> fortressSet,
+        Map<Tile, BuildPlan> reserved
+    ) {
         Block press = Blocks.graphitePress;
         int bx = -Geometry.d4x(facing), by = -Geometry.d4y(facing);
         List<Tile> candidates = findDrillSites(drill, Items.coal, inletTile, bx, by, fortressSet, reserved, Set.of());
         if (candidates.isEmpty()) return fail("no_safe_coal_ore_nearby");
 
-        // 优先尝试零煤带直贴石墨机（彻底杜绝 factory_feedback），最多试前 12 个煤钻位。
+        // 优先尝试零煤带直贴石墨机（彻底杜绝 factory_feedback），最多试前 24 个煤钻位。
         int tried = 0;
         boolean sawInsufficient = false;
         for (Tile dAnchor : candidates) {
-            if (++tried > 12) break;
+            if (++tried > 24) break;
             Set<Tile> drillFoot = footprintSet(drill, dAnchor.x, dAnchor.y);
             if (!drillClearForNewBuild(drillFoot, fortressSet, reserved, Set.of())) continue;
 

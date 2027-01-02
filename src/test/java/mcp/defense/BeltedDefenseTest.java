@@ -399,6 +399,46 @@ public final class BeltedDefenseTest {
             "reverse zipper failed: " + r);
     }
 
+    private static void verifyIntegratedScatter() {
+        setup();
+        for (int x = 30; x <= 34; x++) {
+            for (int y = 20; y <= 26; y++) world.tile(x, y).setOverlay(Blocks.oreLead);
+        }
+        var r = parse(BeltedDefense.plan(parse(
+            "{mode:front_line,x:24,y:24,facing:2,width:8,turret:scatter,wall_layers:1,menders:true,auto_supply_ammo:true}")));
+        check(r.getBoolean("ok") && r.getBoolean("batch_ready")
+            && r.getBoolean("ammo_supplied") && r.getInt("ammo_drills") >= 1
+            && "lead".equals(r.getString("ammo_item", "")),
+            "integrated scatter failed: " + r);
+        placePlans(r.get("plans"));
+        step(12000);
+        int total = 0, loaded = 0;
+        for (var b : Groups.build) {
+            if (b instanceof ItemTurretBuild tb && b.team == player.team() && tb.block == Blocks.scatter) {
+                total++;
+                if (tb.totalAmmo > 0) loaded++;
+            }
+        }
+        check(total == r.getInt("turret_count") && loaded == total,
+            "integrated scatter loaded=" + loaded + "/" + total + " plan=" + r);
+    }
+
+    private static void verifyScatterBeltNudge() {
+        setup();
+        // 在 (24,24) facing=3 背后 y=25 横铺友军传送带挡住 scatter 首排，应自动小幅后退避开并接入北侧铅矿。
+        for (int x = 16; x <= 32; x++) {
+            world.tile(x, 25).setBlock(Blocks.conveyor, player.team(), 0);
+        }
+        for (int x = 22; x <= 26; x++) {
+            for (int y = 32; y <= 36; y++) world.tile(x, y).setOverlay(Blocks.oreLead);
+        }
+        var r = parse(BeltedDefense.plan(parse(
+            "{mode:front_line,x:24,y:24,facing:3,width:8,turret:scatter,wall_layers:1,menders:true,auto_supply_ammo:true}")));
+        check(r.getBoolean("ok") && r.getBoolean("batch_ready") && r.getBoolean("ammo_supplied")
+            && r.getInt("turret_count") >= 3,
+            "scatter belt nudge failed: " + r);
+    }
+
     public static void run() {
         float delta = Time.delta, time = Time.time;
         double tick = state.tick;
@@ -410,6 +450,8 @@ public final class BeltedDefenseTest {
             verifyBeltAa();
             verifyIntegratedDuo();
             verifyIntegratedHail();
+            verifyIntegratedScatter();
+            verifyScatterBeltNudge();
             verifyAutoBeltAa();
             verifySealWall();
             verifyZeroLeadLongRangeDuo();

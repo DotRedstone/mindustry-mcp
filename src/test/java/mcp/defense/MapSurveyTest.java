@@ -93,6 +93,7 @@ public final class MapSurveyTest {
             check(sealed.getBoolean("ok") && sealed.getBoolean("sealed_completely"), sealed.toString());
 
             verifyForwardMinCut();
+            verifyCoastalAndAirFronts();
             System.out.println("MapSurveyTest OK");
         } finally {
             state.rules.dropZoneRadius = oldDrop;
@@ -158,5 +159,55 @@ public final class MapSurveyTest {
         check(info.get("recommended_power_sites").size >= 1
             && info.get("recommended_power_sites").get(0).getBoolean("safe_zone"),
             "expected safe recommended_power_sites: " + info.get("recommended_power_sites"));
+    }
+
+    private static void verifyCoastalAndAirFronts() {
+        if (!player.dead()) player.unit().remove();
+        player.team().cores().clear();
+        state.rules.dropZoneRadius = 6f * tilesize;
+        world.loadGenerator(120, 100, tiles -> {
+            tiles.fill();
+            for (var t : tiles) t.setFloor(Blocks.stone.asFloor());
+        });
+        // 南侧深海海峡 (y=26..42) 隔断南北，仅东端 x=105..114 留浅水陆桥逼陆军远道绕东。
+        for (int y = 26; y <= 42; y++) {
+            for (int x = 0; x <= 104; x++) world.tile(x, y).setFloor(Blocks.deepwater.asFloor());
+            for (int x = 105; x <= 114; x++) world.tile(x, y).setFloor(Blocks.water.asFloor());
+            for (int x = 115; x < 120; x++) world.tile(x, y).setBlock(Blocks.stoneWall);
+        }
+        // 南出生点附近连入海峡的可航水湾
+        for (int y = 18; y <= 25; y++) {
+            for (int x = 16; x <= 28; x++) world.tile(x, y).setFloor(Blocks.water.asFloor());
+        }
+        // 安全区煤、铅与铜矿
+        for (int y = 72; y <= 76; y++) {
+            for (int x = 56; x <= 60; x++) world.tile(x, y).setOverlay(Blocks.oreCoal);
+            for (int x = 38; x <= 42; x++) world.tile(x, y).setOverlay(Blocks.oreLead);
+        }
+        for (int y = 66; y <= 70; y++) {
+            for (int x = 90; x <= 94; x++) world.tile(x, y).setOverlay(Blocks.oreCopper);
+        }
+        world.tile(20, 12).setOverlay(Blocks.spawn);
+        world.tile(55, 58).setBlock(Blocks.coreShard, player.team(), 0);
+        spawner.reset();
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().add();
+
+        var info = parse(MapSurvey.survey(parse("{include_ascii:false}")));
+        check(info.getBoolean("ok") && info.getBoolean("forward_seals_verified"), "coastal/air survey unverified: " + info);
+        var coastal = info.get("recommended_coastal_fronts");
+        var air = info.get("recommended_air_fronts");
+        check(coastal != null && coastal.size >= 1, "expected recommended_coastal_fronts: " + info);
+        check(air != null && air.size >= 1, "expected recommended_air_fronts: " + info);
+        var c0 = coastal.get(0);
+        check(c0.getInt("facing") == 3 && "hail".equals(c0.getString("recommended_turret", "")),
+            "expected south-facing hail coastal front: " + c0);
+        var a0 = air.get(0);
+        check(a0.getInt("facing") == 3 && "scatter".equals(a0.getString("recommended_turret", "")),
+            "expected south-facing scatter air front: " + a0);
+        for (var c : coastal) {
+            double d = Math.hypot(a0.getInt("x") - c.getInt("x"), a0.getInt("y") - c.getInt("y"));
+            check(d >= 12.0, "air front overlaps coastal front: dist=" + d + " air=" + a0 + " coastal=" + c);
+        }
     }
 }
