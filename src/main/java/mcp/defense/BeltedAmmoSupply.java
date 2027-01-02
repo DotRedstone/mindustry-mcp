@@ -23,13 +23,14 @@ import static mindustry.Vars.*;
 
 /** 就地采矿/制弹直供前线拉链炮阵 ammo_inlet。仅在游戏主线程使用，失败不破坏原堡垒规划。 */
 final class BeltedAmmoSupply {
-    private static final int SEARCH_RADIUS = 36;
-    private static final int MAX_ROUTE_LEN = 60;
-    private static final int MAX_VISITS = 8000;
+    private static final int SEARCH_RADIUS = 56;
+    private static final int MAX_ROUTE_LEN = 96;
+    private static final int MAX_VISITS = 16000;
 
     record Result(boolean supplied, boolean allowMerge, String reason, int drills, int crafters, List<BuildPlan> extraPlans) {}
 
     private record Step(Tile tile, Step prev, int dir, int length, int turns) {}
+    private record ValidationOutcome(Result result, boolean insufficient) {}
 
     private BeltedAmmoSupply() {}
 
@@ -80,8 +81,9 @@ final class BeltedAmmoSupply {
         if (candidates.isEmpty()) return fail("no_safe_" + ore.name + "_ore_nearby");
 
         int tried = 0;
+        boolean sawInsufficient = false;
         for (Tile dAnchor : candidates) {
-            if (++tried > 10) break;
+            if (++tried > 16) break;
             Set<Tile> drillFoot = footprintSet(drill, dAnchor.x, dAnchor.y);
             if (!drillClearForNewBuild(drillFoot, fortressSet, reserved, Set.of())) continue;
 
@@ -110,10 +112,11 @@ final class BeltedAmmoSupply {
                 break;
             }
 
-            Result verified = validateCombined(fortressGoals, extras, drills, 0);
-            if (verified != null) return verified;
+            ValidationOutcome verified = validateCombined(fortressGoals, extras, drills, 0);
+            if (verified.result() != null) return verified.result();
+            if (verified.insufficient()) sawInsufficient = true;
         }
-        return fail("no_isolated_" + ore.name + "_route_to_inlet");
+        return fail(sawInsufficient ? "insufficient_core_resources" : "no_isolated_" + ore.name + "_route_to_inlet");
     }
 
     private static Result attachGraphite(
@@ -130,10 +133,11 @@ final class BeltedAmmoSupply {
         List<Tile> candidates = findDrillSites(drill, Items.coal, inletTile, bx, by, fortressSet, reserved, Set.of());
         if (candidates.isEmpty()) return fail("no_safe_coal_ore_nearby");
 
-        // 优先尝试零煤带直贴石墨机（彻底杜绝 factory_feedback），最多试前 6 个煤钻位。
+        // 优先尝试零煤带直贴石墨机（彻底杜绝 factory_feedback），最多试前 10 个煤钻位。
         int tried = 0;
+        boolean sawInsufficient = false;
         for (Tile dAnchor : candidates) {
-            if (++tried > 6) break;
+            if (++tried > 10) break;
             Set<Tile> drillFoot = footprintSet(drill, dAnchor.x, dAnchor.y);
             if (!drillClearForNewBuild(drillFoot, fortressSet, reserved, Set.of())) continue;
 
@@ -173,14 +177,15 @@ final class BeltedAmmoSupply {
                 if (d2Tile != null) extras.add(new BuildPlan(d2Tile.x, d2Tile.y, 0, drill));
                 extras.add(new BuildPlan(px, py, 0, press));
                 extras.addAll(route);
-                Result verified = validateCombined(fortressGoals, extras, d2Tile != null ? 2 : 1, 1);
-                if (verified != null) return verified;
+                ValidationOutcome verified = validateCombined(fortressGoals, extras, d2Tile != null ? 2 : 1, 1);
+                if (verified.result() != null) return verified.result();
+                if (verified.insufficient()) sawInsufficient = true;
             }
         }
-        return fail("no_valid_local_graphite_press_site");
+        return fail(sawInsufficient ? "insufficient_core_resources" : "no_valid_local_graphite_press_site");
     }
 
-    private static Result validateCombined(List<BuildPlan> fortressGoals, List<BuildPlan> extras, int drills, int crafters) {
+    private static ValidationOutcome validateCombined(List<BuildPlan> fortressGoals, List<BuildPlan> extras, int drills, int crafters) {
         List<BuildPlan> combined = new ArrayList<>(fortressGoals.size() + extras.size());
         combined.addAll(fortressGoals);
         combined.addAll(extras);
@@ -191,13 +196,17 @@ final class BeltedAmmoSupply {
                 preview = BuildTools.previewPlans(combined, true);
                 allowMerge = true;
             }
-            if (!preview.ok()) return null;
+            if (!preview.ok()) {
+                boolean insufficient = preview.errors().size() == 1
+                    && preview.errors().get(0).contains("insufficient core resources");
+                return new ValidationOutcome(null, insufficient);
+            }
         }
         if (GameGuards.activeBuilder()) {
             Jval check = ConstructionTask.validatePlans(combined, allowMerge);
-            if (!check.getBool("ok", false)) return null;
+            if (!check.getBool("ok", false)) return new ValidationOutcome(null, false);
         }
-        return new Result(true, allowMerge, null, drills, crafters, extras);
+        return new ValidationOutcome(new Result(true, allowMerge, null, drills, crafters, extras), false);
     }
 
     private static List<Tile> findDrillSites(

@@ -35,6 +35,22 @@ import static mcp.core.JsonText.*;
  * - audit_production: live drill/crafter/generator efficiency, bottlenecks, and leak detection
  */
 public final class ProductionTools {
+    private static final Map<Long, Short> baselineGhosts = new HashMap<>();
+
+    public static void reset() {
+        baselineGhosts.clear();
+    }
+
+    // 捕获重开或战役地图自带的历史残骸幽灵，避免误报为本局战损。
+    public static void captureBaselineGhosts() {
+        if (player == null || player.team() == null || state.wave > 1 || state.enemies != 0) return;
+        var teamPlans = player.team().data().plans;
+        if (teamPlans == null) return;
+        for (var bp : teamPlans) {
+            if (bp == null || bp.block == null || bp.removed) continue;
+            baselineGhosts.put(((long) bp.y << 16) | bp.x, bp.block.id);
+        }
+    }
 
     public static String getRecipes(JsonValue args) {
         String filter;
@@ -168,6 +184,7 @@ public final class ProductionTools {
                 continue;
             }
             if (b.team != player.team()) continue;
+            if (!baselineGhosts.isEmpty()) baselineGhosts.remove(((long) b.tileY() << 16) | b.tileX());
 
             if (b.block instanceof Conveyor && b.front() == null) {
                 Tile end = b.tile.nearby(b.rotation);
@@ -272,10 +289,13 @@ public final class ProductionTools {
             double bestGhostD2 = Double.POSITIVE_INFINITY;
             var teamPlans = player.team().data().plans;
             if (teamPlans != null) {
+                Set<Long> seenGhostTiles = new HashSet<>();
                 for (var bp : teamPlans) {
-                    if (bp == null || bp.block == null) continue;
+                    if (bp == null || bp.block == null || bp.removed) continue;
                     Tile gt = world.tile(bp.x, bp.y);
-                    if (gt == null || !GameGuards.visible(gt)) continue;
+                    if (gt == null || !GameGuards.visible(gt) || gt.block() != Blocks.air) continue;
+                    long key = ((long) bp.y << 16) | bp.x;
+                    if (!seenGhostTiles.add(key) || baselineGhosts.containsKey(key)) continue;
                     double dx = bp.x - core.tileX(), dy = bp.y - core.tileY();
                     double d2 = dx * dx + dy * dy;
                     if (d2 > 80.0 * 80.0) continue;

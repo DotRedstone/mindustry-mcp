@@ -11,7 +11,8 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 1. **禁止手搬弹药做主力防线**：`supply_items` / `rearm_turrets` 仅限紧急救命兜底。不要把 `plan_ground_defense(action="plan")` 或 `plan_air_defense(action="plan")` 吐出的孤立裸炮当主力防线（它们只用于 `action="audit"` 体检）。
 2. **禁止手动拼传送带代替算法**：矿区满采一律用 `plan_production`（省略 `target_per_sec`），前线堡垒与防空一律用 `plan_belted_defense`。
 3. **禁止只操作单个工具报错就放弃**：按提示补参数（如 `allow_merge: true`）、先补缺铅、先修断带再继续。
-4. **权限边界**：只控制获授权的自身角色，不发聊天、不拆改队友建筑、不换服。
+4. **严禁核心贴脸设主防线**：禁止在 `dist_core < 35` 的核心旁建造主力 `front_line`；主防线与封墙必须采用 `survey_map` 返回的 `recommended_seals` 与 `recommended_fronts`。
+5. **权限边界**：只控制获授权的自身角色，不发聊天、不拆改队友建筑、不换服。
 
 ---
 
@@ -19,7 +20,8 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 1. 调 `get_status`、`get_enemies`、`inspect_task`，确认波次、核心库存（尤其是否缺铅/无钛）、是否已在运行。
 2. 调 `survey_map({"include_ascii": true})`（**必须保留 ASCII 宏观图**）一次性看清：
    - `has_titanium`、`has_naval_waves`、`first_air_wave`、`first_naval_wave`、`win_wave`；
-   - `recommended_fronts`（每个来路已算好 `x, y, facing, width, recommended_turret, seal_segment, nearest_copper, nearest_coal`）；
+   - `recommended_fronts`（每个来路的前沿主守口 `x, y, facing, width, recommended_turret, seal_segment, wing_seals, nearest_copper, nearest_coal`）；
+   - `recommended_seals` 与 `forward_seals_verified`（侧路封墙 + 宽口翼墙清单，直接传 `seal_wall`）；
    - `shallow_water`、`sand_flats`、`derelicts.useful_count`。
 3. 开启机体拦截：`set_auto_target({"enabled": true, "intercept": true, "fire": true})`，让机体顺手拦住前几波零星敌军。
 
@@ -35,17 +37,16 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
    - 铅开始流回核心后，直接调 `plan_belted_defense({"mode": "belt_aa", "count": 3})`（省略 `x, y` 自动扫全图铅带主干，用 `underflow-gate` 优先喂 `scatter`、溢流回核）→ `execute_plan`。
 5. **首座电厂**：
    - 调 `blueprint({"action": "list", "category": "power", "no_titanium": true})`（按 `has_titanium` 过滤）；
-   - 调 `blueprint({"action": "find_site", "id": "steam_coal_2", "x": <浅水cx>, "y": <浅水cy>})` → `execute_plan`，再按返回 `next_steps` 用 `route_conveyor` 接入煤线。
+   - 调 `blueprint({"action": "find_site", "id": "steam_coal_2", "x": <浅水cx>, "y": <浅水cy>})` → `execute_plan`，建好后**立刻按返回 `next_steps` 用 `route_conveyor` 接通煤线发电**，不得空转。
 
 ## Phase 2：封侧路 + 一体式自给前线堡垒（Wave 4–8）
-1. **侧路封墙校验**：从 `survey_map.recommended_fronts` 选出守口，用 `survey_map({"verify_seals": [...]})` 确认封墙贴山/深水无 1–2 格暗缝；有漏口按 `leak_hint` / `suggested_snap` 补齐。
-2. **一键落成封墙**：`plan_belted_defense({"mode": "seal_wall", "segments": [...], "wall_layers": 1})` → `execute_plan`（确保主口留给堡垒，侧路彻底封死）。
-3. **一键落成自给前线堡垒**（直接照抄 `recommended_fronts` 参数）：
+1. **一键封死侧路与宽口两翼**：直接将 `survey_map.recommended_seals` 传入 `plan_belted_defense({"mode": "seal_wall", "segments": <recommended_seals>, "wall_layers": 1})` → `execute_plan`；若 `forward_seals_verified == false` 或自行改线，再补调 `survey_map({"verify_seals": [...]})` 按 `leak_hint` / `suggested_snap` 补齐。
+2. **一键落成自给前线堡垒**（直接照抄 `recommended_fronts` 参数）：
    - `plan_belted_defense({"mode": "front_line", "x": <fx>, "y": <fy>, "facing": <f>, "width": <w>, "turret": "duo"|"hail", "wall_layers": 2, "menders": true, "auto_supply_ammo": true})`；
    - 算法已将「前墙 + 维修器 + 零回流拉链炮阵 + 就地铜/铅钻或煤钻+石墨机 + 隔离供弹带」打包进单份 `plans`；保留返回的 `allow_merge` → `execute_plan`！
    - 若返回 `ammo_supplied: false`，按 `ammo_supply_reason` 检查就近矿区并用 `route_conveyor` 手动连入 `ammo_inlet`。
-4. **一键正交拉电**：`plan_power_link({"x": <mender_x>, "y": <mender_y>})`（省略 `from_x, from_y` 自动选最近在线电源）→ `execute_plan`。前线永远**实弹为主、电炮为辅**，断电也不哑火。
-5. **验收门禁**：`audit_production` 核对 0 战损/0 堵钻，`plan_ground_defense({"action": "audit", "x": <fx>, "y": <fy>, "blackout": true})` 核对断电下仍有覆盖。
+3. **一键正交拉电**：`plan_power_link({"x": <mender_x>, "y": <mender_y>})`（省略 `from_x, from_y` 自动选最近在线电源）→ `execute_plan`。前线永远**实弹为主、电炮为辅**，断电也不哑火。
+4. **验收门禁**：`audit_production` 核对 0 战损/0 堵钻，`plan_ground_defense({"action": "audit", "x": <fx>, "y": <fy>, "blackout": true})` 核对断电下仍有覆盖。
 
 ## Phase 3：工业闭环 + 自动维修单位 + 二层防空（Wave 9–18）
 1. **加工厂补齐缺口**：用 `blueprint`（按 `has_titanium` 传 `no_titanium: true`）依次找位落成石墨（防 `hail` 耗干）、硅、钢化玻璃厂，按 `next_steps` 接原料与正交电源。

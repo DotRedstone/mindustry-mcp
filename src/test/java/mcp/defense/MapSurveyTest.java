@@ -56,10 +56,18 @@ public final class MapSurveyTest {
             check(info.get("chokepoints").size >= 1, "expected chokepoint: " + info);
             var cp0 = info.get("chokepoints").get(0);
             check(cp0.has("facing") && cp0.has("seal_segment") && cp0.get("seal_segment").has("x1"), cp0.toString());
+            check(info.getBoolean("forward_seals_verified"), "expected forward_seals_verified: " + info);
             check(info.get("recommended_fronts").size >= 1, "expected recommended_fronts: " + info);
             var rf0 = info.get("recommended_fronts").get(0);
-            check(rf0.has("facing") && rf0.has("width") && rf0.has("recommended_turret") && rf0.has("seal_segment"),
+            check(rf0.has("facing") && rf0.has("width") && rf0.has("recommended_turret")
+                && rf0.has("seal_segment") && rf0.has("wing_seals"),
                 "incomplete recommended_front: " + rf0);
+            check(rf0.getInt("x") == 24, "expected forward cut at x=24: " + rf0);
+            check(info.get("recommended_seals").size >= 1, "expected bypass seal for y=32..33: " + info);
+            for (var seg : info.get("recommended_seals")) {
+                check(seg.size == 4 && seg.has("x1") && seg.has("y1") && seg.has("x2") && seg.has("y2"),
+                    "strict {x1,y1,x2,y2} required for recommended_seals: " + seg);
+            }
             check(info.get("ore_clusters").get("copper").size >= 1
                 && info.get("ore_clusters").get("coal").size >= 1, info.toString());
             check(info.get("shallow_water").size >= 1, info.toString());
@@ -79,10 +87,63 @@ public final class MapSurveyTest {
             var sealed = parse(MapSurvey.survey(parse(
                 "{verify_seals:[{x1:24,y1:17,x2:24,y2:23},{x1:24,y1:31,x2:24,y2:34}]}")));
             check(sealed.getBoolean("ok") && sealed.getBoolean("sealed_completely"), sealed.toString());
+
+            verifyForwardMinCut();
             System.out.println("MapSurveyTest OK");
         } finally {
             state.rules.dropZoneRadius = oldDrop;
             player.team().cores().clear();
         }
+    }
+
+    private static void verifyForwardMinCut() {
+        if (!player.dead()) player.unit().remove();
+        player.team().cores().clear();
+        state.rules.dropZoneRadius = 8f * tilesize;
+        world.loadGenerator(120, 60, tiles -> {
+            tiles.fill();
+            for (var t : tiles) t.setFloor(Blocks.stone.asFloor());
+        });
+        // 前沿 x=36：宽 18 格主口 (y=21..38) + 窄 3 格绕行暗口 (y=52..54)
+        for (int y = 0; y < 60; y++) {
+            if ((y >= 21 && y <= 38) || (y >= 52 && y <= 54)) continue;
+            world.tile(36, y).setBlock(Blocks.stoneWall);
+        }
+        // 核旁 x=92：6 格伪狭口 (y=27..32)，dist_core=14 必须被排除
+        for (int y = 0; y < 60; y++) {
+            if (y >= 27 && y <= 32) continue;
+            world.tile(92, y).setBlock(Blocks.stoneWall);
+        }
+        for (int x = 46; x <= 50; x++) {
+            for (int y = 28; y <= 32; y++) world.tile(x, y).setOverlay(Blocks.oreCopper);
+        }
+        world.tile(8, 30).setOverlay(Blocks.spawn);
+        world.tile(106, 30).setBlock(Blocks.coreShard, player.team(), 0);
+        spawner.reset();
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().add();
+
+        var info = parse(MapSurvey.survey(parse("{include_ascii:false}")));
+        check(info.getBoolean("ok") && info.getBoolean("forward_seals_verified"), "min-cut unverified: " + info);
+        check(info.get("recommended_fronts").size == 1, "expected 1 front: " + info);
+        var rf = info.get("recommended_fronts").get(0);
+        check(rf.getInt("x") == 36 && rf.getFloat("dist_core") >= 40f, "must reject near-core pseudo choke: " + rf);
+        check(rf.get("wing_seals").size >= 1, "expected wing seals for 18-tile opening: " + rf);
+        var allSeals = new arc.util.serialization.JsonValue(arc.util.serialization.JsonValue.ValueType.array);
+        var rfSeg = rf.get("seal_segment");
+        allSeals.addChild(parse("{x1:" + rfSeg.getInt("x1") + ",y1:" + rfSeg.getInt("y1")
+            + ",x2:" + rfSeg.getInt("x2") + ",y2:" + rfSeg.getInt("y2") + "}"));
+        boolean sawFlank = false;
+        for (var seg : info.get("recommended_seals")) {
+            check(seg.size == 4 && seg.has("x1") && seg.has("y1") && seg.has("x2") && seg.has("y2"),
+                "extra field in recommended_seals: " + seg);
+            if (seg.getInt("y1") >= 50 || seg.getInt("y2") >= 50) sawFlank = true;
+            allSeals.addChild(parse("{x1:" + seg.getInt("x1") + ",y1:" + seg.getInt("y1")
+                + ",x2:" + seg.getInt("x2") + ",y2:" + seg.getInt("y2") + "}"));
+        }
+        check(sawFlank, "expected bypass seal for y=52..54: " + info.get("recommended_seals"));
+        var verify = parse(MapSurvey.survey(parse(
+            "{verify_seals:" + allSeals.toJson(arc.util.serialization.JsonWriter.OutputType.json) + "}")));
+        check(verify.getBoolean("ok") && verify.getBoolean("sealed_completely"), "verify_seals failed: " + verify);
     }
 }

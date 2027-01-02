@@ -243,6 +243,72 @@ public final class BeltedDefenseTest {
         }
     }
 
+    private static void verifyZeroLeadLongRangeDuo() {
+        if (!player.dead()) player.unit().remove();
+        player.team().cores().clear();
+        world.loadGenerator(76, 48, tiles -> {
+            tiles.fill();
+            for (var t : tiles) t.setFloor(Blocks.stone.asFloor());
+        });
+        world.tile(70, 42).setBlock(Blocks.coreShard, player.team(), 0);
+        var core = player.bestCore();
+        core.storageCapacity = 4000;
+        for (var it : content.items()) core.items.set(it, 1000);
+        core.items.set(Items.lead, 0);
+        // 铜矿距 front_line inlet 约 42 格（大于旧半径 36，位于新半径 56 内）
+        for (int x = 60; x <= 64; x++) {
+            for (int y = 24; y <= 30; y++) world.tile(x, y).setOverlay(Blocks.oreCopper);
+        }
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().set(18 * tilesize, 24 * tilesize);
+        player.unit().add();
+
+        // lead=0 时 underflow-gate 缺 6 铅，应明确报 insufficient_core_resources 而非误报找不到矿路
+        var zero = parse(BeltedDefense.plan(parse(
+            "{mode:front_line,x:18,y:24,facing:2,width:6,turret:duo,wall_layers:1,menders:true,auto_supply_ammo:true}")));
+        check(!zero.getBoolean("ok")
+            && "insufficient_core_resources".equals(zero.getString("ammo_supply_reason", "")),
+            "expected insufficient_core_resources at 0 lead: " + zero);
+
+        // lead=10 (<25)：足够建 3 个 underflow-gate，但不够 mender，应跳过 mender 并接入 42 格远铜矿
+        core.items.set(Items.lead, 10);
+        var r = parse(BeltedDefense.plan(parse(
+            "{mode:front_line,x:18,y:24,facing:2,width:6,turret:duo,wall_layers:1,menders:true,auto_supply_ammo:true}")));
+        check(r.getBoolean("ok") && r.getBoolean("batch_ready"), "low-lead long-range duo failed: " + r);
+        check(r.getInt("mender_count") == 0, "expected menders skipped at 0 lead: " + r);
+        check(r.getBoolean("ammo_supplied") && r.getInt("ammo_drills") >= 1, "expected long-range copper supplied: " + r);
+        boolean warned = false;
+        for (var w : r.get("warnings")) {
+            if (w.asString().contains("menders skipped")) warned = true;
+        }
+        check(warned, "expected mender skip warning: " + r);
+        placePlans(r.get("plans"));
+        step(16000);
+        int total = 0, loaded = 0;
+        for (var b : Groups.build) {
+            if (b instanceof ItemTurretBuild tb && b.team == player.team() && tb.block == Blocks.duo) {
+                total++;
+                if (tb.totalAmmo > 0) loaded++;
+            }
+        }
+        check(total == r.getInt("turret_count") && loaded == total,
+            "zero-lead long-range duo loaded=" + loaded + "/" + total);
+    }
+
+    private static void verifySealWallTenSegments() {
+        setup();
+        StringBuilder segs = new StringBuilder("[");
+        for (int i = 0; i < 10; i++) {
+            if (i > 0) segs.append(',');
+            int y = 10 + i * 2;
+            segs.append("{x1:24,y1:").append(y).append(",x2:24,y2:").append(y).append('}');
+        }
+        segs.append(']');
+        var seal = parse(BeltedDefense.plan(parse("{mode:seal_wall,segments:" + segs + ",snap_to_barrier:false}")));
+        check(seal.getBoolean("ok") && seal.getBoolean("batch_ready") && seal.getInt("wall_count") == 10,
+            "seal_wall 10 segments failed: " + seal);
+    }
+
     public static void run() {
         float delta = Time.delta, time = Time.time;
         double tick = state.tick;
@@ -256,6 +322,8 @@ public final class BeltedDefenseTest {
             verifyIntegratedHail();
             verifyAutoBeltAa();
             verifySealWall();
+            verifyZeroLeadLongRangeDuo();
+            verifySealWallTenSegments();
             System.out.println("BeltedDefenseTest OK");
         } finally {
             player.team().cores().clear();

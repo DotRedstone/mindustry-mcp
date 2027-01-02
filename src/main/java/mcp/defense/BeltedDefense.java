@@ -10,6 +10,7 @@ import mcp.core.DrillOre;
 import mcp.core.GameGuards;
 import mcp.core.Plans;
 import mindustry.content.Blocks;
+import mindustry.content.Items;
 import mindustry.entities.units.BuildPlan;
 import mindustry.gen.Building;
 import mindustry.gen.Groups;
@@ -23,6 +24,7 @@ import mindustry.world.blocks.distribution.Junction;
 import mindustry.world.blocks.production.Drill;
 import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.blocks.sandbox.ItemSource;
+import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.blocks.storage.Unloader;
 
 import java.util.*;
@@ -124,6 +126,14 @@ public final class BeltedDefense {
         };
         int wallLayers = Args.optInt(args, "wall_layers", 1, 1, 2);
         boolean wantMenders = Args.optBool(args, "menders", true);
+        boolean mendersSkippedForLead = false;
+        if (wantMenders && !state.rules.infiniteResources) {
+            CoreBuild core = GameGuards.activeCore();
+            if (core != null && core.items.get(Items.lead) < 25) {
+                wantMenders = false;
+                mendersSkippedForLead = true;
+            }
+        }
 
         int fx = Geometry.d4x(facing), fy = Geometry.d4y(facing);
         int bx = -fx, by = -fy;
@@ -326,6 +336,9 @@ public final class BeltedDefense {
         Plans.putNullable(out, "ammo_supply_reason", ammoReason);
         Plans.putNullable(out, "ammo_item", turret == Blocks.duo ? "copper"
             : turret == Blocks.hail ? "graphite" : turret == Blocks.scatter ? "lead" : null);
+        if (mendersSkippedForLead) {
+            out.get("warnings").add("menders skipped: core lead < 25; add menders after lead belt is online");
+        }
         out.put("ammo_inlet", inlet == null ? NULL : newArray().add(inlet[0]).add(inlet[1]));
         return out;
     }
@@ -510,8 +523,8 @@ public final class BeltedDefense {
 
     private static Jval sealWall(JsonValue args) {
         JsonValue arr = args.get("segments");
-        if (arr == null || !arr.isArray() || arr.size < 1 || arr.size > 8) {
-            throw new IllegalArgumentException("segments must be an array of 1..8 {x1,y1,x2,y2} objects");
+        if (arr == null || !arr.isArray() || arr.size < 1 || arr.size > 12) {
+            throw new IllegalArgumentException("segments must be an array of 1..12 {x1,y1,x2,y2} objects");
         }
         int wallLayers = Args.optInt(args, "wall_layers", 1, 1, 2);
         boolean snap = Args.optBool(args, "snap_to_barrier", true);

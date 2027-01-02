@@ -11,6 +11,7 @@ import mcp.logistics.AutoRearm;
 import mcp.logistics.AutoSupply;
 import mcp.mining.AutoMiner;
 import mcp.production.ProductionSampler;
+import mcp.production.ProductionTools;
 
 import arc.ApplicationListener;
 import arc.Core;
@@ -92,6 +93,7 @@ public class BotDriver implements ApplicationListener {
     void reset() {
         ConstructionTask.reset();
         ProductionSampler.reset();
+        ProductionTools.reset();
         stopAutomatic();
         supply.reset();
         rearm.reset();
@@ -141,7 +143,9 @@ public class BotDriver implements ApplicationListener {
             reset();
             return;
         }
+        boolean entering = team == null;
         team = player.team();
+        if (entering) ProductionTools.captureBaselineGhosts();
         online = net.client();
         ProductionSampler.tick();
         Unit unit = player.unit();

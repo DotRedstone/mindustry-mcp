@@ -156,7 +156,7 @@ final class ToolCatalog {
 
     private static void defense(ToolRegistry.Builder tools) {
         tools.add("survey_map", MapSurvey::survey,
-            "Read-only whole-map survey and seal verification. Without verify_seals returns map_size, core, spawns, drop_zone_radius_tiles, wave schedule (has_naval_waves), enemy ground/naval routes, natural chokepoints (with facing, seal_segment, nearest_copper/coal), ready-to-call recommended_fronts, ore clusters, sand flats, shallow water near coal, derelict ruins and a 60x60 macro ASCII map. Pass verify_seals ([{x1,y1,x2,y2}]) to run exact BFS leak detection with suggested_snap endpoints.",
+            "Read-only whole-map survey and seal verification. Without verify_seals returns map_size, core, spawns, drop_zone_radius_tiles, wave schedule (has_naval_waves), enemy ground/naval routes, natural chokepoints (excluding near-core pseudo-chokes, with facing, seal_segment, nearest_copper/coal), iterative forward min-cut recommended_fronts (with wing_seals) and recommended_seals (strict {x1,y1,x2,y2} segments for seal_wall/verify_seals), forward_seals_verified, ore clusters, sand flats, shallow water near coal, derelict ruins and a 60x60 macro ASCII map. Pass verify_seals ([{x1,y1,x2,y2}]) to run exact BFS leak detection with suggested_snap endpoints.",
             """
             {"include_ascii":{"type":"boolean","default":true},
              "ore_limit":{"type":"integer","minimum":1,"maximum":24,"default":12},
@@ -164,7 +164,7 @@ final class ToolCatalog {
                "x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}}}}}
             """);
         tools.add("plan_belted_defense", BeltedDefense::plan,
-            "Read-only algorithmic defense planner (always previews). Use mode=front_line with x,y,facing (from survey_map.recommended_fronts) to generate walls + menders + zero-backflow underflow-gate zipper turrets; auto_supply_ammo defaults to true and bundles local copper/lead drills (or coal drill + graphite-press for hail) and isolated ammo belts into one execute_plan batch. Use mode=belt_aa (x,y optional: auto-scans all friendly lead/metaglass/scrap belts) to tap scatter AA guns onto a lead bus with overflow back to core. Use mode=seal_wall with segments ([{x1,y1,x2,y2}]) to snap and rasterize side-passage sealing walls.",
+            "Read-only algorithmic defense planner (always previews). Use mode=front_line with x,y,facing (from survey_map.recommended_fronts) to generate walls + menders + zero-backflow underflow-gate zipper turrets; auto_supply_ammo defaults to true and bundles local copper/lead drills (or coal drill + graphite-press for hail) and isolated ammo belts into one execute_plan batch (skips menders cleanly when core lead < 25). Use mode=belt_aa (x,y optional: auto-scans all friendly lead/metaglass/scrap belts) to tap scatter AA guns onto a lead bus with overflow back to core. Use mode=seal_wall with segments (1..12 {x1,y1,x2,y2}, e.g. survey_map.recommended_seals directly) to snap and rasterize side-passage and wing sealing walls.",
             """
             {"mode":{"type":"string","enum":["front_line","belt_aa","seal_wall"]},
              "x":{"type":"integer"},"y":{"type":"integer"},
@@ -176,7 +176,7 @@ final class ToolCatalog {
              "auto_supply_ammo":{"type":"boolean","default":true},
              "count":{"type":"integer","minimum":1,"maximum":6,"default":3},
              "side":{"type":"string","enum":["auto","left","right"],"default":"auto"},
-             "segments":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","required":["x1","y1","x2","y2"],"properties":{
+             "segments":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","required":["x1","y1","x2","y2"],"properties":{
                "x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}}}},
              "snap_to_barrier":{"type":"boolean","default":true},
              "block":{"type":"string","enum":["copper-wall","copper-wall-large"],"default":"copper-wall"},
