@@ -285,6 +285,10 @@ public final class OreFieldTest {
             for (var p : autoPatch.get("plans")) {
                 var tile = world.tile(p.getInt("x"), p.getInt("y"));
                 tile.setBlock(content.block(p.getString("block")), player.team(), BuildSafety.rotation(p));
+                if (p.has("bridge_to")) {
+                    var bt = p.get("bridge_to");
+                    tile.build.configureAny(arc.math.geom.Point2.pack(bt.getInt(0), bt.getInt(1)));
+                }
                 built.add(tile.build);
             }
             int baseline = cCore.items.get(Items.lead);
@@ -338,13 +342,70 @@ public final class OreFieldTest {
             && first.get("drills").get(0).getString("block").equals("pneumatic-drill"),
             "first auto patch should pick nearest with pneumatic drill: " + first);
         for (var p : first.get("plans")) {
-            world.tile(p.getInt("x"), p.getInt("y")).setBlock(content.block(p.getString("block")), player.team(), BuildSafety.rotation(p));
+            var tile = world.tile(p.getInt("x"), p.getInt("y"));
+            tile.setBlock(content.block(p.getString("block")), player.team(), BuildSafety.rotation(p));
+            if (p.has("bridge_to")) {
+                var bt = p.get("bridge_to");
+                tile.build.configureAny(arc.math.geom.Point2.pack(bt.getInt(0), bt.getInt(1)));
+            }
         }
         var second = reader.parse(ProductionPlanner.plan(reader.parse("{product:lead}")));
         check(second.getBoolean("ok") && second.getBoolean("auto_selected_patch")
             && second.getInt("x") <= 24 && second.get("drills").size >= 4
             && second.get("drills").get(0).getString("block").equals("pneumatic-drill"),
             "second auto patch should advance to next patch: " + second);
+
+        // 场景 E：超过 200 格跨山绕行远端矿脉，地形 walkToSink 启发式应快速找到路线且稳态交货达标。
+        if (!player.dead()) player.unit().remove();
+        player.team().cores().clear();
+        world.loadGenerator(240, 48, tiles -> {
+            tiles.fill();
+            for (var t : tiles) {
+                t.setFloor(Blocks.stone.asFloor());
+                if (t.x >= 10 && t.x <= 15 && t.y >= 21 && t.y <= 26) t.setOverlay(Blocks.oreCopper);
+            }
+            for (int y = 0; y <= 36; y++) {
+                tiles.getn(120, y).setBlock(Blocks.stoneWall);
+            }
+        });
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().add();
+        world.tile(226, 24).setBlock(Blocks.coreShard, player.team(), 0);
+        var eCore = player.bestCore();
+        eCore.storageCapacity = 4000;
+        for (var item : content.items()) eCore.items.set(item, 1000);
+        var far = reader.parse(ProductionPlanner.plan(reader.parse("{product:copper,max_drills:4}")));
+        check(far.getBoolean("ok") && far.getBoolean("auto_selected_patch") && far.get("drills").size >= 1,
+            "far detour auto patch failed: " + far);
+        var farBuilt = new ArrayList<Building>();
+        for (var p : far.get("plans")) {
+            var tile = world.tile(p.getInt("x"), p.getInt("y"));
+            tile.setBlock(content.block(p.getString("block")), player.team(), BuildSafety.rotation(p));
+            if (p.has("bridge_to")) {
+                var bt = p.get("bridge_to");
+                tile.build.configureAny(arc.math.geom.Point2.pack(bt.getInt(0), bt.getInt(1)));
+            }
+            farBuilt.add(tile.build);
+        }
+        int fBase = eCore.items.get(Items.copper);
+        double fClock = state.tick;
+        float fTime = Time.time, fDelta = Time.delta;
+        try {
+            Time.delta = 1f;
+            for (int tick = 0; tick < 12000 + 3600; tick++) {
+                if (tick == 12000) fBase = eCore.items.get(Items.copper);
+                Time.time++; state.tick++;
+                for (var b : farBuilt) {
+                    if (b == null || b.dead()) continue;
+                    b.updateConsumption();
+                    b.updateTile();
+                }
+            }
+            check(eCore.items.get(Items.copper) - fBase >= 30,
+                "far detour delivered too little: " + (eCore.items.get(Items.copper) - fBase));
+        } finally {
+            state.tick = fClock; Time.time = fTime; Time.delta = fDelta;
+        }
         player.team().cores().clear();
         System.out.println("OreFieldTest OK");
     }

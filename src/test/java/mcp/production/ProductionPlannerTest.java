@@ -74,7 +74,12 @@ public final class ProductionPlannerTest {
         check(result.getBoolean("ok"), result.toString());
         for (var p : result.get("plans")) {
             var block = content.blocks().find(b -> b.name.equals(p.getString("block")));
-            world.tile(p.getInt("x"), p.getInt("y")).setBlock(block, player.team(), p.getInt("rotation"));
+            var tile = world.tile(p.getInt("x"), p.getInt("y"));
+            tile.setBlock(block, player.team(), p.getInt("rotation"));
+            if (p.has("bridge_to")) {
+                var bt = p.get("bridge_to");
+                tile.build.configureAny(arc.math.geom.Point2.pack(bt.getInt(0), bt.getInt(1)));
+            }
         }
         verifyRoutes(result);
     }
@@ -87,6 +92,11 @@ public final class ProductionPlannerTest {
 
     private static void verifyRoutes(JsonValue result) {
         Map<Building, Delivery> sources = new HashMap<>(), belts = new HashMap<>();
+        java.util.Set<Building> bridges = new java.util.HashSet<>();
+        for (var p : result.get("plans")) {
+            var b = building(p);
+            if (b != null && b.block instanceof mindustry.world.blocks.distribution.ItemBridge) bridges.add(b);
+        }
         for (var d : result.get("drills")) {
             var b = (DrillBuild) building(d);
             check(b.dominantItem.name.equals(d.getString("item")) && b.dominantItems == d.getInt("ore_tiles"), d.toString());
@@ -108,11 +118,32 @@ public final class ProductionPlannerTest {
                 }
                 if (!(b.block instanceof Conveyor) || b.front() == from) continue;
                 var current = b;
+                Building prev = from;
                 for (int n = 0; current != to; n++) {
-                    check(n < 160 && current != null && current.block instanceof Conveyor, "broken or cyclic path");
+                    check(n < PlannerLayout.MAX_LENGTH && current != null, "broken or cyclic path");
+                    if (current instanceof mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild br) {
+                        check(bridges.contains(br) && delivery.equals(belts.computeIfAbsent(br, ignored -> delivery)), "mixed bridge");
+                        Building linked = world.build(br.link);
+                        check(linked != null && bridges.contains(linked) && delivery.equals(belts.computeIfAbsent(linked, ignored -> delivery)), "broken bridge link");
+                        Building next = null;
+                        for (var adj : linked.proximity) {
+                            if (adj == to || (adj.block instanceof Conveyor && adj.front() != linked)) {
+                                next = adj;
+                                break;
+                            }
+                        }
+                        if (next == to) {
+                            check(end == null || end == linked, "multiple output lanes");
+                            end = linked;
+                        }
+                        prev = linked;
+                        current = next;
+                        continue;
+                    }
+                    check(current.block instanceof Conveyor, "broken or cyclic path");
                     check(delivery.equals(belts.computeIfAbsent(current, ignored -> delivery)), "mixed line");
                     for (var adj : current.proximity) {
-                        if (!(adj.block instanceof Conveyor)) {
+                        if (!(adj.block instanceof Conveyor) && !bridges.contains(adj)) {
                             check(delivery.equals(sources.get(adj)) || adj == to && current.front() == to, "foreign side input");
                         }
                     }
@@ -120,6 +151,7 @@ public final class ProductionPlannerTest {
                         check(end == null || end == current, "multiple output lanes");
                         end = current;
                     }
+                    prev = current;
                     current = current.front();
                 }
             }
@@ -397,6 +429,175 @@ public final class ProductionPlannerTest {
         }
         check(usedMiddleGap, "expected belt entering core via parallel gap (24,16): " + squeezed);
         apply(squeezed);
+
+        // 无钛自动贴核扩口：核心 8/12 面被墙堵死且 titanium=0，应自动补建 distributor 扩口并入核零串料。
+        reset();
+        var colCore = player.bestCore();
+        colCore.items.set(Items.titanium, 0);
+        // Core at (26,16) occupies 25..27, 15..17. Block west (24,15..17), south (25..27,14), east (28,15..16) -> 8/12 blocked.
+        // Leave north (25..27,18..19) open for a 2x2 distributor pinwheel slot.
+        for (int y = 15; y <= 17; y++) world.tile(24, y).setBlock(Blocks.copperWall, player.team(), 0);
+        for (int x = 25; x <= 27; x++) world.tile(x, 14).setBlock(Blocks.copperWall, player.team(), 0);
+        world.tile(28, 15).setBlock(Blocks.copperWall, player.team(), 0);
+        world.tile(28, 16).setBlock(Blocks.copperWall, player.team(), 0);
+        patch(8, 22, 4, Blocks.oreLead);
+        var autoCol = reader.parse(ProductionPlanner.plan(reader.parse("{product:lead}")));
+        check(autoCol.getBoolean("ok") && autoCol.getInt("added_collectors") >= 1,
+            "expected auto core distributor collector: " + autoCol);
+        boolean hasDist = false;
+        for (var p : autoCol.get("plans")) {
+            if (p.getString("block").equals("distributor")) hasDist = true;
+        }
+        check(hasDist, "expected zero-titanium distributor in plans: " + autoCol);
+        var colBatch = reader.parse(BuildTools.batchBuild(autoCol));
+        check(colBatch.getBoolean("ok") && colBatch.getInt("queued") == 0, "collector batchBuild failed: " + colBatch);
+        var colBuildings = new java.util.ArrayList<Building>();
+        for (var p : autoCol.get("plans")) {
+            var blk = content.blocks().find(b -> b.name.equals(p.getString("block")));
+            var tile = world.tile(p.getInt("x"), p.getInt("y"));
+            tile.setBlock(blk, player.team(), p.getInt("rotation"));
+            if (p.has("bridge_to")) {
+                var bt = p.get("bridge_to");
+                tile.build.configureAny(arc.math.geom.Point2.pack(bt.getInt(0), bt.getInt(1)));
+            }
+            colBuildings.add(tile.build);
+        }
+        int colLeadStart = colCore.items.get(Items.lead), colCopperStart = colCore.items.get(Items.copper);
+        float cOldTime = Time.time, cOldDelta = Time.delta;
+        double cOldTick = state.tick;
+        try {
+            Time.delta = 1f;
+            for (int tick = 0; tick < 3600; tick++) {
+                Time.time++; state.tick++;
+                for (var b : colBuildings) {
+                    if (b == null || b.dead()) continue;
+                    b.updateConsumption();
+                    b.updateTile();
+                }
+            }
+            check(colCore.items.get(Items.lead) > colLeadStart + 20 && colCore.items.get(Items.copper) == colCopperStart,
+                "distributor collector delivery/isolation failed: lead=" + (colCore.items.get(Items.lead) - colLeadStart));
+        } finally {
+            state.tick = cOldTick; Time.time = cOldTime; Time.delta = cOldDelta;
+        }
+
+        // 同矿旧带余量并线：先放 2 台铅钻连核（占用远低于 3.78/s），旁侧新铅矿应并入旧铅带并置 allow_merge=true。
+        reset();
+        var mCore = player.bestCore();
+        patch(8, 15, 2, Blocks.oreLead);
+        patch(10, 15, 2, Blocks.oreLead);
+        world.tile(8, 15).setBlock(Blocks.mechanicalDrill, player.team(), 0);
+        world.tile(10, 15).setBlock(Blocks.mechanicalDrill, player.team(), 0);
+        for (int x = 12; x <= 24; x++) world.tile(x, 16).setBlock(Blocks.conveyor, player.team(), 0);
+        var existingChain = new java.util.ArrayList<Building>();
+        existingChain.add(world.build(8, 15));
+        existingChain.add(world.build(10, 15));
+        for (int x = 12; x <= 24; x++) existingChain.add(world.build(x, 16));
+        patch(16, 20, 4, Blocks.oreLead);
+        // 堵住北/南/西核心入口，迫使其复核并利用旧铅带 (12..24,16) 并线入核。
+        for (int x = 25; x <= 27; x++) {
+            world.tile(x, 14).setBlock(Blocks.copperWall, player.team(), 0);
+            world.tile(x, 18).setBlock(Blocks.copperWall, player.team(), 0);
+        }
+        world.tile(24, 15).setBlock(Blocks.copperWall, player.team(), 0);
+        world.tile(24, 17).setBlock(Blocks.copperWall, player.team(), 0);
+        for (int y = 15; y <= 17; y++) world.tile(28, y).setBlock(Blocks.copperWall, player.team(), 0);
+        var merged = reader.parse(ProductionPlanner.plan(reader.parse("{product:lead}")));
+        check(merged.getBoolean("ok") && merged.getBoolean("allow_merge")
+            && merged.getInt("merged_existing_routes") >= 1,
+            "expected merge onto existing lead belt: " + merged);
+        var mergeBatch = reader.parse(BuildTools.batchBuild(merged));
+        check(mergeBatch.getBoolean("ok") && mergeBatch.getInt("queued") == 0, "merge batchBuild failed: " + mergeBatch);
+        var allMerge = new java.util.ArrayList<Building>(existingChain);
+        for (var p : merged.get("plans")) {
+            var blk = content.blocks().find(b -> b.name.equals(p.getString("block")));
+            var tile = world.tile(p.getInt("x"), p.getInt("y"));
+            tile.setBlock(blk, player.team(), p.getInt("rotation"));
+            if (p.has("bridge_to")) {
+                var bt = p.get("bridge_to");
+                tile.build.configureAny(arc.math.geom.Point2.pack(bt.getInt(0), bt.getInt(1)));
+            }
+            allMerge.add(tile.build);
+        }
+        int mLeadStart = mCore.items.get(Items.lead);
+        float mOldTime = Time.time, mOldDelta = Time.delta;
+        double mOldTick = state.tick;
+        try {
+            Time.delta = 1f;
+            for (int tick = 0; tick < 3600; tick++) {
+                Time.time++; state.tick++;
+                for (var b : allMerge) {
+                    if (b == null || b.dead()) continue;
+                    b.updateConsumption();
+                    b.updateTile();
+                    if (b instanceof DrillBuild && b.items.total() >= b.block.itemCapacity) {
+                        throw new AssertionError("merged drill blocked at " + b.tile);
+                    }
+                }
+            }
+            int mDelivered = mCore.items.get(Items.lead) - mLeadStart;
+            check(mDelivered >= 100, "merged lead belt under-delivered: " + mDelivered);
+        } finally {
+            state.tick = mOldTick; Time.time = mOldTime; Time.delta = mOldDelta;
+        }
+
+        // 零钛 item-bridge 跨 2 层传送带+交叉器围墙入核（receiver 需留 1 格缓冲避免原版桥侧泄串料）。
+        reset();
+        var bCore = player.bestCore();
+        bCore.items.set(Items.titanium, 0);
+        // Core at (26,16) occupies 25..27, 15..17. Build 2-layer wall of conveyors+junctions at x=21..22, y=2..29.
+        for (int y = 2; y <= 29; y++) {
+            world.tile(21, y).setBlock(Blocks.conveyor, player.team(), 1);
+            world.tile(22, y).setBlock(Blocks.junction, player.team(), 0);
+        }
+        // Seal top/bottom/east paths around core so the copper line must bridge over x=21..22.
+        for (int x = 21; x <= 29; x++) {
+            world.tile(x, 1).setBlock(Blocks.copperWall, player.team(), 0);
+            world.tile(x, 30).setBlock(Blocks.copperWall, player.team(), 0);
+        }
+        for (int y = 2; y <= 29; y++) {
+            world.tile(29, y).setBlock(Blocks.copperWall, player.team(), 0);
+        }
+        patch(10, 15, 4, Blocks.oreCopper);
+        var bridged = reader.parse(ProductionPlanner.plan(reader.parse("{product:copper,max_drills:2}")));
+        check(bridged.getBoolean("ok") && bridged.getInt("bridges") >= 1,
+            "expected item-bridge over conveyor+junction ring: " + bridged);
+        boolean hasBridgeTo = false;
+        for (var p : bridged.get("plans")) {
+            if (p.getString("block").equals("bridge-conveyor") && p.has("bridge_to")) hasBridgeTo = true;
+        }
+        check(hasBridgeTo, "expected bridge_to config on bridge-conveyor: " + bridged);
+        var bridgeBatch = reader.parse(BuildTools.batchBuild(bridged));
+        check(bridgeBatch.getBoolean("ok") && bridgeBatch.getInt("queued") == 0, "bridge batchBuild failed: " + bridgeBatch);
+        var brBuildings = new java.util.ArrayList<Building>();
+        for (var p : bridged.get("plans")) {
+            var blk = content.blocks().find(b -> b.name.equals(p.getString("block")));
+            var tile = world.tile(p.getInt("x"), p.getInt("y"));
+            tile.setBlock(blk, player.team(), p.getInt("rotation"));
+            if (p.has("bridge_to")) {
+                var bt = p.get("bridge_to");
+                tile.build.configureAny(arc.math.geom.Point2.pack(bt.getInt(0), bt.getInt(1)));
+            }
+            brBuildings.add(tile.build);
+        }
+        int bCuStart = bCore.items.get(Items.copper), bLdStart = bCore.items.get(Items.lead);
+        float bOldTime = Time.time, bOldDelta = Time.delta;
+        double bOldTick = state.tick;
+        try {
+            Time.delta = 1f;
+            for (int tick = 0; tick < 3600; tick++) {
+                Time.time++; state.tick++;
+                for (var b : brBuildings) {
+                    if (b == null || b.dead()) continue;
+                    b.updateConsumption();
+                    b.updateTile();
+                }
+            }
+            check(bCore.items.get(Items.copper) > bCuStart + 10 && bCore.items.get(Items.lead) == bLdStart,
+                "bridge crossing delivery/isolation failed: copper=" + (bCore.items.get(Items.copper) - bCuStart));
+        } finally {
+            state.tick = bOldTick; Time.time = bOldTime; Time.delta = bOldDelta;
+        }
 
         player.team().cores().clear();
         System.out.println("ProductionPlannerTest OK");

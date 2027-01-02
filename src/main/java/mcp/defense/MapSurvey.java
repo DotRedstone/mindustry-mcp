@@ -37,7 +37,7 @@ public final class MapSurvey {
             if (!GameGuards.inGame()) throw new IllegalArgumentException("not in game");
             if (args != null) Args.checkFields(args, FIELDS);
             boolean includeAscii = Args.optBool(args, "include_ascii", true);
-            int oreLimit = Args.optInt(args, "ore_limit", 12, 1, 24);
+            int oreLimit = Args.optInt(args, "ore_limit", 32, 1, 64);
             int w = world.width(), h = world.height();
             if ((long) w * h > MAX_CELLS) throw new IllegalArgumentException("map_too_large");
 

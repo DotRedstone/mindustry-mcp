@@ -5,6 +5,7 @@ import mcp.construction.ConstructionTask;
 import mcp.core.Args;
 import mcp.core.Plans;
 
+import arc.math.geom.Point2;
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;
 import mindustry.content.Blocks;
@@ -15,8 +16,10 @@ import mindustry.type.Item;
 import mindustry.world.Tile;
 import mindustry.world.blocks.distribution.Conveyor;
 import mindustry.world.blocks.distribution.Junction;
+import mindustry.world.blocks.distribution.Router;
 import mindustry.world.blocks.production.Drill;
 import mindustry.world.blocks.production.GenericCrafter;
+import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.blocks.storage.StorageBlock;
 
 import java.util.*;
@@ -34,6 +37,7 @@ public final class ProductionPlanner {
                                 int walkRecv, int walkSpawn, boolean hasDrillSite) {}
 
     private final PlannerLayout layout;
+    private final Building receiver;
     private final OreField field;
     private final PlannerSites sites;
     private final SiliconGroup group;
@@ -110,25 +114,26 @@ public final class ProductionPlanner {
 
             boolean autoPatch = whole && !args.has("x");
             boolean autoSite = !whole && factory != null && !args.has("x");
+            int[] terrainWalk = (autoPatch || autoSite) ? terrainWalkDistances(receiver) : null;
             List<int[]> candidates;
             if (autoPatch) {
-                candidates = autoSelectPatches(product, receiver);
+                candidates = autoSelectPatches(product, receiver, terrainWalk);
             } else if (autoSite) {
-                candidates = autoSelectFactorySites(product, needs, receiver);
+                candidates = autoSelectFactorySites(product, needs, receiver, terrainWalk);
             } else {
                 candidates = List.of(new int[]{integer(args, "x"), integer(args, "y"), args.has("radius") ? integer(args, "radius") : 18});
             }
             int overrideRadius = args.has("radius") ? integer(args, "radius") : -1;
-            long deadline = System.nanoTime() + 3_500_000_000L;
+            long deadline = System.nanoTime() + 4_500_000_000L;
             String lastError = null;
-            int tries = Math.min(candidates.size(), 8);
+            int tries = Math.min(candidates.size(), autoPatch ? 12 : (autoSite ? 10 : 1));
             for (int i = 0; i < tries; i++) {
                 if (i > 0 && System.nanoTime() > deadline) break;
                 int[] c = candidates.get(i);
                 int rad = overrideRadius >= 0 ? overrideRadius : c[2];
                 try {
                     ProductionPlanner planner = new ProductionPlanner(args, product, whole, target, recipe, factory,
-                        count, needs, receiver, execute, c[0], c[1], rad, autoPatch, autoSite);
+                        count, needs, receiver, terrainWalk, execute, c[0], c[1], rad, autoPatch, autoSite);
                     Outcome outcome = planner.solve();
                     if (outcome.terminal || (!autoPatch && !autoSite)) return outcome.json;
                     lastError = "candidate (" + c[0] + "," + c[1] + ") incomplete";
@@ -153,7 +158,7 @@ public final class ProductionPlanner {
 
     private ProductionPlanner(JsonValue args, Item product, boolean whole, double target,
                               CapacityAnalysis.Recipe recipe, GenericCrafter factory, int count,
-                              Map<Item, Double> needs, Building receiver, boolean execute,
+                              Map<Item, Double> needs, Building receiver, int[] terrainWalk, boolean execute,
                               int x, int y, int radius, boolean autoSelectedPatch, boolean autoSelectedSite) {
         if (world.tile(x, y) == null || radius < 1 || radius > 40) throw new PlannerLayout.NoPlan("invalid center or radius (1-40)");
         this.product = product;
@@ -162,6 +167,7 @@ public final class ProductionPlanner {
         this.factory = factory;
         this.count = count;
         this.needs.putAll(needs);
+        this.receiver = receiver;
         this.execute = execute;
         this.centerX = x;
         this.centerY = y;
@@ -169,11 +175,54 @@ public final class ProductionPlanner {
         this.autoSelectedPatch = autoSelectedPatch;
         this.autoSelectedSite = autoSelectedSite;
 
-        layout = new PlannerLayout(receiver);
+        layout = new PlannerLayout(receiver, terrainWalk, autoSelectedPatch || autoSelectedSite);
         field = whole ? new OreField(layout, product, args, x, y, radius, autoSelectedPatch) : null;
         sites = whole ? null : new PlannerSites(layout, x, y, radius, this.needs.keySet(), factory);
         group = factory == Blocks.siliconSmelter && count == 4 && target == count * recipe.outputPerSec()
             ? new SiliconGroup(layout, recipe, x, y, radius) : null;
+    }
+
+    private static int[] terrainWalkDistances(Building receiver) {
+        int w = world.width(), h = world.height();
+        int[] dist = new int[w * h];
+        Arrays.fill(dist, -1);
+        ArrayDeque<Tile> q = new ArrayDeque<>();
+        List<Building> seeds = new ArrayList<>();
+        seeds.add(receiver);
+        if (receiver instanceof CoreBuild core) {
+            core.tile.getLinkedTilesAs(core.block, ct -> {
+                for (int d = 0; d < 4; d++) {
+                    Tile n = ct.nearby(d);
+                    if (n == null || n.build == null || n.build == core || n.team() != player.team()) continue;
+                    if (n.block() instanceof StorageBlock || n.block() instanceof Router) seeds.add(n.build);
+                }
+            });
+        }
+        for (Building b : seeds) {
+            b.tile.getLinkedTilesAs(b.block, t -> {
+                int idx = t.y * w + t.x;
+                if (dist[idx] == -1) {
+                    dist[idx] = 0;
+                    q.add(t);
+                }
+            });
+        }
+        int[] dx = {1, -1, 0, 0}, dy = {0, 0, 1, -1};
+        while (!q.isEmpty()) {
+            Tile cur = q.remove();
+            int nd = dist[cur.y * w + cur.x] + 1;
+            for (int d = 0; d < 4; d++) {
+                int nx = cur.x + dx[d], ny = cur.y + dy[d];
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                int nidx = ny * w + nx;
+                if (dist[nidx] != -1) continue;
+                Tile nt = world.tile(nx, ny);
+                if (nt == null || nt.floor().isDeep() || (nt.solid() && nt.build == null)) continue;
+                dist[nidx] = nd;
+                q.add(nt);
+            }
+        }
+        return dist;
     }
 
     private static boolean inSafeZone(Tile t) {
@@ -326,8 +375,8 @@ public final class ProductionPlanner {
         return clusters;
     }
 
-    private static List<int[]> autoSelectPatches(Item item, Building receiver) {
-        int[] walkRecv = walkDistances(List.of(receiver.tile), receiver);
+    private static List<int[]> autoSelectPatches(Item item, Building receiver, int[] terrainWalk) {
+        int[] walkRecv = terrainWalk != null ? terrainWalk : walkDistances(List.of(receiver.tile), receiver);
         int[] walkSpawn = walkDistances(spawnTiles(), receiver);
         int w = world.width();
         Map<Tile, BuildPlan> queued = Plans.reservations(player.unit());
@@ -355,26 +404,30 @@ public final class ProductionPlanner {
             if (!dup) result.add(new int[]{ec.x, ec.y, 14});
         }
 
-        // 2. 按步行可达距离、未覆盖矿量与敌侧惩罚对所有安全矿簇排序。
+        // 2. 按步行可达距离、未覆盖矿量与敌侧惩罚对全图安全矿簇排序（最多 48 块）。
         List<PatchCluster> clusters = scanClusters(item, walkRecv, walkSpawn, queued, 4);
-        clusters.removeIf(c -> !c.hasDrillSite);
+        clusters.removeIf(c -> {
+            if (!c.hasDrillSite) return true;
+            double coverage = c.totalOre == 0 ? 1.0 : (double) c.coveredOre / c.totalOre;
+            return c.freeOre < 6 && coverage >= 0.65;
+        });
         clusters.sort(Comparator.comparingDouble(c -> {
             double coverage = c.totalOre == 0 ? 1.0 : (double) c.coveredOre / c.totalOre;
-            double score = c.walkRecv - Math.min(80, c.freeOre) * 0.8;
-            if (coverage >= 0.70) score += 500;
-            else if (coverage >= 0.45) score += 220;
+            double score = c.walkRecv * 0.6 - Math.min(100, c.freeOre) * 1.2;
+            if (coverage >= 0.65) score += 500;
+            else if (coverage >= 0.35) score += 180;
             if (c.walkSpawn >= 0 && c.walkSpawn < c.walkRecv + 16) score += 600;
             return score;
         }));
         for (PatchCluster c : clusters) {
-            if (result.size() >= 12) break;
+            if (result.size() >= 48) break;
             result.add(new int[]{c.cx, c.cy, c.rad});
         }
         if (result.isEmpty()) throw new PlannerLayout.NoPlan("no safe mineable patch found for " + item.name);
         return result;
     }
 
-    private static List<int[]> autoSelectFactorySites(Item product, Map<Item, Double> needs, Building receiver) {
+    private static List<int[]> autoSelectFactorySites(Item product, Map<Item, Double> needs, Building receiver, int[] terrainWalk) {
         Item primary = null;
         for (Item it : needs.keySet()) {
             if (it != Items.sand) {
@@ -385,7 +438,7 @@ public final class ProductionPlanner {
         if (primary == null) primary = needs.keySet().iterator().next();
         boolean needSand = needs.containsKey(Items.sand);
 
-        int[] walkRecv = walkDistances(List.of(receiver.tile), receiver);
+        int[] walkRecv = terrainWalk != null ? terrainWalk : walkDistances(List.of(receiver.tile), receiver);
         int[] walkSpawn = walkDistances(spawnTiles(), receiver);
         Map<Tile, BuildPlan> queued = Plans.reservations(player.unit());
         List<PatchCluster> clusters = scanClusters(primary, walkRecv, walkSpawn, queued, 8);
@@ -397,9 +450,9 @@ public final class ProductionPlanner {
             if (!c.hasDrillSite) continue;
             if (c.walkSpawn >= 0 && c.walkSpawn < c.walkRecv + 16) continue;
             double coverage = c.totalOre == 0 ? 1.0 : (double) c.coveredOre / c.totalOre;
-            double covPenalty = coverage >= 0.70 ? 500 : (coverage >= 0.45 ? 220 : 0);
+            double covPenalty = coverage >= 0.65 ? 500 : (coverage >= 0.35 ? 180 : 0);
             if (!needSand) {
-                double score = c.walkRecv * 0.5 - Math.min(60, c.freeOre) * 0.9 + covPenalty;
+                double score = c.walkRecv * 0.35 - Math.min(60, c.freeOre) * 0.9 + covPenalty;
                 cands.add(new SiteCand(c.cx, c.cy, Math.max(16, Math.min(24, c.rad + 4)), score));
                 continue;
             }
@@ -422,13 +475,13 @@ public final class ProductionPlanner {
             double sandDist = Math.hypot(c.cx - scx, c.cy - scy);
             int midX = (c.cx + scx) / 2, midY = (c.cy + scy) / 2;
             int rad = Math.max(18, Math.min(28, (int) Math.ceil(sandDist / 2.0) + 10));
-            double score = c.walkRecv * 0.5 + sandDist * 2.5 - Math.min(60, c.freeOre) * 0.9 - Math.min(60, sandCount) * 0.4 + covPenalty;
+            double score = c.walkRecv * 0.35 + sandDist * 2.5 - Math.min(60, c.freeOre) * 0.9 - Math.min(60, sandCount) * 0.4 + covPenalty;
             cands.add(new SiteCand(midX, midY, rad, score));
         }
         cands.sort(Comparator.comparingDouble(SiteCand::score));
         List<int[]> result = new ArrayList<>();
         for (SiteCand sc : cands) {
-            if (result.size() >= 8) break;
+            if (result.size() >= 16) break;
             result.add(new int[]{sc.x, sc.y, sc.rad});
         }
         if (result.isEmpty()) throw new PlannerLayout.NoPlan("no safe factory site found for " + product.name);
@@ -436,9 +489,14 @@ public final class ProductionPlanner {
     }
 
     private Outcome solve() {
+        if ((autoSelectedPatch || autoSelectedSite) && receiver instanceof CoreBuild core) {
+            if (layout.coreSinkCount() < 6 && (layout.directCoreOccupiedCount() >= 1 || layout.freeCoreSinkFaces() <= 10)) {
+                layout.tryAddCoreCollector(core, centerX, centerY);
+            }
+        }
         if (field != null) {
             for (var mine : field.solve()) feeds.add(new Feed(product, mine, layout.destination));
-            return new Outcome(true, report());
+            return report();
         }
         if (factory == null) {
             if (supply(layout.destination) < target) return new Outcome(false, error(shortage));
@@ -454,7 +512,7 @@ public final class ProductionPlanner {
             }
         }
         layout.checkTime();
-        return new Outcome(true, report());
+        return report();
     }
 
     private boolean placeGroup() {
@@ -525,20 +583,32 @@ public final class ProductionPlanner {
         return capacity;
     }
 
-    private String report() {
+    private Outcome report() {
+        layout.pruneUnusedCollectors();
         StringJoiner plans = new StringJoiner(",", "[", "]");
         double power = field != null ? 0 : recipe.powerPerSec() * machines.size();
+        int bridgeCount = 0;
         for (BuildPlan p : layout.plans) {
-            plans.add("{\"block\":" + quote(p.block.name) + ",\"x\":" + p.x + ",\"y\":" + p.y + ",\"rotation\":" + p.rotation + "}");
+            String bridgeCfg = "";
+            if (p.config instanceof Point2 off) {
+                bridgeCfg = ",\"bridge_to\":[" + (p.x + off.x) + "," + (p.y + off.y) + "]";
+            }
+            if (p.block instanceof mindustry.world.blocks.distribution.ItemBridge) bridgeCount++;
+            plans.add("{\"block\":" + quote(p.block.name) + ",\"x\":" + p.x + ",\"y\":" + p.y + ",\"rotation\":" + p.rotation + bridgeCfg + "}");
             if (p.block != factory && p.block.consPower != null) power += 60f * p.block.consPower.usage;
         }
         // 与 batch_build 共享最终放置、相邻带、资源倍率和库存语义。永不转发调用者的执行参数。
         boolean merge = layout.lanes.requiresMerge();
         Jval preview = BuildTools.previewPlans(layout.plans, merge).toJval();
-        if (!preview.has("missing_cost")) return error(preview.getString("error", "batch validation failed"));
+        if (!preview.has("missing_cost")) {
+            return new Outcome(false, error(preview.getString("error", "batch validation failed")));
+        }
         Jval missing = preview.get("missing_cost");
         if (!preview.getBool("ok", false) && (missing.asObject().size == 0 || preview.get("errors").asArray().size != 1)) {
-            return error("batch validation failed");
+            Jval errs = preview.get("errors");
+            String firstErr = errs != null && errs.isArray() && errs.asArray().size > 0
+                ? errs.asArray().get(0).asString() : "unknown";
+            return new Outcome(false, error("batch validation failed: " + firstErr));
         }
         boolean stocked = state.rules.infiniteResources || player.bestCore() != null && missing.asObject().size == 0;
         boolean ready = stocked && !player.dead() && player.unit() != null && player.unit().canBuild();
@@ -586,7 +656,7 @@ public final class ProductionPlanner {
         boolean finalOk = execute ? (ready && execOk) : ready;
         String finalErr = !ready ? (stocked ? "no active builder" : "insufficient core resources")
             : (execute && !execOk ? execError : null);
-        return "{\"ok\":" + finalOk + ",\"dry_run\":" + !(execute && execOk) + ",\"queued\":" + execQueued
+        return new Outcome(true, "{\"ok\":" + finalOk + ",\"dry_run\":" + !(execute && execOk) + ",\"queued\":" + execQueued
             + (execute ? ",\"executed\":" + (ready && execOk) + ",\"plans_count\":" + layout.plans.size() : "")
             + (execute && execOk ? ",\"task_id\":" + taskId + ",\"task_state\":" + quote(taskState)
                 + ",\"pending_tasks\":" + pendingTasks + (queuePos >= 0 ? ",\"queue_position\":" + queuePos : "") : "")
@@ -596,6 +666,9 @@ public final class ProductionPlanner {
             + ",\"allow_merge\":" + merge
             + (autoSelectedPatch ? ",\"auto_selected_patch\":true,\"x\":" + centerX + ",\"y\":" + centerY + ",\"radius\":" + searchRadius : "")
             + (autoSelectedSite ? ",\"auto_selected_site\":true,\"x\":" + centerX + ",\"y\":" + centerY + ",\"radius\":" + searchRadius : "")
+            + ",\"added_collectors\":" + layout.addedCollectorCount()
+            + ",\"merged_existing_routes\":" + layout.existingMergeCount()
+            + ",\"bridges\":" + (bridgeCount / 2)
             + (field == null ? ",\"target_per_sec\":" + target : field.report())
             + ",\"estimated_per_sec\":" + estimate
             + ",\"to_x\":" + layout.destination.x + ",\"to_y\":" + layout.destination.y
@@ -607,7 +680,7 @@ public final class ProductionPlanner {
             + ",\"total_cost\":" + Plans.toJson(preview.get("total_cost"))
             + ",\"missing_cost\":" + Plans.toJson(missing)
             + (finalErr == null ? "" : ",\"error\":" + quote(finalErr))
-            + ",\"plans\":" + (execute && execOk ? "[]" : plans) + "}";
+            + ",\"plans\":" + (execute && execOk ? "[]" : plans) + "}");
     }
 
     private static String rates(Map<Item, Double> rates) {

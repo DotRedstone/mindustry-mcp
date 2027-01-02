@@ -31,6 +31,7 @@ final class PlannerLanes {
     private final Map<Tile, Source> sources = new HashMap<>();
     final List<Lane> lines = new ArrayList<>();
     final double budget;
+    private boolean externalMerge;
 
     PlannerLanes(double beltRate) {
         budget = beltRate * 0.9;
@@ -125,7 +126,12 @@ final class PlannerLanes {
         return sources.get(source).lane.id;
     }
 
+    void setExternalMerge(boolean value) {
+        externalMerge = value;
+    }
+
     boolean requiresMerge() {
+        if (externalMerge) return true;
         Set<Tile> inputs = new HashSet<>();
         for (var belt : belts.keySet()) {
             if (belt != belts.get(belt).lane.end && !inputs.add(belt.tile().nearby(belt.rotation))) return true;

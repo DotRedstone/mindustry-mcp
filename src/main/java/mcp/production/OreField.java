@@ -112,6 +112,7 @@ final class OreField {
                 }
             }
             // 零散满钻仍可分线。半覆盖以上的边角钻只贴带或直接交付，最多补两台。
+            int routeFails = 0;
             for (var m : candidates) {
                 if (chosen.size() >= limit) {
                     stop = "max_drills";
@@ -123,9 +124,14 @@ final class OreField {
                     break;
                 }
                 mark = layout.plans.size();
+                boolean canPlace = free(m);
                 if (place(m, partial ? PlannerLayout.Run.DIRECT : null)) {
                     chosen.add(m);
                     if (!partial) full++;
+                    routeFails = 0;
+                } else if (canPlace && !partial && !chosen.isEmpty() && ++routeFails >= 6) {
+                    stop = "route_saturated";
+                    break;
                 }
             }
         } catch (PlannerLayout.NoPlan exhausted) {

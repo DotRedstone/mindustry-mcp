@@ -51,12 +51,12 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 5. **验收门禁**：`audit_production` 核对 0 战损/0 堵钻，`plan_ground_defense({"action": "audit", "x": <fx>, "y": <fy>, "blackout": true})` 核对断电下仍有覆盖。
 
 ## Phase 3：工业闭环 + 自动维修单位 + 二层防空（Wave 6–18）
-1. **Wave 6–10 前必须落地加工厂**：优先直接调 `plan_production`（**省略 `x, y`**，自动挑选安全煤+沙/铅+沙矿簇并全自动连好钻头→工厂→回核传送带，支持 `junction` 跨带正交穿行），如 `{"product":"silicon","target_per_sec":3.0,"execute":true}`（可连调 2 组）、`{"product":"graphite","target_per_sec":2.67,"execute":true}`、`{"product":"metaglass","target_per_sec":3.0,"execute":true}`，再补 `plan_power_link` 通电。若需固定紧凑蓝图，也可用 `blueprint`（按 `has_titanium` 传 `no_titanium: true`、`execute: true`）落成 `graphite_4`、`silicon_2`/`silicon_4` 与钢化玻璃厂，按 `next_steps` 接原料与正交电源。
+1. **Wave 6–10 前必须落地加工厂**：优先直接调 `plan_production`（**省略 `x, y`**，自动挑选安全煤+沙/铅+沙矿簇并全自动连好钻头→工厂→回核传送带，支持 380 格跨岛、`junction` 跨带正交穿行与无钛贴核 `distributor` 自动扩口），如 `{"product":"silicon","target_per_sec":3.0,"execute":true}`、`{"product":"graphite","target_per_sec":1.33,"execute":true}`、`{"product":"metaglass","target_per_sec":3.0,"execute":true}`（资源充裕后可在南岛继续连调多组），再补 `plan_power_link` 通电。若需固定紧凑蓝图，也可用 `blueprint`（按 `has_titanium` 传 `no_titanium: true`、`execute: true`）落成 `graphite_4`、`silicon_2`/`silicon_4` 与钢化玻璃厂，按 `next_steps` 接原料与正交电源。
 2. **造 `mono` + `poly` 实现全自动挖矿与修带**：
    - 硅、铅稳定后用 `blueprint`（`category: "unit"`, `execute: true`）建 `unit_mono_1` 和 `unit_poly_1`；
    - 出厂后调 `list_units` + `command_units`：`mono` 设 `command: "mine"`，**`poly` 设 `command: "rebuild"`**（自动修复战损断带与墙体）。
-3. **持续扩采全图安全矿脉（南北岛自动递进）、扩电与二层防空**：
-   - 连续多次调 `plan_production({"product": "copper"|"lead"|"coal", "execute": true})`（省略 `x, y, target_per_sec` 会自动跳过已饱和矿簇，递进铺满南北岛全部可达安全矿脉，并在石墨 `>= 120` 时自动改用 `pneumatic-drill`）；
+3. **持续扩采全图安全矿脉（南北岛 48 簇自动递进 + 核心扩口/并线）、扩电与二层防空**：
+   - 连续多轮调 `plan_production({"product": "copper"|"lead"|"coal", "execute": true})`（省略 `x, y, target_per_sec` 会自动跳过已饱和矿簇、优先并入未满载同矿旧带、并在核心空口不足时自动贴核补建 `container`/`distributor`/`router` 扩口，石墨 `>= 120` 时自动改用 `pneumatic-drill`）；
    - 扩建第 2 座 `steam_coal_2`（同样省略 `x, y`）；
    - 再调 `plan_belted_defense({"mode": "belt_aa", "count": 3, "execute": true})` 保护电厂与工厂区，并用 `plan_air_defense({"action": "audit", ...})` 复查连续防空覆盖。
 

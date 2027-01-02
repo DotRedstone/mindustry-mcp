@@ -73,6 +73,9 @@ public final class MapSurveyTest {
             check(info.get("ore_clusters").get("copper").get(0).has("safe_zone")
                 && info.get("ore_clusters").get("copper").get(0).getBoolean("safe_zone"),
                 "expected safe_zone on core-side copper: " + info.get("ore_clusters"));
+            var info64 = parse(MapSurvey.survey(parse("{include_ascii:false,ore_limit:64}")));
+            check(info64.getBoolean("ok") && info64.get("ore_clusters").get("copper").size >= 1,
+                "ore_limit:64 failed: " + info64);
             check(info.has("recommended_power_sites"), "expected recommended_power_sites: " + info);
             check(info.get("shallow_water").size >= 1, info.toString());
             check(info.get("derelicts").getInt("useful_count") == 1, info.toString());
