@@ -114,8 +114,9 @@ public final class RearmTest implements AutoSupply.Requests {
         for (String bad : new String[]{"", "action:stop,x:0", "action:status,item:copper", "action:true", "action:resume",
             AREA + ",reserve:0", AREA + ",unknown:0", AREA + ",item:copper", "x:1,y:1,items:[]",
             "x:1,y:1,items:[copper,copper]", "x:1,y:1,item:unknown", "x:1,y:1,item:sand",
-            "x:1,y:1,item:copper,radius:65", "x:32,y:0,item:copper", "x:0.5,y:0,item:copper",
+            "x:1,y:1,item:copper,radius:129", "x:32,y:0,item:copper", "x:0.5,y:0,item:copper",
             "x:1,y:1,item:copper,reserve:-1", "x:1,y:1,item:copper,reserve:2147483648"}) command(bad, false);
+        command("x:21,y:21,item:copper,radius:128", true);
         unit.addItem(Items.copper, 1);
         command("action:start," + AREA, false);
         check(unit.stack.amount == 1, "existing cargo");

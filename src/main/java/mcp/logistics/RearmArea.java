@@ -18,7 +18,7 @@ record RearmArea(int x, int y, int radius, List<Item> items, int reserve) {
     static RearmArea parse(JsonValue args) {
         int x = integer(args, "x", world.width() - 1);
         int y = integer(args, "y", world.height() - 1);
-        int radius = args.has("radius") ? integer(args, "radius", 64) : 16;
+        int radius = args.has("radius") ? integer(args, "radius", 128) : 16;
         int reserve = args.has("reserve") ? integer(args, "reserve", Integer.MAX_VALUE) : 0;
         List<Item> items = new ArrayList<>();
         if (args.has("items")) {

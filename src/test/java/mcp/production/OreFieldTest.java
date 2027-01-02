@@ -11,6 +11,7 @@ import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.content.UnitTypes;
 import mindustry.entities.units.BuildPlan;
+import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.type.Item;
 import mindustry.world.Block;
@@ -184,6 +185,12 @@ public final class OreFieldTest {
         reset(Blocks.oreThorium);
         var thorium = reader.parse(ProductionPlanner.plan(reader.parse("{x:9,y:16,product:thorium}")));
         check(thorium.getBoolean("ok") && thorium.getBoolean("requires_external_power") && !thorium.getBoolean("executable"), thorium.toString());
+        reset(Blocks.oreLead);
+        world.tile(3, 16).setBlock(Blocks.scatter, Team.derelict, 0);
+        world.tile(4, 19).setBlock(Blocks.pneumaticDrill, Team.derelict, 0);
+        var withDerelict = plan("product:lead");
+        check(withDerelict.getBoolean("ok") && withDerelict.get("drills").size >= 8,
+            "derelict beside ore blocked field: " + withDerelict);
         reset(Blocks.oreLead);
         for (int y = 0; y < 32; y++) world.tile(19, y).setBlock(Blocks.copperWall, player.team(), 0);
         var blocked = plan("product:lead");

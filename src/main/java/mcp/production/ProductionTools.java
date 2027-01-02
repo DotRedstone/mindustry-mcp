@@ -1,6 +1,7 @@
 package mcp.production;
 
 import mcp.core.Args;
+import mcp.core.GameGuards;
 import mcp.core.Plans;
 import mcp.logistics.Logistics;
 import mcp.core.DrillOre;
@@ -9,9 +10,11 @@ import mcp.mining.OreAudit;
 import arc.struct.*;
 import arc.util.serialization.*;
 import mindustry.content.*;
+import mindustry.game.Team;
 import mindustry.gen.*;
 import mindustry.type.*;
 import mindustry.world.*;
+import mindustry.world.blocks.defense.turrets.Turret;
 import mindustry.world.blocks.distribution.*;
 import mindustry.world.blocks.power.*;
 import mindustry.world.blocks.power.PowerGenerator.*;
@@ -146,8 +149,22 @@ public final class ProductionTools {
         List<String> warnings = new ArrayList<>();
         OreAudit patches = new OreAudit();
         boolean fd = true, fc = true, fg = true;
+        CoreBuild core = GameGuards.activeCore();
+        int drillCount = 0, crafterCount = 0, genCount = 0, freeDerelictUseful = 0;
 
         for (Building b : Groups.build) {
+            if (b.team == Team.derelict) {
+                if (core != null && state.rules.derelictRepair && b.block.allowDerelictRepair
+                    && !state.rules.isBanned(b.block)
+                    && (b.block instanceof Drill || b.block instanceof Turret
+                        || b.block instanceof PowerNode || b.block instanceof PowerGenerator)
+                    && GameGuards.visible(b.tile)) {
+                    long dx = (long) b.tileX() - core.tileX();
+                    long dy = (long) b.tileY() - core.tileY();
+                    if (dx * dx + dy * dy <= 40L * 40L) freeDerelictUseful++;
+                }
+                continue;
+            }
             if (b.team != player.team()) continue;
 
             if (b.block instanceof Conveyor && b.front() == null) {
@@ -156,6 +173,7 @@ public final class ProductionTools {
                 warnings.add("belt(" + b.tileX() + "," + b.tileY() + ") has no receiver at " + destination);
             }
             if (b instanceof DrillBuild db) {
+                drillCount++;
                 patches.add(db);
                 Drill d = (Drill) db.block;
                 String oreName = db.dominantItem != null ? db.dominantItem.name : "none";
@@ -181,6 +199,7 @@ public final class ProductionTools {
                     warnings.add("drill(" + db.tileX() + "," + db.tileY() + ") is leaking intermediate ore (" + oreName + ") directly into Core");
                 }
             } else if (b instanceof GenericCrafterBuild cb) {
+                crafterCount++;
                 GenericCrafter c = (GenericCrafter) cb.block;
                 List<String> missing = new ArrayList<>();
                 for (Consume cons : c.consumers) {
@@ -207,6 +226,7 @@ public final class ProductionTools {
                     warnings.add(c.name + "(" + cb.tileX() + "," + cb.tileY() + ") efficiency=" + effPct + "%, power=" + Math.round(pwrStatus * 100f) + "%, missing=" + missing + ", out_blocked=" + outBlocked);
                 }
             } else if (b instanceof GeneratorBuild gb) {
+                genCount++;
                 PowerGenerator g = (PowerGenerator) gb.block;
                 int effPct = Math.round(gb.productionEfficiency * 100f);
                 float out = g.powerProduction * gb.productionEfficiency * 60f;
@@ -237,6 +257,21 @@ public final class ProductionTools {
         crafters.append("]");
         gens.append("]");
 
+        if (core != null) {
+            if (freeDerelictUseful > 0) {
+                warnings.add(freeDerelictUseful + " useful Team.derelict ruin(s) (drills/turrets/power) near core can be reclaimed for 0 resources via plan_repairs(x="
+                    + core.tileX() + ",y=" + core.tileY() + ",radius=40,include_team=false)");
+            }
+            if (drillCount == 0) {
+                warnings.add("0 friendly drills running — ores never deplete and drills are cheap; call survey_map or find_ores + plan_production (omit target_per_sec) to saturate nearby copper, lead and coal patches immediately");
+            }
+            if (crafterCount == 0 && state.wave >= 2) {
+                warnings.add("0 friendly crafters running — build graphite/silicon/metaglass production via blueprint or plan_factory_array");
+            }
+            if (genCount == 0 && state.wave >= 2) {
+                warnings.add("0 friendly generators running — establish power (e.g. blueprint steam_coal_2) before mid-game waves");
+            }
+        }
         String orePatches = patches.report(warnings);
         return "{\"drills\":" + drills + ",\"crafters\":" + crafters + ",\"generators\":" + gens
             + ",\"ore_patches\":" + orePatches + ",\"warnings\":" + strArray(warnings) + "}";

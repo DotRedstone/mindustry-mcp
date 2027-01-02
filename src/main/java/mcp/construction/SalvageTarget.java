@@ -51,6 +51,10 @@ record SalvageTarget(Building building, int id, Block block, int x, int y) {
             || now.tileX() != x || now.tileY() != y) return "replaced";
         if (!allowed(block) || !block.synthetic() || block.instantDeconstruct || block.baseExplosiveness > 0)
             return "unsafe_block";
+        if (state.rules.derelictRepair && block.allowDerelictRepair
+            && (block == Blocks.mechanicalDrill || block == Blocks.pneumaticDrill || block == Blocks.graphitePress)) {
+            return "reclaim_free_instead";
+        }
         if (now.inFogTo(u.team)) return "fog";
         String issue = inventoryIssue();
         if (issue != null) return issue;

@@ -200,6 +200,21 @@ public final class ConstructionTaskTest {
         status("idle");
         check(player.unit().plans.size == 1 && player.unit().plans.first() == manual, "reset");
         player.unit().plans.remove(manual, true);
+        // 炮塔开火/索敌会改变 rotation，不应被误判为已验收建筑变更。
+        player.bestCore().items.set(Items.copper, 200);
+        player.bestCore().items.set(Items.lead, 200);
+        var turretStart = start("{plans:[{block:scatter,x:18,y:16,rotation:0}]}");
+        check(turretStart.getBoolean("ok"), "scatter start failed: " + turretStart);
+        world.tile(18, 16).setBlock(Blocks.scatter, player.team(), 0);
+        ConstructionTask.tick();
+        status("completed");
+        world.build(18, 16).rotation = 2;
+        var turretReport = parse(ConstructionTask.inspect(null));
+        var turretPlan = turretReport.get("plans").get(0);
+        check(turretPlan.getBoolean("built") && turretPlan.get("conflict").isNull(),
+            "turret rotation drift should not conflict: " + turretReport);
+        ConstructionTask.reset();
+        world.tile(18, 16).setAir();
         unit.remove();
         check(start(single).getInt("queued") == 1, "before map change");
         world.loadGenerator(32, 32, tiles -> {

@@ -12,6 +12,7 @@ import mindustry.type.Item;
 import mindustry.world.Block;
 import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
+import mindustry.world.blocks.defense.turrets.BaseTurret;
 import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
 import mindustry.world.blocks.logic.LogicBlock;
@@ -34,7 +35,7 @@ final class ConstructionPlan {
 
         boolean unchanged() {
             return tile.block() == block && tile.build == building && (building == null || building.id == id)
-                && tile.team() == team && direction(tile) == rotation;
+                && tile.team() == team && (block instanceof BaseTurret || direction(tile) == rotation);
         }
     }
 
@@ -106,7 +107,7 @@ final class ConstructionPlan {
 
     private boolean aligned() {
         return tile.team() == team && tile.build != null && tile.build.tile == tile
-            && (!goal.block.rotate || direction(tile) == goal.rotation);
+            && (!goal.block.rotate || goal.block instanceof BaseTurret || direction(tile) == goal.rotation);
     }
 
     boolean placed() {

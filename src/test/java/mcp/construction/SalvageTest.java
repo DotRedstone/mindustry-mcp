@@ -67,6 +67,19 @@ public final class SalvageTest {
         var totals = preview.get("estimated_by_item");
         check(totals.getInt("copper") == 1 && totals.getInt("titanium") > 0
             && preview.getInt("estimated_items") == 1 + totals.getInt("titanium"), preview.toString());
+        boolean oldDerelictRepair = state.rules.derelictRepair;
+        try {
+            state.rules.derelictRepair = true;
+            world.tile(18, 10).setBlock(Blocks.mechanicalDrill, Team.derelict, 0);
+            var withDrill = reader.parse(task.command(reader.parse("{action:preview,x:14,y:10,radius:6}")));
+            for (var item : withDrill.get("selected")) {
+                check(!(item.getInt("x") == 18 && item.getInt("y") == 10),
+                    "free-reclaimable derelict drill must not be salvaged: " + withDrill);
+            }
+        } finally {
+            world.tile(18, 10).setAir();
+            state.rules.derelictRepair = oldDerelictRepair;
+        }
         check(!task.active() && u.plans.isEmpty() && core.items.get(Items.copper) == core.storageCapacity - 1,
             "preview must be read-only");
         core.items.set(Items.copper, before);

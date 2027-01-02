@@ -486,8 +486,14 @@ public final class RepairPlannerTest {
         check(disabled.getString("error").equals("no_data") && disabled.getInt("derelict_records") == 0,
             disabled.toString());
 
-        var r = preview("{x:16,y:12,radius:12}");
+        place(Blocks.copperWall, 18, 12, 0).kill();
+        var mixed = preview("{x:16,y:12,radius:12}");
+        check(mixed.getString("source").equals("mixed") && mixed.has("hint")
+            && mixed.getString("hint").contains("include_team=false"), mixed.toString());
+
+        var r = preview("{x:16,y:12,radius:12,include_team:false}");
         check(r.getBoolean("ok") && r.getString("source").equals("derelict")
+            && r.getInt("team_records") == 0
             && r.getInt("derelict_records") == 4 && r.get("plans").size == 4
             && r.get("validation").get("total_cost").size == 0, r.toString());
         for (var src : r.get("plan_sources")) {
@@ -501,6 +507,7 @@ public final class RepairPlannerTest {
         for (var item : content.items()) {
             check(player.bestCore().items.get(item) == 0, "expected zero resource cost for " + item.name);
         }
+        player.team().data().plans.clear();
     }
 
     public static void run() {

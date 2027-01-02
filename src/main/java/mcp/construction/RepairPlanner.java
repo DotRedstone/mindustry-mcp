@@ -40,7 +40,7 @@ public final class RepairPlanner {
         "x", "y", "rotation", "rot", "block", "bridge_to", "config_item", "config_unit", "config_logic"
     );
     private final int x, y, radius, limit;
-    private final boolean allowMerge, includeDerelict;
+    private final boolean allowMerge, includeDerelict, includeTeam;
     private final Set<Tile> reserved = Plans.reservations(player.unit()).keySet();
     private final Set<Tile> ghosts = new HashSet<>();
     private final Set<Tile> derelictTiles = new HashSet<>();
@@ -79,7 +79,7 @@ public final class RepairPlanner {
             if (!fields.add(field.name)) throw new IllegalArgumentException("duplicate argument");
             switch (field.name) {
                 case "x", "y", "radius", "limit" -> ConstructionPlan.integer(field);
-                case "allow_merge", "dry_run", "include_derelict" -> {
+                case "allow_merge", "dry_run", "include_derelict", "include_team" -> {
                     if (!field.isBoolean()) throw new IllegalArgumentException("expected boolean " + field.name);
                 }
                 case "plans" -> {
@@ -97,8 +97,10 @@ public final class RepairPlanner {
             throw new IllegalArgumentException("invalid center, radius or limit");
         allowMerge = args.getBoolean("allow_merge", false);
         includeDerelict = args.getBoolean("include_derelict", true);
+        includeTeam = args.getBoolean("include_team", true);
         result.put("x", x).put("y", y).put("radius", radius).put("limit", limit)
-            .put("allow_merge", allowMerge).put("include_derelict", includeDerelict);
+            .put("allow_merge", allowMerge).put("include_derelict", includeDerelict)
+            .put("include_team", includeTeam);
     }
 
     private long distance(int tx, int ty) {
@@ -233,33 +235,35 @@ public final class RepairPlanner {
     }
 
     private void collect(JsonValue plans) {
-        var records = player.team().data().plans;
         Map<Tile, Tile> latest = new HashMap<>();
         Set<Tile> removed = new HashSet<>();
-        for (var record : records) {
-            long d = distance(record.x, record.y);
-            // 圈外的多格建筑也可能覆盖圈内旧记录，不能因选区缩小而复活旧目标。
-            int margin = radius + (record.block == null ? 0 : record.block.size);
-            if (d > margin * margin) continue;
-            Tile t = world.tile(record.x, record.y);
-            if (record.removed || t == null) {
+        if (includeTeam) {
+            var records = player.team().data().plans;
+            for (var record : records) {
+                long d = distance(record.x, record.y);
+                // 圈外的多格建筑也可能覆盖圈内旧记录，不能因选区缩小而复活旧目标。
+                int margin = radius + (record.block == null ? 0 : record.block.size);
+                if (d > margin * margin) continue;
+                Tile t = world.tile(record.x, record.y);
+                if (record.removed || t == null) {
+                    if (d > radius * radius) continue;
+                    if (record.removed && t != null) removed.add(t);
+                    skip(record.x, record.y, "stale", record.removed ? "removed record" : "outside map");
+                    continue;
+                }
+                var newer = newerRecord(t, record, latest);
                 if (d > radius * radius) continue;
-                if (record.removed && t != null) removed.add(t);
-                skip(record.x, record.y, "stale", record.removed ? "removed record" : "outside map");
-                continue;
-            }
-            var newer = newerRecord(t, record, latest);
-            if (d > radius * radius) continue;
-            if (newer != null || !ghosts.add(t)) {
-                var owner = newer == null ? t : newer;
-                if (!ghosts.contains(t)) removed.add(t);
-                skip(t.x, t.y, "stale", "newer record at (" + owner.x + "," + owner.y + ")");
-                continue;
-            }
-            try {
-                inspect(new ConstructionPlan(0, original(record)));
-            } catch (IllegalArgumentException e) {
-                skip(record.x, record.y, "invalid", e.getMessage());
+                if (newer != null || !ghosts.add(t)) {
+                    var owner = newer == null ? t : newer;
+                    if (!ghosts.contains(t)) removed.add(t);
+                    skip(t.x, t.y, "stale", "newer record at (" + owner.x + "," + owner.y + ")");
+                    continue;
+                }
+                try {
+                    inspect(new ConstructionPlan(0, original(record)));
+                } catch (IllegalArgumentException e) {
+                    skip(record.x, record.y, "invalid", e.getMessage());
+                }
             }
         }
         if (plans == null || plans.size == 0) return;
@@ -475,6 +479,11 @@ public final class RepairPlanner {
             .put("derelict_records", derelictTiles.size())
             .put("damaged_count", damagedCount).put("damaged", damaged).put("hazards", hazardsReport())
             .put("skipped", skipped).put("skip_reasons", reasons);
+        if (includeTeam && !ghosts.isEmpty() && !derelictTiles.isEmpty()) {
+            result.put("hint", "mixed " + ghosts.size() + " team rebuild ghost(s) with "
+                + derelictTiles.size() + " free 0-cost derelict ruin(s); pass include_team=false "
+                + "to reclaim only free derelict ruins without touching team ghosts");
+        }
         var core = player.bestCore();
         if (core == null || core.team != player.team() || !core.isValid()) return result.put("error", "no_core");
         if (source.equals("none")) return result.put("error", "no_data");

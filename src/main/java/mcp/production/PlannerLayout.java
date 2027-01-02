@@ -26,7 +26,8 @@ final class PlannerLayout {
     private final long started = System.nanoTime();
     private final Map<Tile, BuildPlan> queued = Plans.reservations(player.unit());
     private final Map<Tile, BuildPlan> occupied = new HashMap<>();
-    private int remaining = 32000, routes = 96;
+    private final Map<Tile, Boolean> conveyorValid = new HashMap<>();
+    private int remaining = 64000, routes = 96;
     final List<BuildPlan> plans = new ArrayList<>();
     final BuildPlan destination;
 
@@ -43,7 +44,7 @@ final class PlannerLayout {
     }
 
     void checkTime() {
-        if (System.nanoTime() - started > 150_000_000L) throw new NoPlan("planner time limit");
+        if (System.nanoTime() - started > 450_000_000L) throw new NoPlan("planner time limit");
     }
 
     private void add(BuildPlan p) {
@@ -67,6 +68,7 @@ final class PlannerLayout {
     // 旧物流和队列可能从侧面注入或抽走物品。仅对本次规划的带子已知唯一去向。
     private boolean external(Tile t) {
         if (queued.containsKey(t)) return true;
+        if (t.build == null || t.team() != player.team()) return false;
         Block b = t.block();
         return b != Blocks.air && (b.hasItems || b.acceptsItems || b.outputsItems());
     }
@@ -136,7 +138,7 @@ final class PlannerLayout {
             }
         }
         int visits = 0;
-        while (!open.isEmpty() && visits++ < 2400) {
+        while (!open.isEmpty() && visits++ < 4800) {
             if (--remaining < 0) throw new NoPlan("route search limit");
             checkTime();
             Step s = open.remove();
@@ -187,7 +189,8 @@ final class PlannerLayout {
         int distance = Math.max(0, Math.max(-dx, dx - edge)) + Math.max(0, Math.max(-dy, dy - edge));
         // 合流点也可作为终点，不能只按到最终建筑的距离剪枝。
         for (BuildPlan b : targets) distance = Math.min(distance, Math.abs(t.x - b.x) + Math.abs(t.y - b.y));
-        if (length + distance - 1 > MAX_LENGTH || !Build.validPlace(Blocks.conveyor, player.team(), t.x, t.y, 0)) return;
+        if (length + distance - 1 > MAX_LENGTH || !conveyorValid.computeIfAbsent(
+            t, tile -> Build.validPlace(Blocks.conveyor, player.team(), tile.x, tile.y, 0))) return;
         int turns = prev == null ? 0 : prev.turns;
         if (prev != null && prev.prev != null && prev.prev.tile.relativeTo(prev.tile) != prev.tile.relativeTo(t)) turns++;
         open.add(new Step(t, prev, length, distance, turns));
