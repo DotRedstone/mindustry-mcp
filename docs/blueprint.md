@@ -47,6 +47,15 @@
 
 > **提示**：`steam_water_1` 零煤自循环，但所有泵必须位于浅水，建成后需短暂接通任意电源启动培育机。
 
+## 受控预制 `mlog` 处理器模板
+
+`blueprint` 的 `action: "logic_template"` 提供两套经 60 FPS 无头仿真压测的参数化处理器模板（仅支持 `micro-processor` 与 `logic-processor`，严禁自由传入 `code` 字符串）：
+
+- **`air_supply`**：以独立 `@flag` 锁定 1 台空闲飞行载货单位（默认 `flare`），从核心取指定 `item` 投喂 `target_x, target_y`；自动清空错料；目标被毁或易主后清除 `@flag` 交还 `CommandAI`。
+- **`retreat_repair`**：仅接管血量低于 `retreat_pct`（默认 40）且未被玩家/队友 `@flag` 占用的指定 `unit`，飞至 `repair-point`（或指定 `repair_x, repair_y`）回血至 `resume_pct`（默认 90）后清除 `@flag` 归队。
+
+生成的 `plans` 携带结构化 `config_logic` 对象，可直接交给 `validate_plan`/`execute_plan`/`batch_build`，或用 `configure_block` 的 `action: "set_logic_template"` 写入已有处理器。
+
 ## 自定义 Base64 导入规则
 
 传入 `schematic` 参数时自动执行以下清洗与安全限制：

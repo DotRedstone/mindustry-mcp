@@ -186,7 +186,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 | 工具 | 用法 |
 | --- | --- |
 | `control_autonomy` | `action` 默认为 `status`。`pause` 暂停并保留设置，`resume` 解除暂停，`stop` 清空自主任务并保留暂停开关、手动移动和建造队列。 |
-| `get_enemies` | 按距离返回客户端可见的敌人格坐标、世界坐标、阵营、血量与目标类型。`domain` 区分舰艇、空军和地面单位，并给出武器射程和可攻击目标。`visible_naval` 与 `visible_units` 均为区域过滤前计数。可选中心格 `x,y`、半径 `radius`、`limit`（1–100）、`include_buildings`。`spawn_tiles` 为刷怪标记，服务端 `wave_enemies` 和本机 `visible_units` 的统计范围不同。`next_wave` 按同步规则估计下一波，不受区域过滤限制。 |
+| `get_enemies` | 按距离返回客户端可见的敌人格坐标、世界坐标、阵营、血量与目标类型。`domain` 区分舰艇、空军和地面单位，并给出武器射程和可攻击目标。`visible_naval` 与 `visible_units` 均为区域过滤前计数。可选中心格 `x,y`、半径 `radius`、`limit`（1–100）、`include_buildings`。`spawn_tiles` 为刷怪标记，服务端 `wave_enemies` 和本机 `visible_units` 的统计范围不同。`next_wave` 按同步规则估计下一波，不受区域过滤限制。进攻图传 `attack_recon: true` 可额外分析敌核心八方位火力缺口、关键发电节点与敌方兵厂。 |
 | `set_guard` / `set_patrol` | [驻守与巡逻](docs/guard-patrol.md)共用一条路线。指定守点或 2–16 个巡逻点，切换时替换上一条路线。单独配置索敌和开火。 |
 | `set_auto_target` | [索敌与追击](docs/combat-tactics.md)默认只瞄准。`fire` 和 `chase` 分别授权开火和飞行追击，`standoff` 调整期望射距。 |
 | `set_auto_retreat` | [低血撤退](docs/retreat.md)默认在血量降至 30% 时撤离，达到 80% 后恢复。没有合适维修设施时在核心附近等待，核心本身不提供治疗。 |
