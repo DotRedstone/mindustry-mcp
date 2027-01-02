@@ -11,6 +11,7 @@ import mcp.defense.CoastalDefense;
 import mcp.defense.EnemyRoutes;
 import mcp.defense.GroundDefense;
 import mcp.defense.GroundFunnel;
+import mcp.logistics.ConduitRouter;
 import mcp.logistics.ConveyorRouter;
 import mcp.logistics.FlowAnalysis;
 import mcp.mining.DrillPacking;
@@ -102,9 +103,11 @@ final class ToolCatalog {
              "load_limit":{"type":"integer","minimum":1,"maximum":8,"default":4}}
             """);
         tools.add("plan_power_link", PowerLink::plan,
-            "Read-only. Diagnose a friendly generator, battery or power node (from_x,from_y) to a consumer (x,y). Check connected and target.delivery. Preview relay plans, check steps for manual links, then recheck under load.",
+            "Read-only. Diagnose a friendly generator, battery or power node (from_x,from_y) to consumer (x,y) or multiple targets. Set redundant=true to plan disjoint backup relays or detect/bypass single points of failure. Check connected and target.delivery.",
             """
-            {"from_x":{"type":"integer"},"from_y":{"type":"integer"},"x":{"type":"integer"},"y":{"type":"integer"}}
+            {"from_x":{"type":"integer"},"from_y":{"type":"integer"},"x":{"type":"integer"},"y":{"type":"integer"},
+             "redundant":{"type":"boolean","default":false},
+             "targets":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","required":["x","y"],"properties":{"x":{"type":"integer"},"y":{"type":"integer"}}}}}
             """, "from_x", "from_y", "x", "y");
     }
 
@@ -304,6 +307,16 @@ final class ToolCatalog {
         tools.add("route_conveyor", ConveyorRouter::route,
             "Route from a free pickup tile or an existing belt (keeps direction). Target a building to feed it, or an empty tile to end there. Avoid side inputs and queued plans. dry_run previews plans. allow_junctions defaults to true for straight crossings. Enable allow_bridges for at most one new pair of item bridges.",
             "{\"from_x\":{\"type\":\"integer\"},\"from_y\":{\"type\":\"integer\"},\"to_x\":{\"type\":\"integer\"},\"to_y\":{\"type\":\"integer\"},\"dry_run\":{\"type\":\"boolean\"},\"allow_junctions\":{\"type\":\"boolean\"},\"allow_bridges\":{\"type\":\"boolean\",\"default\":false}}");
+        tools.add("route_conduit", ConduitRouter::route,
+            "Route isolated conduit or pulse-conduit from a pump, crafter, conduit or free tile to a liquid consumer or empty tile. Prevents mixing different liquids. Defaults to dry_run=true. Supports liquid-junction straight crossings and up to one pair of bridge-conduit.",
+            """
+            {"from_x":{"type":"integer"},"from_y":{"type":"integer"},"to_x":{"type":"integer"},"to_y":{"type":"integer"},
+             "conduit":{"type":"string","enum":["conduit","pulse-conduit"],"default":"conduit"},
+             "liquid":{"type":"string"},
+             "allow_junctions":{"type":"boolean","default":true},
+             "allow_bridges":{"type":"boolean","default":false},
+             "dry_run":{"type":"boolean","default":true}}
+            """, "from_x", "from_y", "to_x", "to_y");
     }
 
     private static void interaction(ToolRegistry.Builder tools, MindustryMcpServer server) {

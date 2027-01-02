@@ -26,6 +26,7 @@ import mcp.defense.PathSnapshotTest;
 import mcp.defense.TurretCoverageTest;
 import mcp.logistics.BeltIsolationTest;
 import mcp.logistics.BridgeRouteTest;
+import mcp.logistics.ConduitRouterTest;
 import mcp.logistics.ConveyorRouterTest;
 import mcp.logistics.FlowAnalysisTest;
 import mcp.logistics.RearmTest;
@@ -116,6 +117,7 @@ public final class RegressionSuite implements ApplicationListener {
             new Entry("ArchitectureTest", ArchitectureTest::run),
             new Entry("CoreFoundationTest", () -> CoreFoundationTest.run(server)),
             new Entry("ConveyorRouterTest", ConveyorRouterTest::run),
+            new Entry("ConduitRouterTest", ConduitRouterTest::run),
             new Entry("ToolRegistryTest", ToolRegistryTest::run),
             new Entry("CapacityAnalysisTest", CapacityAnalysisTest::run),
             new Entry("GeneratorAuditTest", GeneratorAuditTest::run),

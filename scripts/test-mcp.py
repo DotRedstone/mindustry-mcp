@@ -141,11 +141,20 @@ def verify(port, token):
         check(not bp_off["ok"] and bp_off["dry_run"] and bp_off["queued"] == 0, bp_off)
     power = schemas["plan_power_link"]
     coords = {"from_x": 2, "from_y": 5, "x": 20, "y": 28}
-    check(set(power["required"]) == coords.keys() == power["properties"].keys(), power)
-    check(all(p["type"] == "integer" for p in power["properties"].values()), power)
+    check(set(power["required"]) == coords.keys(), power)
+    check(set(power["properties"]) == coords.keys() | {"redundant", "targets"}, power)
+    check(all(power["properties"][k]["type"] == "integer" for k in coords), power)
+    check(power["properties"]["redundant"]["type"] == "boolean"
+          and power["properties"]["targets"]["type"] == "array", power)
     offline = call("plan_power_link", coords)
     check(not offline["ok"] and offline["dry_run"] and not offline["batch_ready"]
           and offline["queued"] == 0 and not offline["plans"] and not offline["steps"], offline)
+    conduit = schemas["route_conduit"]
+    check(set(conduit["required"]) == {"from_x", "from_y", "to_x", "to_y"}, conduit)
+    check(conduit["properties"]["conduit"]["enum"] == ["conduit", "pulse-conduit"], conduit)
+    check(conduit["properties"]["dry_run"]["default"] is True, conduit)
+    c_off = call("route_conduit", {"from_x": 2, "from_y": 5, "to_x": 10, "to_y": 5})
+    check(not c_off["ok"] and c_off["dry_run"] and c_off["queued"] == 0, c_off)
     check(call("inspect_task", {})["state"] == "idle", "inspect_task")
     resume = schemas["resume_task"]
     check(resume["required"] == ["task_id"] and resume["properties"] ==
