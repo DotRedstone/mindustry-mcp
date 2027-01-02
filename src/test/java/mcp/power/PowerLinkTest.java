@@ -288,6 +288,37 @@ public final class PowerLinkTest {
         var q = preview("{from_x:4,from_y:12,x:16,y:6,targets:[{x:16,y:18}]}");
         check(q.getBoolean("ok") && q.get("target_results").size == 2
             && q.get("plans").size >= 2 && q.getBoolean("batch_ready"), q);
+
+        // 主干复用：远处相邻双炮合算中继数应严格少于分别规划之和。
+        RegressionSuite.reset();
+        place(Blocks.coreShard, 2, 26);
+        for (var req : Blocks.powerNode.requirements) player.bestCore().items.set(req.item, 200);
+        place(Blocks.powerSource, 4, 12);
+        place(Blocks.lancer, 26, 10);
+        place(Blocks.lancer, 26, 14);
+        int single1 = preview("{from_x:4,from_y:12,x:26,y:10}").get("plans").size;
+        int single2 = preview("{from_x:4,from_y:12,x:26,y:14}").get("plans").size;
+        var shared = preview("{from_x:4,from_y:12,x:26,y:10,targets:[{x:26,y:14}]}");
+        check(shared.getBoolean("ok") && shared.getBoolean("batch_ready")
+            && shared.get("plans").size < single1 + single2,
+            "expected trunk reuse: shared=" + shared.get("plans").size + " singles=" + (single1 + single2));
+
+        // 多目标已连通且存在单点故障时应检出割点并规划旁路。
+        RegressionSuite.reset();
+        place(Blocks.coreShard, 2, 26);
+        for (var req : Blocks.powerNode.requirements) player.bestCore().items.set(req.item, 200);
+        var s2 = place(Blocks.powerSource, 6, 12);
+        var mid = place(Blocks.powerNode, 11, 12);
+        var g1 = place(Blocks.lancer, 16, 10);
+        var g2 = place(Blocks.lancer, 16, 14);
+        link(mid, s2);
+        link(mid, g1);
+        link(mid, g2);
+        var spofMulti = preview("{from_x:6,from_y:12,x:16,y:10,targets:[{x:16,y:14}],redundant:true}");
+        check(spofMulti.getBoolean("ok") && spofMulti.getBoolean("redundant")
+            && spofMulti.getBoolean("batch_ready") && spofMulti.get("plans").size > 0
+            && !spofMulti.get("target_results").get(0).getBoolean("redundant_ok")
+            && spofMulti.get("target_results").get(0).get("single_points_of_failure").size == 1, spofMulti);
     }
 
     public static void run() {

@@ -27,18 +27,24 @@ final class RelayRoute {
     private final Rect rect = new Rect();
     private final Map<Tile, BuildPlan> reserved;
     private final Set<Tile> excluded;
+    private final Set<Tile> virtualNodes;
     private final Map<Tile, Boolean> buildable = new HashMap<>();
     private final Jval result, rejected = newObject();
     private int minX = world.width(), minY = world.height(), maxX, maxY;
 
     RelayRoute(Map<Tile, BuildPlan> reserved, Jval result) {
-        this(reserved, result, Set.of());
+        this(reserved, result, Set.of(), Set.of());
     }
 
     RelayRoute(Map<Tile, BuildPlan> reserved, Jval result, Set<Tile> excluded) {
+        this(reserved, result, excluded, Set.of());
+    }
+
+    RelayRoute(Map<Tile, BuildPlan> reserved, Jval result, Set<Tile> excluded, Set<Tile> virtualNodes) {
         this.reserved = reserved;
         this.result = result;
         this.excluded = excluded == null ? Set.of() : excluded;
+        this.virtualNodes = virtualNodes == null ? Set.of() : virtualNodes;
     }
 
     void plan(Set<Building> left, Set<Building> right, Building source, Building target) {
@@ -68,6 +74,30 @@ final class RelayRoute {
             result.put("repair", "manual_link");
             return;
         }
+        // 已规划主干节点若可直接覆盖目标，复用该虚拟节点，不再重复拉新线。
+        if (!virtualNodes.isEmpty()) {
+            Tile bestVn = null;
+            Building bestEnd = null;
+            float bestD2 = Float.MAX_VALUE;
+            for (Tile vn : virtualNodes) {
+                if (excluded.contains(vn)) continue;
+                for (Building v : ends) {
+                    if (reaches(vn, v) && !blocked(vn, v.tile)) {
+                        float d2 = v.dst2(vn);
+                        if (d2 < bestD2) {
+                            bestD2 = d2;
+                            bestVn = vn;
+                            bestEnd = v;
+                        }
+                    }
+                }
+            }
+            if (bestVn != null) {
+                step(bestVn, bestEnd.tile, "verify_after_build");
+                result.put("repair", "build_then_verify");
+                return;
+            }
+        }
 
         Map<Tile, Building> goals = sites(ends);
         if (goals == null) return;
@@ -81,13 +111,34 @@ final class RelayRoute {
             minY = Math.min(minY, t.y);
             maxY = Math.max(maxY, t.y);
         }
-        Map<Tile, Building> seeds = sites(starts);
-        if (seeds == null) return;
-        if (seeds.isEmpty()) {
+        Map<Tile, Building> realSeeds = sites(starts);
+        if (realSeeds == null) return;
+        Map<Tile, Tile> seedOrigin = new LinkedHashMap<>();
+        Map<Tile, Boolean> seedManual = new HashMap<>();
+        for (var e : realSeeds.entrySet()) {
+            seedOrigin.put(e.getKey(), e.getValue().tile);
+            seedManual.put(e.getKey(), !reaches(e.getKey(), e.getValue()));
+        }
+        if (!virtualNodes.isEmpty()) {
+            int radius = (int) Math.ceil(relay.laserRange);
+            for (Tile vn : virtualNodes) {
+                if (excluded.contains(vn)) continue;
+                for (int x = vn.x - radius; x <= vn.x + radius; x++) {
+                    for (int y = vn.y - radius; y <= vn.y + radius; y++) {
+                        Tile t = world.tile(x, y);
+                        if (t == null || seedOrigin.containsKey(t) || !relay.overlaps(vn, t)) continue;
+                        if (!buildable.computeIfAbsent(t, this::available) || blocked(vn, t)) continue;
+                        seedOrigin.put(t, vn);
+                        seedManual.put(t, false);
+                    }
+                }
+            }
+        }
+        if (seedOrigin.isEmpty()) {
             result.put("repair", "no_source_site");
             return;
         }
-        search(seeds, goals, target);
+        search(seedOrigin, seedManual, goals, target);
     }
 
     private List<Building> nearest(Set<Building> network, Building toward) {
@@ -193,11 +244,11 @@ final class RelayRoute {
         return new Hop(t, previous, count, count + extra, target.dst2(t));
     }
 
-    private void search(Map<Tile, Building> starts, Map<Tile, Building> goals, Building target) {
+    private void search(Map<Tile, Tile> seedOrigin, Map<Tile, Boolean> seedManual, Map<Tile, Building> goals, Building target) {
         var open = new PriorityQueue<>(Comparator.comparingInt(Hop::estimate).thenComparingDouble(Hop::tie)
             .thenComparingInt(h -> h.tile.pos()));
         Map<Tile, Hop> best = new HashMap<>();
-        for (Tile t : starts.keySet()) {
+        for (Tile t : seedOrigin.keySet()) {
             Hop first = hop(t, null, target);
             best.put(t, first);
             open.add(first);
@@ -209,7 +260,7 @@ final class RelayRoute {
             Tile t = h.tile;
             if (best.get(t) != h) continue;
             if (goals.containsKey(t)) {
-                describe(h, starts, goals.get(t));
+                describe(h, seedOrigin, seedManual, goals.get(t));
                 return;
             }
             if (++expanded > MAX_EXPANDED || buildable.size() >= MAX_SITES) {
@@ -238,16 +289,17 @@ final class RelayRoute {
 
     List<Tile> plannedTiles() { return plannedTiles; }
 
-    private void describe(Hop end, Map<Tile, Building> starts, Building target) {
+    private void describe(Hop end, Map<Tile, Tile> seedOrigin, Map<Tile, Boolean> seedManual, Building target) {
         var path = new ArrayDeque<Tile>();
         for (Hop h = end; h != null; h = h.previous) path.addFirst(h.tile);
-        Building source = starts.get(path.getFirst());
-        Tile previous = source.tile;
+        Tile first = path.getFirst();
+        Tile previous = seedOrigin.get(first);
+        boolean firstManual = seedManual.getOrDefault(first, false);
         for (Tile t : path) {
             plans.add(new BuildPlan(t.x, t.y, 0, relay));
             plannedTiles.add(t);
             result.get("plans").add(Plans.xy(t).put("block", relay.name).put("rotation", 0));
-            step(previous, t, previous == source.tile && !reaches(t, source) ? "manual_link" : "verify_after_build");
+            step(previous, t, t == first && firstManual ? "manual_link" : "verify_after_build");
             previous = t;
         }
         step(previous, target.tile, reaches(previous, target) ? "verify_after_build" : "manual_link");

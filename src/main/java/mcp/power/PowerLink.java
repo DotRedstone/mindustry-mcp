@@ -144,7 +144,14 @@ public final class PowerLink {
                 : delivery.equals("low_supply") || delivery.equals("unpowered") ? delivery
                 : supply.equals("deficit") || supply.equals("battery_only") ? supply : "same_graph";
             result.put("diagnosis", reason);
-            if (redundant && connected) checkConnectedRedundancy(source, target, left, result);
+            if (redundant && connected) {
+                var bypass = checkConnectedRedundancy(source, target, left, result, Plans.reservations(player.unit()));
+                if (!bypass.isEmpty()) {
+                    var check = BuildTools.previewPlans(bypass, false).toJval();
+                    result.put("validation", check).put("batch_ready", check.getBool("ok", false)
+                        && !player.dead() && player.unit().canBuild() && (state.rules.infiniteResources || player.bestCore() != null));
+                }
+            }
             return;
         }
         result.put("diagnosis", right.size() == 1 ? "isolated_target" : "disconnected");
@@ -197,7 +204,9 @@ public final class PowerLink {
         }
     }
 
-    private static void checkConnectedRedundancy(Building source, Building target, Set<Building> component, Jval result) {
+    private static List<BuildPlan> checkConnectedRedundancy(
+        Building source, Building target, Set<Building> component, Jval result, Map<Tile, BuildPlan> reserved
+    ) {
         List<Building> spofs = new ArrayList<>();
         for (Building candidate : component) {
             if (candidate == source || candidate == target) continue;
@@ -212,12 +221,11 @@ public final class PowerLink {
         result.put("redundant", true)
             .put("single_points_of_failure", spofArr)
             .put("redundant_ok", spofs.isEmpty());
-        if (spofs.isEmpty()) return;
+        if (spofs.isEmpty()) return List.of();
 
         Building cut = spofs.get(0);
         Set<Building> leftSide = bfsAvoiding(source, component, cut);
         Set<Building> rightSide = bfsAvoiding(target, component, cut);
-        var reserved = Plans.reservations(player.unit());
         Jval bypassRes = newObject().put("plans", newArray()).put("steps", newArray());
         var bypass = new RelayRoute(reserved, bypassRes, Set.of(cut.tile));
         bypass.plan(leftSide, rightSide, source, target);
@@ -228,12 +236,9 @@ public final class PowerLink {
             result.put("plans", bypassRes.get("plans"))
                 .put("steps", bypassRes.get("steps"))
                 .put("repair", "manual_link".equals(bypassRepair) ? "manual_link" : "build_redundant_bypass");
-            if (!bypass.plans().isEmpty()) {
-                var check = BuildTools.previewPlans(bypass.plans(), false).toJval();
-                result.put("validation", check).put("batch_ready", check.getBool("ok", false)
-                    && !player.dead() && player.unit().canBuild() && (state.rules.infiniteResources || player.bestCore() != null));
-            }
+            return bypass.plans();
         }
+        return List.of();
     }
 
     private static void diagnoseMulti(Building source, List<Building> targets, boolean redundant, Jval result) {
@@ -241,6 +246,7 @@ public final class PowerLink {
         Map<Tile, BuildPlan> reserved = new HashMap<>(Plans.reservations(player.unit()));
         List<BuildPlan> allPlans = new ArrayList<>();
         Set<Tile> addedTiles = new HashSet<>();
+        Set<Tile> virtualNodes = new LinkedHashSet<>();
         Jval allPlanArr = newArray(), allStepsArr = newArray(), targetResults = newArray();
         boolean anyManual = false;
 
@@ -255,13 +261,14 @@ public final class PowerLink {
 
             if (!connected && !same && !audit.inconsistent && !audit.limited) {
                 var right = audit.walk(t);
-                var relay = new RelayRoute(reserved, sub);
+                var relay = new RelayRoute(reserved, sub, Set.of(), virtualNodes);
                 relay.plan(left, right, source, t);
                 repair = sub.getString("repair", "no_route");
                 for (BuildPlan bp : relay.plans()) {
                     if (addedTiles.add(bp.tile())) {
                         allPlans.add(bp);
                         reserved.put(bp.tile(), bp);
+                        virtualNodes.add(bp.tile());
                         allPlanArr.add(Plans.toJval(bp));
                         added++;
                     }
@@ -270,11 +277,11 @@ public final class PowerLink {
                 if (redundant && !relay.plannedTiles().isEmpty()) {
                     Set<Tile> primary = new LinkedHashSet<>(relay.plannedTiles());
                     Jval bRes = newObject().put("plans", newArray()).put("steps", newArray());
-                    var backup = new RelayRoute(reserved, bRes, expandExcluded(primary));
+                    var backup = new RelayRoute(reserved, bRes, expandExcluded(primary), Set.of());
                     backup.plan(left, right, source, t);
                     if (backup.plannedTiles().isEmpty()) {
                         bRes = newObject().put("plans", newArray()).put("steps", newArray());
-                        backup = new RelayRoute(reserved, bRes, primary);
+                        backup = new RelayRoute(reserved, bRes, primary, Set.of());
                         backup.plan(left, right, source, t);
                     }
                     for (BuildPlan bp : backup.plans()) {
@@ -288,13 +295,33 @@ public final class PowerLink {
                     for (Jval step : bRes.get("steps").asArray()) allStepsArr.add(step);
                 }
                 if ("manual_link".equals(repair)) anyManual = true;
+            } else if (connected && redundant) {
+                List<BuildPlan> bypassPlans = checkConnectedRedundancy(source, t, left, sub, reserved);
+                repair = sub.getString("repair", "none");
+                for (BuildPlan bp : bypassPlans) {
+                    if (addedTiles.add(bp.tile())) {
+                        allPlans.add(bp);
+                        reserved.put(bp.tile(), bp);
+                        virtualNodes.add(bp.tile());
+                        allPlanArr.add(Plans.toJval(bp));
+                        added++;
+                    }
+                }
+                for (Jval step : sub.get("steps").asArray()) allStepsArr.add(step);
+                if ("manual_link".equals(repair)) anyManual = true;
             }
-            targetResults.add(xy(t.tile).put("block", t.block.name)
+            Jval entry = xy(t.tile).put("block", t.block.name)
                 .put("connected", connected)
                 .put("repair", repair)
-                .put("added_nodes", added));
+                .put("added_nodes", added);
+            if (connected && redundant) {
+                entry.put("redundant_ok", sub.getBool("redundant_ok", true))
+                    .put("single_points_of_failure", sub.get("single_points_of_failure"));
+            }
+            targetResults.add(entry);
         }
 
+        if (redundant) result.put("redundant", true);
         result.put("source", report(source, read(source)))
             .put("plans", allPlanArr)
             .put("steps", allStepsArr)
