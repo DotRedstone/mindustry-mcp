@@ -5,6 +5,7 @@ import arc.util.Time;
 import arc.util.serialization.JsonReader;
 import arc.util.serialization.JsonValue;
 import mcp.RegressionSuite;
+import mcp.core.BaselineGhosts;
 import mcp.power.PowerLink;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
@@ -510,6 +511,37 @@ public final class RepairPlannerTest {
         player.team().data().plans.clear();
     }
 
+    private static void baselineGhostsFiltered() {
+        int oldWave = state.wave, oldEnemies = state.enemies;
+        var records = player.team().data().plans;
+        try {
+            BaselineGhosts.reset();
+            records.clear();
+            world.tile(15, 15).setAir();
+            world.tile(16, 15).setAir();
+            stock();
+            state.wave = 1;
+            state.enemies = 0;
+            records.addFirst(new BlockPlan(15, 15, (short) 0, Blocks.duo, null));
+            BaselineGhosts.captureIfMatchStart();
+
+            var none = preview("{x:15,y:15,radius:10,include_derelict:false}");
+            check(!none.getBoolean("ok") && none.getInt("team_records") == 0,
+                "baseline ghost leaked into plan_repairs: " + none);
+
+            records.addFirst(new BlockPlan(16, 15, (short) 0, Blocks.duo, null));
+            var real = preview("{x:15,y:15,radius:10,include_derelict:false}");
+            check(real.getBoolean("ok") && real.getInt("team_records") == 1
+                && real.get("plans").get(0).getInt("x") == 16,
+                "real damage ghost should still be repaired: " + real);
+        } finally {
+            BaselineGhosts.reset();
+            records.clear();
+            state.wave = oldWave;
+            state.enemies = oldEnemies;
+        }
+    }
+
     public static void run() {
         boolean ghostBlocks = state.rules.ghostBlocks;
         boolean derelictRepair = state.rules.derelictRepair;
@@ -527,7 +559,9 @@ public final class RepairPlannerTest {
             derelictRepair();
             hazards();
             longLine();
+            baselineGhostsFiltered();
         } finally {
+            BaselineGhosts.reset();
             ConstructionTask.reset();
             player.team().data().plans.clear();
             state.rules.ghostBlocks = ghostBlocks;

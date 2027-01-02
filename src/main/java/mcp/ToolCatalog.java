@@ -116,7 +116,7 @@ final class ToolCatalog {
 
     private static void blueprint(ToolRegistry.Builder tools) {
         tools.add("blueprint", BlueprintTools::handle,
-            "Read-only by default Serpulo schematic library (21 simulation-verified production, power, unit-factory and blackout-proof defense blueprints), custom Base64 import, and controlled mlog logic processor templates (air_supply, retreat_repair; free-form mlog code is forbidden). For category=defense, find_site requires explicit front-line x,y and rotation (never place next to core); immediately connect all returned input ports. Pass execute=true on preview/find_site to start or FIFO-queue construction directly without copying plans into execute_plan.",
+            "Read-only by default Serpulo schematic library (21 simulation-verified production, power, unit-factory and blackout-proof defense blueprints), custom Base64 import, and controlled mlog logic processor templates (air_supply, retreat_repair; free-form mlog code is forbidden). For steam_coal_2/steam_coal_4 on find_site, omit x,y to auto-select the best safe shallow-water shore near coal and auto-attach coal drills + isolated belt (auto_supply defaults to true). For category=defense, find_site requires explicit front-line x,y and rotation (never place next to core); immediately connect all returned input ports. Pass execute=true on preview/find_site to start or FIFO-queue construction directly without copying plans into execute_plan.",
             """
             {"action":{"type":"string","enum":["list","preview","find_site","logic_template"],"default":"list"},
              "id":{"type":"string","description":"Built-in blueprint id (mutually exclusive with schematic)."},
@@ -128,6 +128,7 @@ final class ToolCatalog {
              "rotation":{"type":"integer","minimum":0,"maximum":3},
              "radius":{"type":"integer","minimum":1,"maximum":40,"default":24},
              "allow_merge":{"type":"boolean","default":false},
+             "auto_supply":{"type":"boolean","description":"Auto-attach local coal drills and isolated belt on find_site (defaults to true for steam_coal_*)."},
              "template":{"type":"string","enum":["air_supply","retreat_repair"]},
              "processor":{"type":"string","enum":["micro-processor","logic-processor"],"default":"micro-processor"},
              "unit":{"type":"string"},"item":{"type":"string"},
@@ -158,15 +159,15 @@ final class ToolCatalog {
 
     private static void defense(ToolRegistry.Builder tools) {
         tools.add("survey_map", MapSurvey::survey,
-            "Read-only whole-map survey and seal verification. Without verify_seals returns map_size, core, spawns, drop_zone_radius_tiles, wave schedule (has_naval_waves), enemy ground/naval routes, natural chokepoints (excluding near-core pseudo-chokes, with facing, seal_segment, nearest_copper/coal), iterative forward min-cut recommended_fronts (with wing_seals) and recommended_seals (strict {x1,y1,x2,y2} segments for seal_wall/verify_seals), forward_seals_verified, ore clusters, sand flats, shallow water near coal, derelict ruins and a 60x60 macro ASCII map. Pass verify_seals ([{x1,y1,x2,y2}]) to run exact BFS leak detection with suggested_snap endpoints.",
+            "Read-only whole-map survey and seal verification. Without verify_seals returns map_size, core, spawns, drop_zone_radius_tiles, wave schedule (has_naval_waves), enemy ground/naval routes, natural chokepoints (excluding near-core pseudo-chokes, with facing, seal_segment, nearest_copper/coal), global 8-connected Dinic vertex min-cut recommended_fronts (with wing_seals) and recommended_seals (strict {x1,y1,x2,y2} segments for seal_wall/verify_seals), forward_seals_verified, recommended_power_sites (safe shallow water near coal), ore clusters (with safe_zone), sand flats, shallow water near coal, derelict ruins and a 60x60 macro ASCII map. Pass verify_seals (1..24 [{x1,y1,x2,y2}]) to run exact BFS leak detection with suggested_snap endpoints.",
             """
             {"include_ascii":{"type":"boolean","default":true},
              "ore_limit":{"type":"integer","minimum":1,"maximum":24,"default":12},
-             "verify_seals":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","required":["x1","y1","x2","y2"],"properties":{
+             "verify_seals":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"object","required":["x1","y1","x2","y2"],"properties":{
                "x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}}}}}
             """);
         tools.add("plan_belted_defense", BeltedDefense::plan,
-            "Algorithmic defense planner (preview by default; pass execute=true to start or FIFO-queue construction directly without copying plans). Use mode=front_line with x,y,facing (from survey_map.recommended_fronts) to generate walls + menders + zero-backflow underflow-gate zipper turrets; auto_supply_ammo defaults to true and bundles local copper/lead drills (or coal drill + graphite-press for hail) and isolated ammo belts into one task (skips menders cleanly when core lead < 25). Use mode=belt_aa (x,y optional: auto-scans all friendly lead/metaglass/scrap belts) to tap scatter AA guns onto a lead bus with overflow back to core. Use mode=seal_wall with segments (1..12 {x1,y1,x2,y2}, e.g. survey_map.recommended_seals directly) to snap and rasterize side-passage and wing sealing walls.",
+            "Algorithmic defense planner (preview by default; pass execute=true to start or FIFO-queue construction directly without copying plans). Use mode=front_line with x,y,facing (from survey_map.recommended_fronts) to generate walls + menders + zero-backflow underflow-gate zipper turrets; auto_supply_ammo defaults to true and bundles local copper/lead drills (or coal drill + graphite-press for hail) and isolated bridged ammo belts into one task (fails closed with ok=false when no ammo route exists; skips menders cleanly when core lead < 25). Use mode=belt_aa (x,y optional: auto-scans all friendly lead/metaglass/scrap belts) to tap scatter AA guns onto a lead bus with overflow back to core. Use mode=seal_wall with segments (1..24 {x1,y1,x2,y2}, e.g. survey_map.recommended_seals directly) to snap and rasterize side-passage and wing sealing walls.",
             """
             {"mode":{"type":"string","enum":["front_line","belt_aa","seal_wall"]},
              "x":{"type":"integer"},"y":{"type":"integer"},
@@ -178,7 +179,7 @@ final class ToolCatalog {
              "auto_supply_ammo":{"type":"boolean","default":true},
              "count":{"type":"integer","minimum":1,"maximum":6,"default":3},
              "side":{"type":"string","enum":["auto","left","right"],"default":"auto"},
-             "segments":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","required":["x1","y1","x2","y2"],"properties":{
+             "segments":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"object","required":["x1","y1","x2","y2"],"properties":{
                "x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}}}},
              "snap_to_barrier":{"type":"boolean","default":true},
              "block":{"type":"string","enum":["copper-wall","copper-wall-large"],"default":"copper-wall"},

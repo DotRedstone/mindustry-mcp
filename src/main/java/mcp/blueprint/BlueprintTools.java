@@ -31,7 +31,7 @@ public final class BlueprintTools {
 
     private static final Set<String> FIELDS = Set.of(
         "action", "id", "schematic", "category", "product", "no_titanium",
-        "x", "y", "rotation", "radius", "allow_merge", "dry_run", "execute",
+        "x", "y", "rotation", "radius", "allow_merge", "dry_run", "execute", "auto_supply",
         "template", "processor", "unit", "item", "target_x", "target_y",
         "retreat_pct", "resume_pct", "repair_x", "repair_y", "flag"
     );
@@ -178,7 +178,7 @@ public final class BlueprintTools {
         BlueprintCodec.Decoded decoded = BlueprintCodec.prepare(
             input.id, input.name, input.schematic, input.ports, rotation
         );
-        return Plans.toJson(evaluatePlacement(decoded, ox, oy, rotation, allowMerge, "preview", null, 0, execute));
+        return Plans.toJson(evaluatePlacement(decoded, ox, oy, rotation, allowMerge, "preview", null, 0, execute, null, false));
     }
 
     private static String findSite(JsonValue args) {
@@ -216,6 +216,9 @@ public final class BlueprintTools {
         int radius = Args.optInt(args, "radius", 24, 1, 40);
         boolean allowMerge = Args.optBool(args, "allow_merge", false);
         boolean execute = Args.optBool(args, "execute", false);
+        boolean isCoalWaterPower = input.id != null && input.id.startsWith("steam_coal_");
+        boolean autoSupply = Args.optBool(args, "auto_supply", isCoalWaterPower);
+        boolean autoSelectedSite = false;
         int[] rotations = args.has("rotation")
             ? new int[]{Args.optInt(args, "rotation", 0, 0, 3)}
             : new int[]{0, 1, 2, 3};
@@ -232,8 +235,55 @@ public final class BlueprintTools {
 
         Map<Tile, BuildPlan> reserved = Plans.reservations(player.unit());
         List<Tile> spawns = spawner == null ? List.of() : collectTiles(spawner.getSpawns());
-        int r2 = radius * radius;
+        boolean hasBuilder = GameGuards.activeBuilder();
+        int checked = 0;
 
+        if (isCoalWaterPower && !args.has("x") && !args.has("y")) {
+            autoSelectedSite = true;
+            List<int[]> waterAnchors = findSafeCoalWaterAnchors(spawns);
+            SiteCandidate bestWaterOnly = null;
+            for (int[] anchor : waterAnchors) {
+                for (PreparedRot v : variants) {
+                    BlueprintCodec.Decoded d = v.decoded;
+                    int ox = anchor[0] - d.width() / 2;
+                    int oy = anchor[1] - d.height() / 2;
+                    if (!boundsOk(ox, oy, d.width(), d.height())) continue;
+                    checked++;
+                    if (!fastCheck(d, ox, oy, reserved, spawns)) continue;
+                    if (portTier(d, ox, oy) != 0) continue;
+
+                    List<BuildPlan> worldPlans = BlueprintCodec.toWorldPlans(d, ox, oy);
+                    if (autoSupply) {
+                        BlueprintFuelSupply.Result fuel = BlueprintFuelSupply.attachCoal(d, ox, oy, worldPlans, reserved);
+                        if (fuel.supplied()) {
+                            List<BuildPlan> combined = new ArrayList<>(worldPlans.size() + fuel.extraPlans().size());
+                            combined.addAll(worldPlans);
+                            combined.addAll(fuel.extraPlans());
+                            boolean effMerge = allowMerge || fuel.allowMerge();
+                            BuildTools.BatchResult preview = BuildTools.previewPlans(combined, effMerge);
+                            if (isAcceptableForSite(preview)) {
+                                if (!hasBuilder || !preview.ok() || ConstructionTask.validatePlans(combined, effMerge).getBool("ok", false)) {
+                                    SiteCandidate hit = new SiteCandidate(d, ox, oy, v.rotation, preview, fuel);
+                                    return Plans.toJson(evaluateCandidate(hit, effMerge, checked, false, execute, true));
+                                }
+                            }
+                        }
+                    }
+                    if (bestWaterOnly == null) {
+                        BuildTools.BatchResult preview = BuildTools.previewPlans(worldPlans, allowMerge);
+                        if (isAcceptableForSite(preview)
+                            && (!hasBuilder || !preview.ok() || ConstructionTask.validatePlans(worldPlans, allowMerge).getBool("ok", false))) {
+                            bestWaterOnly = new SiteCandidate(d, ox, oy, v.rotation, preview, null);
+                        }
+                    }
+                }
+            }
+            if (bestWaterOnly != null) {
+                return Plans.toJson(evaluateCandidate(bestWaterOnly, allowMerge, checked, false, execute, true));
+            }
+        }
+
+        int r2 = radius * radius;
         // 预生成按中心距离递增的相对偏移，保证首个 Tier 0 命中即最近可行解。
         List<int[]> offsets = new ArrayList<>((2 * radius + 1) * (2 * radius + 1));
         for (int dy = -radius; dy <= radius; dy++) {
@@ -244,8 +294,6 @@ public final class BlueprintTools {
         offsets.sort(Comparator.comparingInt(o -> o[0] * o[0] + o[1] * o[1]));
 
         SiteCandidate fallback = null;
-        int checked = 0;
-        boolean hasBuilder = GameGuards.activeBuilder();
         for (int[] off : offsets) {
             int centerTx = cx + off[0];
             int centerTy = cy + off[1];
@@ -266,16 +314,30 @@ public final class BlueprintTools {
                     Jval taskCheck = ConstructionTask.validatePlans(worldPlans, allowMerge);
                     if (!taskCheck.getBool("ok", false)) continue;
                 }
-                SiteCandidate hit = new SiteCandidate(d, ox, oy, v.rotation, preview);
+                BlueprintFuelSupply.Result fuel = null;
+                boolean effMerge = allowMerge;
+                if (autoSupply && isCoalWaterPower) {
+                    BlueprintFuelSupply.Result attempt = BlueprintFuelSupply.attachCoal(d, ox, oy, worldPlans, reserved);
+                    fuel = attempt;
+                    if (attempt.supplied()) {
+                        List<BuildPlan> combined = new ArrayList<>(worldPlans.size() + attempt.extraPlans().size());
+                        combined.addAll(worldPlans);
+                        combined.addAll(attempt.extraPlans());
+                        effMerge = allowMerge || attempt.allowMerge();
+                        preview = BuildTools.previewPlans(combined, effMerge);
+                    }
+                }
+                SiteCandidate hit = new SiteCandidate(d, ox, oy, v.rotation, preview, fuel);
                 if (tier == 0) {
-                    return Plans.toJson(evaluateCandidate(hit, allowMerge, checked, false, execute));
+                    return Plans.toJson(evaluateCandidate(hit, effMerge, checked, false, execute, autoSelectedSite));
                 }
                 if (fallback == null) fallback = hit;
             }
         }
 
         if (fallback != null) {
-            return Plans.toJson(evaluateCandidate(fallback, allowMerge, checked, true, execute));
+            boolean effMerge = allowMerge || (fallback.fuel != null && fallback.fuel.allowMerge());
+            return Plans.toJson(evaluateCandidate(fallback, effMerge, checked, true, execute, autoSelectedSite));
         }
         return Plans.toJson(Jval.newObject()
             .put("ok", false)
@@ -289,6 +351,141 @@ public final class BlueprintTools {
             .put("error", "no valid site found within radius " + radius));
     }
 
+    private static List<int[]> findSafeCoalWaterAnchors(List<Tile> spawns) {
+        int w = world.width(), h = world.height();
+        CoreBuild core = GameGuards.activeCore();
+        int refX = core != null ? core.tileX() : w / 2;
+        int refY = core != null ? core.tileY() : h / 2;
+        boolean[] seen = new boolean[w * h];
+        List<int[]> coals = new ArrayList<>();
+        int[] dx4 = {1, -1, 0, 0}, dy4 = {0, 0, 1, -1};
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int idx = y * w + x;
+                if (seen[idx]) continue;
+                Tile st = world.tile(x, y);
+                if (st == null || st.overlay() != Blocks.oreCoal || st.solid()) continue;
+                seen[idx] = true;
+                ArrayDeque<Tile> q = new ArrayDeque<>();
+                q.add(st);
+                long sx = 0, sy = 0;
+                int cnt = 0;
+                while (!q.isEmpty()) {
+                    Tile c = q.remove();
+                    cnt++; sx += c.x; sy += c.y;
+                    for (int d = 0; d < 4; d++) {
+                        int nx = c.x + dx4[d], ny = c.y + dy4[d];
+                        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                        int ni = ny * w + nx;
+                        if (seen[ni]) continue;
+                        Tile nt = world.tile(nx, ny);
+                        if (nt != null && nt.overlay() == Blocks.oreCoal && !nt.solid()) {
+                            seen[ni] = true;
+                            q.add(nt);
+                        }
+                    }
+                }
+                if (cnt >= 6) {
+                    int mx = (int) Math.round((double) sx / cnt), my = (int) Math.round((double) sy / cnt);
+                    Tile mt = world.tile(mx, my);
+                    if (mt != null && !inDropZone(mt, spawns)) coals.add(new int[]{mx, my});
+                }
+            }
+        }
+        // 陆地与浅水步行距离场：区分真正近核安全岸线与隔海直距近但需长途绕行的敌侧海岸。
+        List<int[]> coreSeeds = new ArrayList<>();
+        for (int dy = -3; dy <= 3; dy++) {
+            for (int dx = -3; dx <= 3; dx++) {
+                int sx = refX + dx, sy = refY + dy;
+                if (sx >= 0 && sy >= 0 && sx < w && sy < h && walkPassable(sx, sy)) {
+                    coreSeeds.add(new int[]{sx, sy});
+                }
+            }
+        }
+        int[] walkCore = walkBfs(coreSeeds, w, h);
+        List<int[]> spawnSeeds = new ArrayList<>();
+        for (Tile sp : spawns) {
+            if (sp == null) continue;
+            if (walkPassable(sp.x, sp.y)) {
+                spawnSeeds.add(new int[]{sp.x, sp.y});
+            } else {
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int sx = sp.x + dx, sy = sp.y + dy;
+                        if (sx >= 0 && sy >= 0 && sx < w && sy < h && walkPassable(sx, sy)) {
+                            spawnSeeds.add(new int[]{sx, sy});
+                        }
+                    }
+                }
+            }
+        }
+        int[] walkSpawn = walkBfs(spawnSeeds, w, h);
+
+        record Cand(int x, int y, double score) {}
+        List<Cand> cands = new ArrayList<>();
+        Set<Long> added = new HashSet<>();
+        for (int[] co : coals) {
+            int minX = Math.max(0, co[0] - 36), maxX = Math.min(w - 1, co[0] + 36);
+            int minY = Math.max(0, co[1] - 36), maxY = Math.min(h - 1, co[1] + 36);
+            for (int y = minY; y <= maxY; y += 2) {
+                for (int x = minX; x <= maxX; x += 2) {
+                    Tile t = world.tile(x, y);
+                    if (t == null || t.solid() || t.floor().isDeep() || t.floor().liquidDrop != Liquids.water) continue;
+                    if (!GameGuards.insideLimits(t) || !GameGuards.visible(t) || inDropZone(t, spawns)) continue;
+                    int idx = y * w + x;
+                    int dcWalk = walkCore[idx];
+                    if (dcWalk < 0) continue;
+                    double dc = Math.hypot(x - co[0], y - co[1]);
+                    if (dc > 36.0) continue;
+                    long k = ((long) y << 16) | x;
+                    if (!added.add(k)) continue;
+                    double penalty = (!spawns.isEmpty() && walkSpawn[idx] >= 0 && walkSpawn[idx] < dcWalk + 20)
+                        ? 500.0 : 0.0;
+                    cands.add(new Cand(x, y, dc * 1.5 + dcWalk * 0.8 + penalty));
+                }
+            }
+        }
+        cands.sort(Comparator.comparingDouble(Cand::score));
+        List<int[]> out = new ArrayList<>(Math.min(48, cands.size()));
+        for (int i = 0; i < Math.min(48, cands.size()); i++) out.add(new int[]{cands.get(i).x, cands.get(i).y});
+        return out;
+    }
+
+    private static boolean walkPassable(int x, int y) {
+        Tile t = world.tile(x, y);
+        return !(t == null || t.solid() || (t.block() != Blocks.air && t.build == null) || t.floor().isDeep());
+    }
+
+    private static int[] walkBfs(List<int[]> seeds, int w, int h) {
+        int[] dist = new int[w * h];
+        Arrays.fill(dist, -1);
+        if (seeds.isEmpty()) return dist;
+        int[] q = new int[w * h];
+        int head = 0, tail = 0;
+        for (int[] s : seeds) {
+            int p = s[1] * w + s[0];
+            if (dist[p] == -1) {
+                dist[p] = 0;
+                q[tail++] = p;
+            }
+        }
+        int[] dx4 = {1, -1, 0, 0}, dy4 = {0, 0, 1, -1};
+        while (head < tail) {
+            int cur = q[head++];
+            int ux = cur % w, uy = cur / w;
+            int nd = dist[cur] + 1;
+            for (int d = 0; d < 4; d++) {
+                int nx = ux + dx4[d], ny = uy + dy4[d];
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                int np = ny * w + nx;
+                if (dist[np] != -1 || !walkPassable(nx, ny)) continue;
+                dist[np] = nd;
+                q[tail++] = np;
+            }
+        }
+        return dist;
+    }
+
     private static Jval evaluatePlacement(
         BlueprintCodec.Decoded d,
         int ox,
@@ -298,7 +495,9 @@ public final class BlueprintTools {
         String action,
         BuildTools.BatchResult cachedPreview,
         int candidatesChecked,
-        boolean execute
+        boolean execute,
+        BlueprintFuelSupply.Result fuel,
+        boolean autoSelectedSite
     ) {
         List<String> warnings = new ArrayList<>(d.warnings());
         List<String> errors = new ArrayList<>();
@@ -308,6 +507,10 @@ public final class BlueprintTools {
         }
 
         List<BuildPlan> worldPlans = BlueprintCodec.toWorldPlans(d, ox, oy);
+        if (fuel != null && fuel.supplied()) {
+            worldPlans = new ArrayList<>(worldPlans);
+            worldPlans.addAll(fuel.extraPlans());
+        }
         List<Tile> spawns = spawner == null ? List.of() : collectTiles(spawner.getSpawns());
         boolean outOfBounds = false;
         boolean outsideLimits = false;
@@ -345,9 +548,13 @@ public final class BlueprintTools {
         if (invisible) errors.add("blueprint covers fogged or hidden tiles");
         if (dropZoneTiles > 0) warnings.add(dropZoneTiles + " tile(s) inside enemy drop zone");
         if (dryPumps > 0) warnings.add(dryPumps + " pump tile(s) not on shallow water");
+        boolean coalSupplied = fuel != null && fuel.supplied();
         int inputPortsToConnect = 0;
         for (BlueprintCatalog.Port p : d.ports()) {
-            if ("input".equals(p.role())) inputPortsToConnect++;
+            if ("input".equals(p.role())) {
+                if (coalSupplied && "coal".equals(p.resource()) && "item".equals(p.kind())) continue;
+                inputPortsToConnect++;
+            }
         }
         if (inputPortsToConnect > 0) {
             warnings.add(inputPortsToConnect
@@ -413,10 +620,17 @@ public final class BlueprintTools {
             .put("plans", plansArr);
         if ("find_site".equals(action)) {
             out.put("site_found", true).put("candidates_checked", candidatesChecked);
+            if (autoSelectedSite) out.put("auto_selected_site", true);
+            if (fuel != null) {
+                out.put("coal_supplied", fuel.supplied()).put("coal_drills", fuel.drills());
+                if (fuel.drillBlock() != null) out.put("coal_drill_block", fuel.drillBlock());
+                if (fuel.reason() != null) out.put("coal_supply_reason", fuel.reason());
+            }
             if (ok) {
                 Jval nextSteps = Jval.newArray();
                 for (BlueprintCatalog.Port p : d.ports()) {
                     if (!"input".equals(p.role())) continue;
+                    if (coalSupplied && "coal".equals(p.resource()) && "item".equals(p.kind())) continue;
                     int px = ox + p.x(), py = oy + p.y();
                     int tx = px + Geometry.d4x(p.dir()), ty = py + Geometry.d4y(p.dir());
                     if ("liquid".equals(p.kind())) {
@@ -437,9 +651,11 @@ public final class BlueprintTools {
         return out;
     }
 
-    private static Jval evaluateCandidate(SiteCandidate hit, boolean allowMerge, int checked, boolean partialPorts, boolean execute) {
+    private static Jval evaluateCandidate(
+        SiteCandidate hit, boolean allowMerge, int checked, boolean partialPorts, boolean execute, boolean autoSelectedSite
+    ) {
         Jval out = evaluatePlacement(
-            hit.decoded, hit.ox, hit.oy, hit.rotation, allowMerge, "find_site", hit.preview, checked, execute
+            hit.decoded, hit.ox, hit.oy, hit.rotation, allowMerge, "find_site", hit.preview, checked, execute, hit.fuel, autoSelectedSite
         );
         if (partialPorts) {
             out.get("warnings").asArray().add(Jval.valueOf("only a subset of output ports are unobstructed"));
@@ -601,5 +817,8 @@ public final class BlueprintTools {
 
     private record ResolvedInput(String id, String name, String category, Schematic schematic, List<BlueprintCatalog.Port> ports) {}
     private record PreparedRot(int rotation, BlueprintCodec.Decoded decoded) {}
-    private record SiteCandidate(BlueprintCodec.Decoded decoded, int ox, int oy, int rotation, BuildTools.BatchResult preview) {}
+    private record SiteCandidate(
+        BlueprintCodec.Decoded decoded, int ox, int oy, int rotation,
+        BuildTools.BatchResult preview, BlueprintFuelSupply.Result fuel
+    ) {}
 }

@@ -61,7 +61,7 @@ final class AutonomyTools {
              "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 2147483647 } } }
             """, "enabled");
         tools.add("rearm_turrets", driver.rearm::command,
-            "Emergency backup only (prefer belt-fed turrets via plan_belted_defense). Preview or start recurring ammo runs. Provide x,y and exactly one item or an ordered items list. Prioritizes empty allied item turrets. Status and stop take only action. Requires a free airborne carrier.",
+            "EMERGENCY FALLBACK ONLY — never enable on core-area derelict turrets; locks builder unit out of building and mining. Prefer belt-fed turrets via plan_belted_defense. Preview or start recurring ammo runs. Provide x,y and exactly one item or an ordered items list. Prioritizes empty allied item turrets. Status and stop take only action. Requires a free airborne carrier.",
             """
             {"action":{"type":"string","enum":["preview","start","status","stop"],"default":"preview"},
              "x":{"type":"integer"},"y":{"type":"integer"},
@@ -70,7 +70,7 @@ final class AutonomyTools {
              "reserve":{"type":"integer","minimum":0,"maximum":2147483647,"default":0}}
             """);
         tools.add("supply_items", args -> driver.rearm.supplyCommand(driver.supply, args),
-            "Emergency backup only (prefer conveyor belts via plan_belted_defense / route_conveyor). Preview or start a finite core delivery. Automatically caps amount to target remaining capacity and completes cleanly with reason=target_full if filled mid-run. Supply x,y,item,amount and optional reserve. For status or stop send only action.",
+            "EMERGENCY FALLBACK ONLY — never enable on core-area derelict turrets; locks builder unit out of building and mining. Prefer conveyor belts via plan_belted_defense / route_conveyor. Preview or start a finite core delivery. Automatically caps amount to target remaining capacity and completes cleanly with reason=target_full if filled mid-run. Supply x,y,item,amount and optional reserve. For status or stop send only action.",
             """
             { "action": { "type": "string", "enum": [ "preview", "start", "status", "stop" ] },
              "x": { "type": "integer" },

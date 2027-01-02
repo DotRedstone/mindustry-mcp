@@ -89,7 +89,18 @@ public final class AutoRearm {
         Unit u = player.unit();
         if (u.controller() != player || u.team != player.team() || !u.type.flying || u.itemCapacity() <= 0)
             return error("invalid_unit");
-        if (u.stack.amount != 0) return error("cargo_not_empty");
+        if (u.stack.amount != 0) {
+            CoreBuild c = core(u);
+            Jval out = Jval.newObject().put("ok", false).put("error", "cargo_not_empty")
+                .put("cargo_item", u.stack.item == null ? null : u.stack.item.name)
+                .put("cargo_amount", u.stack.amount)
+                .put("enabled", enabled()).put("active", active());
+            if (c != null) {
+                out.put("hint", "fly to core via move_to(x=" + c.tileX() + ",y=" + c.tileY()
+                    + ") to deposit cargo before starting rearm_turrets");
+            }
+            return out.toString(Jval.Jformat.plain);
+        }
         CoreBuild source = core(u);
         if (source == null) return error("no_core");
         RearmArea candidate;

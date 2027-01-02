@@ -1,6 +1,7 @@
 package mcp.production;
 
 import mcp.core.Args;
+import mcp.core.BaselineGhosts;
 import mcp.core.GameGuards;
 import mcp.core.Plans;
 import mcp.logistics.Logistics;
@@ -35,21 +36,14 @@ import static mcp.core.JsonText.*;
  * - audit_production: live drill/crafter/generator efficiency, bottlenecks, and leak detection
  */
 public final class ProductionTools {
-    private static final Map<Long, Short> baselineGhosts = new HashMap<>();
 
     public static void reset() {
-        baselineGhosts.clear();
+        BaselineGhosts.reset();
     }
 
     // 捕获重开或战役地图自带的历史残骸幽灵，避免误报为本局战损。
     public static void captureBaselineGhosts() {
-        if (player == null || player.team() == null || state.wave > 1 || state.enemies != 0) return;
-        var teamPlans = player.team().data().plans;
-        if (teamPlans == null) return;
-        for (var bp : teamPlans) {
-            if (bp == null || bp.block == null || bp.removed) continue;
-            baselineGhosts.put(((long) bp.y << 16) | bp.x, bp.block.id);
-        }
+        BaselineGhosts.captureIfMatchStart();
     }
 
     public static String getRecipes(JsonValue args) {
@@ -184,7 +178,7 @@ public final class ProductionTools {
                 continue;
             }
             if (b.team != player.team()) continue;
-            if (!baselineGhosts.isEmpty()) baselineGhosts.remove(((long) b.tileY() << 16) | b.tileX());
+            BaselineGhosts.clearAt(b.tileX(), b.tileY());
 
             if (b.block instanceof Conveyor && b.front() == null) {
                 Tile end = b.tile.nearby(b.rotation);
@@ -285,8 +279,9 @@ public final class ProductionTools {
         gens.append("]");
 
         if (core != null) {
-            int ghostCount = 0, ghostX = core.tileX(), ghostY = core.tileY();
-            double bestGhostD2 = Double.POSITIVE_INFINITY;
+            int ghostCount = 0;
+            long sumGhostX = 0, sumGhostY = 0;
+            List<int[]> ghostPts = new ArrayList<>();
             var teamPlans = player.team().data().plans;
             if (teamPlans != null) {
                 Set<Long> seenGhostTiles = new HashSet<>();
@@ -295,23 +290,28 @@ public final class ProductionTools {
                     Tile gt = world.tile(bp.x, bp.y);
                     if (gt == null || !GameGuards.visible(gt) || gt.block() != Blocks.air) continue;
                     long key = ((long) bp.y << 16) | bp.x;
-                    if (!seenGhostTiles.add(key) || baselineGhosts.containsKey(key)) continue;
+                    if (!seenGhostTiles.add(key) || BaselineGhosts.isBaseline(bp.x, bp.y)) continue;
                     double dx = bp.x - core.tileX(), dy = bp.y - core.tileY();
                     double d2 = dx * dx + dy * dy;
-                    if (d2 > 80.0 * 80.0) continue;
+                    if (d2 > 120.0 * 120.0) continue;
                     ghostCount++;
-                    if (d2 < bestGhostD2) {
-                        bestGhostD2 = d2;
-                        ghostX = bp.x;
-                        ghostY = bp.y;
-                    }
+                    sumGhostX += bp.x;
+                    sumGhostY += bp.y;
+                    ghostPts.add(new int[]{bp.x, bp.y});
                 }
             }
             if (ghostCount > 0) {
+                int avgGhostX = Math.round((float) sumGhostX / ghostCount);
+                int avgGhostY = Math.round((float) sumGhostY / ghostCount);
+                double maxGhostDist = 0;
+                for (int[] pt : ghostPts) {
+                    maxGhostDist = Math.max(maxGhostDist, Math.hypot(pt[0] - avgGhostX, pt[1] - avgGhostY));
+                }
+                int suggestR = Math.max(40, Math.min(96, (int) Math.ceil(maxGhostDist) + 8));
                 warnings.add(0, "BATTLE DAMAGE: " + ghostCount
-                    + " destroyed friendly building(s) have rebuild ghosts near (" + ghostX + "," + ghostY
-                    + ") — restore immediately via plan_repairs(x=" + ghostX + ",y=" + ghostY
-                    + ",radius=40,include_derelict=false)");
+                    + " destroyed friendly building(s) have rebuild ghosts near (" + avgGhostX + "," + avgGhostY
+                    + ") — restore immediately via plan_repairs(x=" + avgGhostX + ",y=" + avgGhostY
+                    + ",radius=" + suggestR + ",include_derelict=false,execute=true)");
             }
             int leadStock = core.items.get(Items.lead);
             if (leadStock < 50) {

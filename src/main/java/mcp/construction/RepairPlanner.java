@@ -4,6 +4,7 @@ import arc.math.geom.Point2;
 import arc.struct.Seq;
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;
+import mcp.core.BaselineGhosts;
 import mcp.core.GameGuards;
 import mcp.core.Plans;
 import mindustry.content.Blocks;
@@ -241,6 +242,7 @@ public final class RepairPlanner {
         if (includeTeam) {
             var records = player.team().data().plans;
             for (var record : records) {
+                if (BaselineGhosts.isBaseline(record.x, record.y)) continue;
                 long d = distance(record.x, record.y);
                 // 圈外的多格建筑也可能覆盖圈内旧记录，不能因选区缩小而复活旧目标。
                 int margin = radius + (record.block == null ? 0 : record.block.size);

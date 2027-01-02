@@ -58,7 +58,7 @@ public final class BeltedDefenseTest {
     private static void verifyFrontLine(String turret, Item ammo) {
         setup();
         var r = parse(BeltedDefense.plan(parse(
-            "{mode:front_line,x:24,y:24,facing:2,width:6,turret:" + turret + ",wall_layers:1,menders:true}")));
+            "{mode:front_line,x:24,y:24,facing:2,width:6,turret:" + turret + ",wall_layers:1,menders:true,auto_supply_ammo:false}")));
         check(r.getBoolean("ok") && r.getBoolean("dry_run") && r.getBoolean("batch_ready"),
             turret + " plan failed: " + r);
         check(r.getInt("turret_count") >= 2, turret + " turret count: " + r);
@@ -312,12 +312,91 @@ public final class BeltedDefenseTest {
     private static void verifyExecuteFlag() {
         setup();
         var res = parse(BeltedDefense.plan(parse(
-            "{mode:front_line,x:24,y:24,facing:2,width:6,turret:duo,wall_layers:1,menders:true,execute:true}")));
+            "{mode:front_line,x:24,y:24,facing:2,width:6,turret:duo,wall_layers:1,menders:true,auto_supply_ammo:false,execute:true}")));
         check(res.getBoolean("ok") && !res.getBoolean("dry_run") && res.getBoolean("executed")
             && res.getLong("task_id") > 0 && res.get("plans").size == 0 && res.getInt("plans_count") > 0,
             "front_line execute=true failed: " + res);
         mcp.construction.ConstructionTask.reset();
         player.unit().plans.clear();
+    }
+
+    private static void verifyFailClosedEmptyFront() {
+        setup();
+        var res = parse(BeltedDefense.plan(parse(
+            "{mode:front_line,x:24,y:24,facing:2,width:6,turret:duo,wall_layers:1,menders:true,auto_supply_ammo:true,execute:true}")));
+        check(!res.getBoolean("ok") && !res.getBoolean("batch_ready") && !res.getBoolean("ammo_supplied")
+            && res.getString("error", "").startsWith("ammo_supply_failed:")
+            && player.unit().plans.isEmpty(),
+            "empty front_line with auto_supply_ammo=true must fail closed: " + res);
+    }
+
+    private static void verifyBridgedLongRangeDuo() {
+        if (!player.dead()) player.unit().remove();
+        player.team().cores().clear();
+        world.loadGenerator(78, 48, tiles -> {
+            tiles.fill();
+            for (var t : tiles) t.setFloor(Blocks.stone.asFloor());
+        });
+        world.tile(72, 42).setBlock(Blocks.coreShard, player.team(), 0);
+        var core = player.bestCore();
+        core.storageCapacity = 4000;
+        for (var it : content.items()) core.items.set(it, 1000);
+        // 铜矿距 front_line 约 44 格，并在 x=40..41 放整列 2 格宽岩石沟壑，必须架桥跨障。
+        for (int y = 0; y < 48; y++) {
+            world.tile(40, y).setBlock(Blocks.stoneWall);
+            world.tile(41, y).setBlock(Blocks.stoneWall);
+        }
+        for (int x = 62; x <= 66; x++) {
+            for (int y = 22; y <= 28; y++) world.tile(x, y).setOverlay(Blocks.oreCopper);
+        }
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().set(18 * tilesize, 24 * tilesize);
+        player.unit().add();
+
+        var r = parse(BeltedDefense.plan(parse(
+            "{mode:front_line,x:18,y:24,facing:2,width:6,turret:duo,wall_layers:1,menders:true,auto_supply_ammo:true}")));
+        check(r.getBoolean("ok") && r.getBoolean("batch_ready") && r.getBoolean("ammo_supplied"),
+            "bridged long-range duo failed: " + r);
+        int bridges = 0;
+        for (var p : r.get("plans")) {
+            if ("bridge-conveyor".equals(p.getString("block"))) bridges++;
+        }
+        check(bridges >= 2, "expected bridge-conveyor pair across rock trench: " + r);
+        placePlans(r.get("plans"));
+        // 放置后同步 bridge_to 配置以驱动原版跨桥传输。
+        for (var p : r.get("plans")) {
+            if (p.has("bridge_to")) {
+                var arr = p.get("bridge_to");
+                world.build(p.getInt("x"), p.getInt("y"))
+                    .configureAny(arc.math.geom.Point2.pack(arr.get(0).asInt(), arr.get(1).asInt()));
+            }
+        }
+        step(16000);
+        int total = 0, loaded = 0;
+        for (var b : Groups.build) {
+            if (b instanceof ItemTurretBuild tb && b.team == player.team() && tb.block == Blocks.duo) {
+                total++;
+                if (tb.totalAmmo > 0) loaded++;
+            }
+        }
+        check(total == r.getInt("turret_count") && loaded == total,
+            "bridged long-range duo loaded=" + loaded + "/" + total);
+    }
+
+    private static void verifyReverseZipper() {
+        setup();
+        // facing=3 的默认入口位于西侧 x=20；用深水封死左侧，迫使拉链翻转到东侧入口并接通东侧铜矿。
+        for (int y = 0; y < 48; y++) {
+            for (int x = 0; x <= 20; x++) world.tile(x, y).setFloor(Blocks.deepwater.asFloor());
+        }
+        for (int x = 30; x <= 34; x++) {
+            for (int y = 22; y <= 26; y++) world.tile(x, y).setOverlay(Blocks.oreCopper);
+        }
+        var r = parse(BeltedDefense.plan(parse(
+            "{mode:front_line,x:24,y:24,facing:3,width:6,turret:duo,wall_layers:1,menders:true,auto_supply_ammo:true}")));
+        check(r.getBoolean("ok") && r.getBoolean("batch_ready") && r.getBoolean("ammo_supplied")
+            && r.get("ammo_inlet").get(0).asInt() > 24,
+            "reverse zipper failed: " + r);
     }
 
     public static void run() {
@@ -336,6 +415,9 @@ public final class BeltedDefenseTest {
             verifyZeroLeadLongRangeDuo();
             verifySealWallTenSegments();
             verifyExecuteFlag();
+            verifyFailClosedEmptyFront();
+            verifyBridgedLongRangeDuo();
+            verifyReverseZipper();
             System.out.println("BeltedDefenseTest OK");
         } finally {
             player.team().cores().clear();

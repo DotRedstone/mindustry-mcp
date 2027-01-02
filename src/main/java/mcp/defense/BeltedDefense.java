@@ -135,9 +135,56 @@ public final class BeltedDefense {
             }
         }
 
+        int primaryBeltRot = (facing + 1) % 4;
+        int reverseBeltRot = (facing + 3) % 4;
+        boolean autoSupply = Args.optBool(args, "auto_supply_ammo", true);
+        boolean requiresPower = turret == Blocks.arc;
+        FrontAttempt first = frontLineAttempt(ox, oy, facing, width, turret, wallLayers, wantMenders,
+            mendersSkippedForLead, autoSupply, primaryBeltRot);
+        if (first == null) {
+            return base().put("mode", "front_line").put("error", "no_valid_turret_site");
+        }
+        FrontAttempt chosen = first;
+        if (!requiresPower && ((autoSupply && !first.ammoSupplied) || !first.inletPlaced)) {
+            FrontAttempt second = frontLineAttempt(ox, oy, facing, width, turret, wallLayers, wantMenders,
+                mendersSkippedForLead, autoSupply, reverseBeltRot);
+            if (second != null && (
+                (second.ammoSupplied && !first.ammoSupplied)
+                || (!autoSupply && second.inletPlaced && !first.inletPlaced)
+            )) {
+                chosen = second;
+            }
+        }
+        boolean failClosedAmmo = autoSupply && !requiresPower && !chosen.ammoSupplied;
+        boolean wantExecute = !failClosedAmmo && Args.optBool(args, "execute", false);
+        Jval out = finalizePreview(chosen.meta, chosen.goals, chosen.allowMerge, wantExecute);
+        if (failClosedAmmo) {
+            String msg = "ammo_supply_failed: " + (chosen.ammoReason == null ? "no_route" : chosen.ammoReason)
+                + " (pass auto_supply_ammo=false only if wiring ammo manually)";
+            out.put("ok", false).put("batch_ready", false).put("error", msg);
+            out.get("errors").add(msg);
+        }
+        Plans.putNullable(out, "ammo_supply_reason", chosen.ammoReason);
+        Plans.putNullable(out, "ammo_item", turret == Blocks.duo ? "copper"
+            : turret == Blocks.hail ? "graphite" : turret == Blocks.scatter ? "lead" : null);
+        if (mendersSkippedForLead) {
+            out.get("warnings").add("menders skipped: core lead < 25; add menders after lead belt is online");
+        }
+        out.put("ammo_inlet", chosen.inlet == null ? NULL : newArray().add(chosen.inlet[0]).add(chosen.inlet[1]));
+        return out;
+    }
+
+    private record FrontAttempt(
+        Jval meta, List<BuildPlan> goals, boolean allowMerge,
+        boolean ammoSupplied, boolean inletPlaced, String ammoReason, int[] inlet
+    ) {}
+
+    private static FrontAttempt frontLineAttempt(
+        int ox, int oy, int facing, int width, Block turret, int wallLayers,
+        boolean wantMenders, boolean mendersSkippedForLead, boolean autoSupply, int beltRot
+    ) {
         int fx = Geometry.d4x(facing), fy = Geometry.d4y(facing);
         int bx = -fx, by = -fy;
-        int beltRot = (facing + 1) % 4;
         int lx = Geometry.d4x(beltRot), ly = Geometry.d4y(beltRot);
 
         Map<Tile, BuildPlan> reserved = Plans.reservations(player.unit());
@@ -145,6 +192,7 @@ public final class BeltedDefense {
         List<BuildPlan> goals = new ArrayList<>();
         int wallCount = 0, turretCount = 0, menderCount = 0;
         int[] inlet = null;
+        boolean inletPlaced = false;
         boolean requiresPower = turret == Blocks.arc;
 
         int half = width / 2;
@@ -220,6 +268,7 @@ public final class BeltedDefense {
                     goals.add(new BuildPlan(ix, iy, beltRot, Blocks.conveyor));
                     claim(Blocks.conveyor, ix, iy, used);
                     inlet = new int[]{ix, iy};
+                    inletPlaced = true;
                 } else {
                     inlet = new int[]{ox + bx * rMan + lx * firstGateK, oy + by * rMan + ly * firstGateK};
                 }
@@ -268,6 +317,7 @@ public final class BeltedDefense {
                     goals.add(new BuildPlan(ix, iy, beltRot, Blocks.conveyor));
                     claim(Blocks.conveyor, ix, iy, used);
                     inlet = new int[]{ix, iy};
+                    inletPlaced = true;
                 } else {
                     inlet = new int[]{ox + bx * rMan + lx * firstK, oy + by * rMan + ly * firstK};
                 }
@@ -299,13 +349,11 @@ public final class BeltedDefense {
                     }
                 }
             }
+            inletPlaced = true;
         }
 
-        if (turretCount == 0 || goals.isEmpty()) {
-            return base().put("mode", "front_line").put("error", "no_valid_turret_site");
-        }
+        if (turretCount == 0 || goals.isEmpty()) return null;
 
-        boolean autoSupply = Args.optBool(args, "auto_supply_ammo", true);
         boolean allowMerge = false;
         boolean ammoSupplied = false;
         String ammoReason = autoSupply ? null : "disabled";
@@ -321,8 +369,7 @@ public final class BeltedDefense {
                 allowMerge = ammo.allowMerge();
             }
         }
-
-        Jval out = finalizePreview(base().put("mode", "front_line")
+        Jval meta = base().put("mode", "front_line")
             .put("turret", turret.name)
             .put("facing", facing)
             .put("turret_count", turretCount)
@@ -332,15 +379,8 @@ public final class BeltedDefense {
             .put("ammo_drills", ammoDrills)
             .put("ammo_crafters", ammoCrafters)
             .put("allow_merge", allowMerge)
-            .put("requires_external_power", requiresPower), goals, allowMerge, Args.optBool(args, "execute", false));
-        Plans.putNullable(out, "ammo_supply_reason", ammoReason);
-        Plans.putNullable(out, "ammo_item", turret == Blocks.duo ? "copper"
-            : turret == Blocks.hail ? "graphite" : turret == Blocks.scatter ? "lead" : null);
-        if (mendersSkippedForLead) {
-            out.get("warnings").add("menders skipped: core lead < 25; add menders after lead belt is online");
-        }
-        out.put("ammo_inlet", inlet == null ? NULL : newArray().add(inlet[0]).add(inlet[1]));
-        return out;
+            .put("requires_external_power", requiresPower);
+        return new FrontAttempt(meta, goals, allowMerge, ammoSupplied, inletPlaced, ammoReason, inlet);
     }
 
     private static Jval beltAa(JsonValue args) {
@@ -524,8 +564,8 @@ public final class BeltedDefense {
 
     private static Jval sealWall(JsonValue args) {
         JsonValue arr = args.get("segments");
-        if (arr == null || !arr.isArray() || arr.size < 1 || arr.size > 12) {
-            throw new IllegalArgumentException("segments must be an array of 1..12 {x1,y1,x2,y2} objects");
+        if (arr == null || !arr.isArray() || arr.size < 1 || arr.size > 24) {
+            throw new IllegalArgumentException("segments must be an array of 1..24 {x1,y1,x2,y2} objects");
         }
         int wallLayers = Args.optInt(args, "wall_layers", 1, 1, 2);
         boolean snap = Args.optBool(args, "snap_to_barrier", true);

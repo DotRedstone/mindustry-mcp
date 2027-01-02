@@ -37,6 +37,7 @@ public final class BlueprintTest {
         testAllBlueprintsAllRotations();
         testCustomBase64AndSafety();
         testFindSiteCoastAndObstacles();
+        testSteamCoalAutoSupply();
         testSimulations();
         System.out.println("BlueprintTest OK");
     }
@@ -73,6 +74,7 @@ public final class BlueprintTest {
         state.rules.fog = false;
         world.tile(2, 20).setBlock(Blocks.coreShard, player.team(), 0);
         for (var item : content.items()) player.bestCore().items.set(item, 4000);
+        spawner.reset();
         player.unit(UnitTypes.alpha.create(player.team()));
         player.unit().add();
     }
@@ -242,6 +244,28 @@ public final class BlueprintTest {
             if (w.asString().contains("input port")) sawPortWarn = true;
         }
         check(sawPortWarn, "missing input port warning: " + defOk);
+    }
+
+    private static void testSteamCoalAutoSupply() {
+        setupCoastline();
+        for (int x = 18; x <= 23; x++) {
+            for (int y = 20; y <= 24; y++) world.tile(x, y).setOverlay(Blocks.oreCoal);
+        }
+        Jval site = call("{\"action\":\"find_site\",\"id\":\"steam_coal_2\"}");
+        check(site.getBool("ok", false) && site.getBool("auto_selected_site", false)
+            && site.getBool("coal_supplied", false) && site.getInt("coal_drills", 0) >= 2
+            && site.getBool("batch_ready", false) && site.getInt("dry_pumps", -1) == 0,
+            "steam_coal_2 auto-supply failed: " + site);
+        placePreview(site);
+        step(3600);
+        int gens = 0, full = 0;
+        for (var b : Groups.build) {
+            if (b instanceof PowerGenerator.GeneratorBuild gb && gb.block == Blocks.steamGenerator) {
+                gens++;
+                if (gb.productionEfficiency >= 0.99f) full++;
+            }
+        }
+        check(gens == 2 && full == 2, "steam_coal_2 auto-supplied generators full=" + full + "/" + gens);
     }
 
     private static void placePreview(Jval preview) {

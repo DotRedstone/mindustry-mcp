@@ -7,11 +7,11 @@ import mcp.autonomy.GuardPatrol;
 import mcp.combat.CombatTools;
 import mcp.construction.AutoSalvage;
 import mcp.construction.ConstructionTask;
+import mcp.core.BaselineGhosts;
 import mcp.logistics.AutoRearm;
 import mcp.logistics.AutoSupply;
 import mcp.mining.AutoMiner;
 import mcp.production.ProductionSampler;
-import mcp.production.ProductionTools;
 
 import arc.ApplicationListener;
 import arc.Core;
@@ -93,7 +93,7 @@ public class BotDriver implements ApplicationListener {
     void reset() {
         ConstructionTask.reset();
         ProductionSampler.reset();
-        ProductionTools.reset();
+        BaselineGhosts.reset();
         stopAutomatic();
         supply.reset();
         rearm.reset();
@@ -145,7 +145,7 @@ public class BotDriver implements ApplicationListener {
         }
         boolean entering = team == null;
         team = player.team();
-        if (entering) ProductionTools.captureBaselineGhosts();
+        if (entering) BaselineGhosts.captureIfMatchStart();
         online = net.client();
         ProductionSampler.tick();
         Unit unit = player.unit();

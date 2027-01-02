@@ -57,7 +57,7 @@ public final class MapSurvey {
         }
     }
 
-    private record Cluster(int cx, int cy, int minX, int minY, int maxX, int maxY, int tiles) {}
+    record Cluster(int cx, int cy, int minX, int minY, int maxX, int maxY, int tiles) {}
 
     private static List<Cluster> findClusters(int w, int h, Predicate<Tile> pred, int minTiles) {
         boolean[] seen = new boolean[w * h];
@@ -107,7 +107,7 @@ public final class MapSurvey {
         return out;
     }
 
-    private static boolean barrier(int x, int y) {
+    static boolean barrier(int x, int y) {
         Tile t = world.tile(x, y);
         return t == null || t.solid() || (t.block() != Blocks.air && t.build == null) || t.floor().isDeep();
     }
@@ -116,7 +116,7 @@ public final class MapSurvey {
         return !barrier(x, y);
     }
 
-    private static boolean inDropZone(Tile t, List<Tile> spawns, float marginTiles) {
+    static boolean inDropZone(Tile t, List<Tile> spawns, float marginTiles) {
         if (t == null) return false;
         float limit = state.rules.dropZoneRadius + tilesize * marginTiles;
         for (Tile sp : spawns) {
@@ -204,10 +204,10 @@ public final class MapSurvey {
         int refX = core != null ? core.tileX() : w / 2;
         int refY = core != null ? core.tileY() : h / 2;
 
-        // 矿脉与资源概览
+        // 矿脉与资源概览（先收集矿簇供最小割评估，再回填 safe_zone）
         var tiClusters = findClusters(w, h, t -> t.overlay() == Blocks.oreTitanium && !t.solid(), 6);
         var thClusters = findClusters(w, h, t -> t.overlay() == Blocks.oreThorium && !t.solid(), 6);
-        var oreObj = newObject();
+        List<Map.Entry<String, List<Cluster>>> oreEntries = new ArrayList<>();
         List<Cluster> copperClusters = List.of();
         List<Cluster> coalClusters = List.of();
         for (var entry : List.of(
@@ -222,17 +222,7 @@ public final class MapSurvey {
             list.sort(Comparator.comparingDouble(c -> Math.hypot(c.cx - refX, c.cy - refY)));
             if (entry.getKey().equals("copper")) copperClusters = list;
             if (entry.getKey().equals("coal")) coalClusters = list;
-            Jval arr = newArray();
-            for (int i = 0; i < Math.min(oreLimit, list.size()); i++) {
-                Cluster c = list.get(i);
-                arr.add(newObject()
-                    .put("cx", c.cx).put("cy", c.cy)
-                    .put("bbox", newArray().add(c.minX).add(c.minY).add(c.maxX).add(c.maxY))
-                    .put("tiles", c.tiles)
-                    .put("dist_core", Math.round(Math.hypot(c.cx - refX, c.cy - refY) * 10.0) / 10.0)
-                    .put("dist_nearest_spawn", nearestDist(c.cx, c.cy, spawns)));
-            }
-            oreObj.put(entry.getKey(), arr);
+            oreEntries.add(Map.entry(entry.getKey(), list));
         }
 
         var sandList = findClusters(w, h, t -> !t.solid() && !t.floor().isDeep() && t.floor().itemDrop == Items.sand, 25);
@@ -291,11 +281,9 @@ public final class MapSurvey {
         Jval usefulByBlock = newObject();
         usefulCounts.forEach(usefulByBlock::put);
 
-        // 原版流场路线、沿线天然狭口与迭代前沿最小割
+        // 原版流场路线、沿线天然狭口与 8 邻接 Dinic 全局最小点割
         Jval groundArr = newArray(), navalArr = newArray(), chokesArr = newArray(), frontsArr = newArray();
         Set<Long> routePixels = new HashSet<>();
-        boolean[] cutBlocked = new boolean[w * h];
-        List<List<Cut>> allSpawnCuts = new ArrayList<>();
         if (core != null) {
             for (Tile sp : spawns) {
                 double spawnToCore = Math.hypot(sp.x - core.tileX(), sp.y - core.tileY());
@@ -350,8 +338,6 @@ public final class MapSurvey {
                         }
                     }
                 }
-                allSpawnCuts.add(computeSpawnCuts(sp, core, spawns, dropR, cutBlocked,
-                    copperClusters, coalClusters, w, h, minCoreDist));
                 var nRoutes = new EnemyRoutes(true, sp, core.tile);
                 if (!nRoutes.routes.isEmpty()) {
                     var r = nRoutes.routes.get(0);
@@ -364,43 +350,45 @@ public final class MapSurvey {
             }
         }
 
-        boolean forwardSealsVerified = core != null && !spawns.isEmpty();
-        if (forwardSealsVerified) {
-            for (Tile sp : spawns) {
-                if (bfsPath(sp.x, sp.y, core.tileX(), core.tileY(), cutBlocked, w, h) != null) {
-                    forwardSealsVerified = false;
-                    break;
-                }
-            }
-        }
-        Set<SealSeg> recSealsSet = new LinkedHashSet<>();
-        for (List<Cut> spawnCuts : allSpawnCuts) {
-            if (spawnCuts.isEmpty()) continue;
-            FrontFit hold = pickHoldFront(spawnCuts, spawns);
+        ForwardMinCut.Result minCut = ForwardMinCut.solve(core, spawns, dropR, copperClusters, coalClusters, w, h);
+        boolean forwardSealsVerified = minCut.verified();
+        boolean[] safeMask = minCut.safeMask();
+        for (var fr : minCut.fronts()) {
             Jval wingArr = newArray();
-            for (SealSeg ws : wingSeals(hold)) {
-                wingArr.add(sealJval(ws));
-                recSealsSet.add(ws);
-            }
-            Cut hc = hold.cut();
+            for (SealSeg ws : fr.wingSeals()) wingArr.add(sealJval(ws));
             frontsArr.add(newObject()
-                .put("spawn", EnemyRoutes.xy(hc.spawn()))
-                .put("x", hold.fx()).put("y", hold.fy())
-                .put("facing", hc.facing())
-                .put("width", hold.frontWidth())
-                .put("recommended_turret", hc.copper() != null ? "duo" : (hc.coal() != null ? "hail" : "duo"))
-                .put("seal_segment", sealJval(new SealSeg(hc.ax(), hc.ay(), hc.bx(), hc.by())))
+                .put("spawn", EnemyRoutes.xy(fr.spawn()))
+                .put("x", fr.x()).put("y", fr.y())
+                .put("facing", fr.facing())
+                .put("width", fr.width())
+                .put("recommended_turret", fr.copper() != null ? "duo" : (fr.coal() != null ? "hail" : "duo"))
+                .put("seal_segment", sealJval(fr.sealSegment()))
                 .put("wing_seals", wingArr)
-                .put("nearest_copper", hc.copper() == null ? NULL : newObject().put("x", hc.copper().cx).put("y", hc.copper().cy).put("dist", round1(hc.copperDist())))
-                .put("nearest_coal", hc.coal() == null ? NULL : newObject().put("x", hc.coal().cx).put("y", hc.coal().cy).put("dist", round1(hc.coalDist())))
-                .put("dist_spawn", round1(hc.distSpawn()))
-                .put("dist_core", round1(hc.distCore())));
-            for (Cut c : spawnCuts) {
-                if (c != hc) recSealsSet.add(new SealSeg(c.ax(), c.ay(), c.bx(), c.by()));
-            }
+                .put("nearest_copper", fr.copper() == null ? NULL : newObject().put("x", fr.copper().cx).put("y", fr.copper().cy).put("dist", round1(fr.copperDist())))
+                .put("nearest_coal", fr.coal() == null ? NULL : newObject().put("x", fr.coal().cx).put("y", fr.coal().cy).put("dist", round1(fr.coalDist())))
+                .put("dist_spawn", round1(fr.distSpawn()))
+                .put("dist_core", round1(fr.distCore())));
         }
         Jval recSealsArr = newArray();
-        for (SealSeg seg : recSealsSet) recSealsArr.add(sealJval(seg));
+        for (SealSeg seg : minCut.seals()) recSealsArr.add(sealJval(seg));
+
+        var oreObj = newObject();
+        for (var entry : oreEntries) {
+            List<Cluster> list = entry.getValue();
+            Jval arr = newArray();
+            for (int i = 0; i < Math.min(oreLimit, list.size()); i++) {
+                Cluster c = list.get(i);
+                arr.add(newObject()
+                    .put("cx", c.cx).put("cy", c.cy)
+                    .put("bbox", newArray().add(c.minX).add(c.minY).add(c.maxX).add(c.maxY))
+                    .put("tiles", c.tiles)
+                    .put("dist_core", Math.round(Math.hypot(c.cx - refX, c.cy - refY) * 10.0) / 10.0)
+                    .put("dist_nearest_spawn", nearestDist(c.cx, c.cy, spawns))
+                    .put("safe_zone", safeMask[c.cy * w + c.cx]));
+            }
+            oreObj.put(entry.getKey(), arr);
+        }
+        Jval recPowerArr = findRecommendedPowerSites(coalClusters, safeMask, spawns, refX, refY, w, h);
 
         // 波次节奏摘要
         int winWave = state.rules.winWave > 0 ? state.rules.winWave : 30;
@@ -461,6 +449,7 @@ public final class MapSurvey {
             .put("recommended_fronts", frontsArr)
             .put("recommended_seals", recSealsArr)
             .put("forward_seals_verified", forwardSealsVerified)
+            .put("recommended_power_sites", recPowerArr)
             .put("ore_clusters", oreObj)
             .put("sand_flats", sandArr)
             .put("shallow_water", waterArr)
@@ -546,194 +535,69 @@ public final class MapSurvey {
         return lines;
     }
 
-    private record SealSeg(int x1, int y1, int x2, int y2) {}
-    private record Cut(Tile spawn, boolean horiz, int axisCoord, int spanMin, int spanMax, int spanWidth,
-                       int ax, int ay, int bx, int by, int mx, int my, int facing,
-                       Cluster copper, double copperDist, Cluster coal, double coalDist,
-                       double distSpawn, double distCore, double score) {}
-    private record FrontFit(Cut cut, int fx, int fy, int frontWidth, int frontMin, int frontMax,
-                            int backClear, double holdScore) {}
+    record SealSeg(int x1, int y1, int x2, int y2) {}
 
     private static Jval sealJval(SealSeg seg) {
         return newObject().put("x1", seg.x1).put("y1", seg.y1).put("x2", seg.x2).put("y2", seg.y2);
     }
 
-    // 迭代沿 BFS 最短路切正交前沿狭口并标记阻塞，自动发现绕行侧路。
-    private static List<Cut> computeSpawnCuts(Tile sp, CoreBuild core, List<Tile> spawns, int dropR,
-                                              boolean[] cutBlocked, List<Cluster> copperClusters,
-                                              List<Cluster> coalClusters, int w, int h, double minCoreDist) {
-        List<Cut> cuts = new ArrayList<>();
-        for (int iter = 0; iter < 6; iter++) {
-            List<Tile> path = bfsPath(sp.x, sp.y, core.tileX(), core.tileY(), cutBlocked, w, h);
-            if (path == null) break;
-            Cut cut = findBestCut(sp, core, spawns, dropR, path, cutBlocked, copperClusters, coalClusters, w, h, minCoreDist);
-            if (cut == null && minCoreDist > 8.0) {
-                cut = findBestCut(sp, core, spawns, dropR, path, cutBlocked, copperClusters, coalClusters, w, h, 8.0);
-            }
-            if (cut == null) break;
-            cuts.add(cut);
-            markThick(cutBlocked, cut.ax, cut.ay, cut.bx, cut.by, w, h);
-        }
-        return cuts;
-    }
-
-    private static Cut findBestCut(Tile sp, CoreBuild core, List<Tile> spawns, int dropR, List<Tile> path,
-                                   boolean[] cutBlocked, List<Cluster> copperClusters, List<Cluster> coalClusters,
-                                   int w, int h, double coreFloor) {
-        Cut bestNarrow = null, bestWide = null;
-        for (int i = 0; i < path.size(); i += 2) {
-            Tile cur = path.get(i);
-            if (inDropZone(cur, spawns, 2f)) continue;
-            if (Math.hypot(cur.x - core.tileX(), cur.y - core.tileY()) < coreFloor) continue;
-            Tile prev = path.get(Math.max(0, i - 3));
-            Tile next = path.get(Math.min(path.size() - 1, i + 3));
-            for (boolean horiz : new boolean[]{true, false}) {
-                int[] neg = walkAxis(cur.x, cur.y, horiz ? -1 : 0, horiz ? 0 : -1, cutBlocked, spawns, w, h, 36);
-                int[] pos = walkAxis(cur.x, cur.y, horiz ? 1 : 0, horiz ? 0 : 1, cutBlocked, spawns, w, h, 36);
-                if (neg[3] != 1 || pos[3] != 1) continue;
-                int spanWidth = neg[2] + pos[2] + 1;
-                int ax = horiz ? neg[0] : cur.x;
-                int ay = horiz ? cur.y : neg[1];
-                int bx = horiz ? pos[0] : cur.x;
-                int by = horiz ? cur.y : pos[1];
-                int spanMin = horiz ? ax : ay;
-                int spanMax = horiz ? bx : by;
-                int axisCoord = horiz ? cur.y : cur.x;
-                int mx = (ax + bx) / 2;
-                int my = (ay + by) / 2;
-                int facing;
-                if (horiz) {
-                    int dy = prev.y - next.y;
-                    if (dy == 0) dy = sp.y - core.tileY();
-                    facing = dy >= 0 ? 1 : 3;
-                } else {
-                    int dx = prev.x - next.x;
-                    if (dx == 0) dx = sp.x - core.tileX();
-                    facing = dx >= 0 ? 0 : 2;
-                }
-                Cluster nearCu = nearestSafeCluster(mx, my, copperClusters, spawns, dropR, 56);
-                Cluster nearCo = nearestSafeCluster(mx, my, coalClusters, spawns, dropR, 56);
-                double dCu = nearCu == null ? -1 : Math.hypot(mx - nearCu.cx, my - nearCu.cy);
-                double dCo = nearCo == null ? -1 : Math.hypot(mx - nearCo.cx, my - nearCo.cy);
-                boolean hasOre = nearCu != null || nearCo != null;
-                double dSp = Math.hypot(mx - sp.x, my - sp.y);
-                double dCore = Math.hypot(mx - core.tileX(), my - core.tileY());
-                double score = spanWidth * 3.5 + dSp * 0.65 - (spanWidth <= 14 ? 10.0 : 0.0) - (hasOre ? 8.0 : 0.0);
-                Cut cand = new Cut(sp, horiz, axisCoord, spanMin, spanMax, spanWidth,
-                    ax, ay, bx, by, mx, my, facing, nearCu, dCu, nearCo, dCo, dSp, dCore, score);
-                if (spanWidth <= 32) {
-                    if (bestNarrow == null || cand.score < bestNarrow.score) bestNarrow = cand;
-                } else {
-                    if (bestWide == null || cand.score < bestWide.score) bestWide = cand;
+    private static Jval findRecommendedPowerSites(
+        List<Cluster> coalClusters, boolean[] safeMask, List<Tile> spawns,
+        int refX, int refY, int w, int h
+    ) {
+        record Site(int x, int y, Cluster coal, double distCoal, double distCore, double score) {}
+        List<Site> cands = new ArrayList<>();
+        for (Cluster co : coalClusters) {
+            if (co.tiles < 6 || !safeMask[co.cy * w + co.cx]) continue;
+            int minX = Math.max(0, co.cx - 36), maxX = Math.min(w - 1, co.cx + 36);
+            int minY = Math.max(0, co.cy - 36), maxY = Math.min(h - 1, co.cy + 36);
+            for (int y = minY; y <= maxY; y += 2) {
+                for (int x = minX; x <= maxX; x += 2) {
+                    if (!safeMask[y * w + x]) continue;
+                    Tile t = world.tile(x, y);
+                    if (t == null || t.solid() || t.floor().isDeep() || t.floor().liquidDrop == null) continue;
+                    if (inDropZone(t, spawns, 2f)) continue;
+                    int adjShallow = 0;
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dx = -1; dx <= 1; dx++) {
+                            if (dx == 0 && dy == 0) continue;
+                            Tile nt = world.tile(x + dx, y + dy);
+                            if (nt != null && !nt.solid() && !nt.floor().isDeep() && nt.floor().liquidDrop != null) adjShallow++;
+                        }
+                    }
+                    if (adjShallow < 2) continue;
+                    double dc = Math.hypot(x - co.cx, y - co.cy);
+                    if (dc > 36.0) continue;
+                    double dCore = Math.hypot(x - refX, y - refY);
+                    cands.add(new Site(x, y, co, dc, dCore, dc * 2.0 + dCore * 0.5));
                 }
             }
         }
-        return bestNarrow != null ? bestNarrow : bestWide;
-    }
-
-    private static int[] walkAxis(int cx, int cy, int dx, int dy, boolean[] cutBlocked,
-                                  List<Tile> spawns, int w, int h, int maxSteps) {
-        int lastX = cx, lastY = cy, steps = 0;
-        for (int s = 1; s <= maxSteps; s++) {
-            int nx = cx + dx * s, ny = cy + dy * s;
-            if (nx < 0 || ny < 0 || nx >= w || ny >= h || barrier(nx, ny) || cutBlocked[ny * w + nx]) {
-                return new int[]{lastX, lastY, steps, 1};
+        cands.sort(Comparator.comparingDouble(Site::score));
+        List<Site> picked = new ArrayList<>();
+        Jval arr = newArray();
+        for (Site s : cands) {
+            if (picked.size() >= 6) break;
+            boolean tooClose = false;
+            for (Site p : picked) {
+                if (Math.hypot(s.x - p.x, s.y - p.y) < 10.0) { tooClose = true; break; }
             }
-            if (inDropZone(world.tile(nx, ny), spawns, 1.5f)) {
-                return new int[]{lastX, lastY, steps, 0};
-            }
-            lastX = nx;
-            lastY = ny;
-            steps = s;
+            if (tooClose) continue;
+            picked.add(s);
+            arr.add(newObject()
+                .put("x", s.x).put("y", s.y)
+                .put("dist_core", round1(s.distCore))
+                .put("nearest_coal", newArray().add(s.coal.cx).add(s.coal.cy))
+                .put("dist_coal", round1(s.distCoal))
+                .put("safe_zone", true));
         }
-        return new int[]{lastX, lastY, steps, 0};
-    }
-
-    private static FrontFit pickHoldFront(List<Cut> cuts, List<Tile> spawns) {
-        FrontFit bestPreferred = null, bestAny = null;
-        for (Cut cut : cuts) {
-            FrontFit fit = fitFront(cut, spawns);
-            boolean preferred = cut.spanWidth >= 4 && fit.backClear >= 16;
-            if (preferred && (bestPreferred == null || fit.holdScore < bestPreferred.holdScore)) {
-                bestPreferred = fit;
-            }
-            if (bestAny == null || fit.holdScore < bestAny.holdScore) {
-                bestAny = fit;
-            }
-        }
-        return bestPreferred != null ? bestPreferred : bestAny;
-    }
-
-    private static FrontFit fitFront(Cut cut, List<Tile> spawns) {
-        int frontWidth = Math.max(4, Math.min(12, cut.spanWidth));
-        int beltRot = (cut.facing + 1) % 4;
-        int lx = Geometry.d4x(beltRot), ly = Geometry.d4y(beltRot);
-        int bx = -Geometry.d4x(cut.facing), by = -Geometry.d4y(cut.facing);
-        int startK = -(frontWidth / 2), endK = startK + frontWidth - 1;
-        int bestFx = cut.mx, bestFy = cut.my, bestMin = cut.spanMin, bestMax = cut.spanMax, bestBack = -1;
-        double bestCenterDiff = Double.POSITIVE_INFINITY;
-
-        if (cut.spanWidth <= frontWidth) {
-            int pA = cut.horiz ? cut.mx + lx * startK : cut.my + ly * startK;
-            int pB = cut.horiz ? cut.mx + lx * endK : cut.my + ly * endK;
-            bestMin = Math.min(pA, pB);
-            bestMax = Math.max(pA, pB);
-            bestBack = countBackClear(cut, bestMin, bestMax, bx, by, spawns);
-        } else {
-            double mid = (cut.spanMin + cut.spanMax) / 2.0;
-            for (int wStart = cut.spanMin; wStart <= cut.spanMax - frontWidth + 1; wStart++) {
-                int wEnd = wStart + frontWidth - 1;
-                int fx = cut.horiz ? (lx > 0 ? wStart - startK : wStart + endK) : cut.axisCoord;
-                int fy = cut.horiz ? cut.axisCoord : (ly > 0 ? wStart - startK : wStart + endK);
-                int back = countBackClear(cut, wStart, wEnd, bx, by, spawns);
-                double centerDiff = Math.abs(wStart + (frontWidth - 1) / 2.0 - mid);
-                if (back > bestBack || (back == bestBack && centerDiff < bestCenterDiff)) {
-                    bestBack = back;
-                    bestCenterDiff = centerDiff;
-                    bestFx = fx;
-                    bestFy = fy;
-                    bestMin = wStart;
-                    bestMax = wEnd;
-                }
-            }
-        }
-        boolean hasOre = cut.copper != null || cut.coal != null;
-        double holdScore = (hasOre ? 0.0 : 40.0) + cut.distSpawn * 0.3 + Math.abs(cut.spanWidth - 10) * 1.5;
-        return new FrontFit(cut, bestFx, bestFy, frontWidth, bestMin, bestMax, bestBack, holdScore);
-    }
-
-    private static int countBackClear(Cut cut, int wStart, int wEnd, int bx, int by, List<Tile> spawns) {
-        int clear = 0;
-        for (int r = 0; r <= 4; r++) {
-            for (int pos = wStart; pos <= wEnd; pos++) {
-                int tx = cut.horiz ? pos + bx * r : cut.axisCoord + bx * r;
-                int ty = cut.horiz ? cut.axisCoord + by * r : pos + by * r;
-                Tile t = world.tile(tx, ty);
-                if (t != null && !barrier(tx, ty) && t.block() == Blocks.air && !inDropZone(t, spawns, 1.5f)) {
-                    clear++;
-                }
-            }
-        }
-        return clear;
-    }
-
-    private static List<SealSeg> wingSeals(FrontFit hold) {
-        Cut c = hold.cut;
-        List<SealSeg> out = new ArrayList<>();
-        if (c.horiz) {
-            if (c.spanMin < hold.frontMin) out.add(new SealSeg(c.spanMin, c.axisCoord, hold.frontMin - 1, c.axisCoord));
-            if (hold.frontMax < c.spanMax) out.add(new SealSeg(hold.frontMax + 1, c.axisCoord, c.spanMax, c.axisCoord));
-        } else {
-            if (c.spanMin < hold.frontMin) out.add(new SealSeg(c.axisCoord, c.spanMin, c.axisCoord, hold.frontMin - 1));
-            if (hold.frontMax < c.spanMax) out.add(new SealSeg(c.axisCoord, hold.frontMax + 1, c.axisCoord, c.spanMax));
-        }
-        return out;
+        return arr;
     }
 
     private static Jval verifySeals(JsonValue arr, CoreBuild core, List<Tile> spawns, int dropR, int w, int h) {
         if (core == null) throw new IllegalArgumentException("no_core");
-        if (arr == null || !arr.isArray() || arr.size < 1 || arr.size > 12) {
-            throw new IllegalArgumentException("verify_seals must be an array of 1..12 segments");
+        if (arr == null || !arr.isArray() || arr.size < 1 || arr.size > 24) {
+            throw new IllegalArgumentException("verify_seals must be an array of 1..24 segments");
         }
         List<SealSeg> segs = new ArrayList<>();
         boolean[] blocked = new boolean[w * h];
@@ -821,7 +685,7 @@ public final class MapSurvey {
         return new int[]{bestX, bestY};
     }
 
-    private static void markThick(boolean[] blocked, int x0, int y0, int x1, int y1, int w, int h) {
+    static void markThick(boolean[] blocked, int x0, int y0, int x1, int y1, int w, int h) {
         int dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
         int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
         int err = dx - dy, x = x0, y = y0;
@@ -834,7 +698,7 @@ public final class MapSurvey {
         }
     }
 
-    private static List<Tile> bfsPath(int sx, int sy, int gx, int gy, boolean[] blocked, int w, int h) {
+    static List<Tile> bfsPath(int sx, int sy, int gx, int gy, boolean[] blocked, int w, int h) {
         int[] prev = new int[w * h];
         Arrays.fill(prev, -1);
         int startIdx = sy * w + sx;

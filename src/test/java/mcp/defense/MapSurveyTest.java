@@ -70,6 +70,10 @@ public final class MapSurveyTest {
             }
             check(info.get("ore_clusters").get("copper").size >= 1
                 && info.get("ore_clusters").get("coal").size >= 1, info.toString());
+            check(info.get("ore_clusters").get("copper").get(0).has("safe_zone")
+                && info.get("ore_clusters").get("copper").get(0).getBoolean("safe_zone"),
+                "expected safe_zone on core-side copper: " + info.get("ore_clusters"));
+            check(info.has("recommended_power_sites"), "expected recommended_power_sites: " + info);
             check(info.get("shallow_water").size >= 1, info.toString());
             check(info.get("derelicts").getInt("useful_count") == 1, info.toString());
 
@@ -117,6 +121,12 @@ public final class MapSurveyTest {
         for (int x = 46; x <= 50; x++) {
             for (int y = 28; y <= 32; y++) world.tile(x, y).setOverlay(Blocks.oreCopper);
         }
+        for (int x = 58; x <= 62; x++) {
+            for (int y = 20; y <= 24; y++) world.tile(x, y).setOverlay(Blocks.oreCoal);
+        }
+        for (int x = 66; x <= 70; x++) {
+            for (int y = 20; y <= 24; y++) world.tile(x, y).setFloor(Blocks.water.asFloor());
+        }
         world.tile(8, 30).setOverlay(Blocks.spawn);
         world.tile(106, 30).setBlock(Blocks.coreShard, player.team(), 0);
         spawner.reset();
@@ -145,5 +155,8 @@ public final class MapSurveyTest {
         var verify = parse(MapSurvey.survey(parse(
             "{verify_seals:" + allSeals.toJson(arc.util.serialization.JsonWriter.OutputType.json) + "}")));
         check(verify.getBoolean("ok") && verify.getBoolean("sealed_completely"), "verify_seals failed: " + verify);
+        check(info.get("recommended_power_sites").size >= 1
+            && info.get("recommended_power_sites").get(0).getBoolean("safe_zone"),
+            "expected safe recommended_power_sites: " + info.get("recommended_power_sites"));
     }
 }

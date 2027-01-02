@@ -8,7 +8,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 你只负责**宏观战略决策**（先发展什么、守哪个口、用哪套蓝图、先修还是先扩）。所有格级布阵、钻头密铺、传送带防串料、封墙贴山脚、铅带顺挂防空、正交拉电全部交给确定性算法工具一次性算完。**5 大算法建造工具（`plan_repairs`、`plan_production`、`plan_belted_defense`、`blueprint`、`plan_power_link`）统一直接传 `"execute": true`**，后台自动校验并按 FIFO 顺序排队施工，**无需再把超长 `plans` 数组和 `allow_merge` 手动复制给 `execute_plan`**。
 
 ## 铁律（禁止违规）
-1. **禁止手搬弹药做主力防线**：`supply_items` / `rearm_turrets` 仅限紧急救命兜底。不要把 `plan_ground_defense(action="plan")` 或 `plan_air_defense(action="plan")` 吐出的孤立裸炮当主力防线（它们只用于 `action="audit"` 体检）。
+1. **禁止手搬弹药做主力防线**：严禁对核心周边遗迹炮开 `rearm_turrets`（会把建造机锁死在搬砖上）；`supply_items` / `rearm_turrets` 仅限紧急救命兜底。不要把 `plan_ground_defense(action="plan")` 或 `plan_air_defense(action="plan")` 吐出的孤立裸炮当主力防线（它们只用于 `action="audit"` 体检）。
 2. **禁止手动拼传送带代替算法**：矿区满采一律用 `plan_production`（省略 `target_per_sec`），前线堡垒与防空一律用 `plan_belted_defense`。
 3. **禁止只操作单个工具报错就放弃**：按提示补参数（如 `allow_merge: true`）、先补缺铅、先修断带再继续。
 4. **严禁核心贴脸设主防线**：禁止在 `dist_core < 35` 的核心旁建造主力 `front_line`；主防线与封墙必须采用 `survey_map` 返回的 `recommended_seals` 与 `recommended_fronts`。
@@ -35,27 +35,25 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
    - `plan_production({"product": "coal", "execute": true})`。
 4. **一键铅带顺挂防空（零手搬解决空袭）**：
    - 铅开始流回核心后，直接调 `plan_belted_defense({"mode": "belt_aa", "count": 3, "execute": true})`（省略 `x, y` 自动扫全图铅带主干，用 `underflow-gate` 优先喂 `scatter`、溢流回核）。
-5. **首座电厂**：
-   - 调 `blueprint({"action": "list", "category": "power", "no_titanium": true})`（按 `has_titanium` 过滤）；
-   - 调 `blueprint({"action": "find_site", "id": "steam_coal_2", "x": <浅水cx>, "y": <浅水cy>, "execute": true})`，建好后**立刻按返回 `next_steps` 用 `route_conveyor` 接通煤线发电**，不得空转。
+5. **首座电厂（自动选近煤安全岸线 + 自带煤钻煤线）**：
+   - 直接调 `blueprint({"action": "find_site", "id": "steam_coal_2", "execute": true})`（**省略 `x, y`**，自动挑选安全近煤浅水并打包煤钻与隔离煤带，一步通电满发 `660/s`）。
 
 ## Phase 2：封侧路 + 一体式自给前线堡垒（Wave 4–8）
-1. **一键封死侧路与宽口两翼**：直接将 `survey_map.recommended_seals` 传入 `plan_belted_defense({"mode": "seal_wall", "segments": <recommended_seals>, "wall_layers": 1, "execute": true})`；若 `forward_seals_verified == false` 或自行改线，再补调 `survey_map({"verify_seals": [...]})` 按 `leak_hint` / `suggested_snap` 补齐。
+1. **一键封死侧路与宽口两翼**：直接将 `survey_map.recommended_seals` 传入 `plan_belted_defense({"mode": "seal_wall", "segments": <recommended_seals>, "wall_layers": 2, "execute": true})`（双层加厚防止敌军绕攻薄墙）；若 `forward_seals_verified == false` 或自行改线，再补调 `survey_map({"verify_seals": [...]})` 按 `leak_hint` / `suggested_snap` 补齐。
 2. **一键落成自给前线堡垒**（直接照抄 `recommended_fronts` 参数，铅开始入库后再下发）：
-   - `plan_belted_defense({"mode": "front_line", "x": <fx>, "y": <fy>, "facing": <f>, "width": <w>, "turret": "duo"|"hail", "wall_layers": 2, "menders": true, "auto_supply_ammo": true, "execute": true})`；
-   - 算法已将「前墙 + 维修器 + 零回流拉链炮阵 + 就地铜/铅钻或煤钻+石墨机 + 隔离供弹带」打包成单条施工任务并直接入队！
-   - 若返回 `ammo_supplied: false`，按 `ammo_supply_reason` 检查就近矿区并用 `route_conveyor` 手动连入 `ammo_inlet`。
+   - `plan_belted_defense({"mode": "front_line", "x": <fx>, "y": <fy>, "facing": <f>, "width": <w>, "turret": "duo"|"hail", "wall_layers": 1, "menders": true, "auto_supply_ammo": true, "execute": true})`；
+   - 算法已将「前墙 + 维修器 + 零回流拉链炮阵 + 就地铜/铅钻或煤钻+石墨机 + 跨障隔离供弹带」打包成单条施工任务并直接入队；若找不到供弹线会直接返回 `ok: false` 拒绝空炮。
 3. **一键正交拉电**：`plan_power_link({"x": <mender_x>, "y": <mender_y>, "execute": true})`（省略 `from_x, from_y` 自动选最近在线电源）。前线永远**实弹为主、电炮为辅**，断电也不哑火。
 4. **验收门禁**：`audit_production` 核对 0 战损/0 堵钻，`plan_ground_defense({"action": "audit", "x": <fx>, "y": <fy>, "blackout": true})` 核对断电下仍有覆盖。
 
-## Phase 3：工业闭环 + 自动维修单位 + 二层防空（Wave 9–18）
-1. **加工厂补齐缺口**：用 `blueprint`（按 `has_titanium` 传 `no_titanium: true`、`execute: true`）依次找位落成石墨（防 `hail` 耗干）、硅、钢化玻璃厂，按 `next_steps` 接原料与正交电源。
+## Phase 3：工业闭环 + 自动维修单位 + 二层防空（Wave 6–18）
+1. **Wave 6–10 前必须落地加工厂**：用 `blueprint`（按 `has_titanium` 传 `no_titanium: true`、`execute: true`）依次找位落成 `graphite_4`（防 `hail` 耗干）、`silicon_2`/`silicon_4` 与钢化玻璃厂，按 `next_steps` 接原料与正交电源。
 2. **造 `mono` + `poly` 实现全自动挖矿与修带**：
    - 硅、铅稳定后用 `blueprint`（`category: "unit"`, `execute: true`）建 `unit_mono_1` 和 `unit_poly_1`；
    - 出厂后调 `list_units` + `command_units`：`mono` 设 `command: "mine"`，**`poly` 设 `command: "rebuild"`**（自动修复战损断带与墙体）。
-3. **扩张矿脉、扩电与二层防空**：
-   - 继续用 `plan_production({"product": ..., "execute": true})` 开发北/东大矿脉；
-   - 扩建第 2 座 `steam_coal_2`；
+3. **持续扩采家周未饱和矿脉、扩电与二层防空**：
+   - 按 `audit_production.ore_patches` 用 `plan_production({"product": ..., "execute": true})` 继续铺满安全区铜/铅/煤大矿脉；
+   - 扩建第 2 座 `steam_coal_2`（同样省略 `x, y`）；
    - 再调 `plan_belted_defense({"mode": "belt_aa", "count": 3, "execute": true})` 保护电厂与工厂区，并用 `plan_air_defense({"action": "audit", ...})` 复查连续防空覆盖。
 
 ## Phase 4：海防与波间轻维护（Wave 19–终局）
