@@ -14,6 +14,7 @@ import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
+import mindustry.world.blocks.logic.LogicBlock.LogicBuild;
 import mindustry.world.blocks.logic.SwitchBlock.SwitchBuild;
 import mindustry.world.blocks.power.PowerNode;
 import mindustry.world.blocks.power.PowerNode.PowerNodeBuild;
@@ -31,7 +32,7 @@ public final class BlockConfigTools {
 
     private static final Set<String> FIELDS = Set.of(
         "action", "x", "y", "item", "liquid", "unit", "command",
-        "target_x", "target_y", "enabled", "dry_run"
+        "target_x", "target_y", "enabled", "logic_template", "dry_run"
     );
 
     public static String configure(JsonValue args) {
@@ -63,6 +64,7 @@ public final class BlockConfigTools {
                 case "power_unlink" -> powerLink(b, args, false, dryRun);
                 case "bridge_link" -> bridgeLink(b, args, dryRun);
                 case "set_switch" -> setSwitch(b, args, dryRun);
+                case "set_logic_template" -> setLogicTemplate(b, args, dryRun);
                 case "clear" -> clear(b, dryRun);
                 default -> error(action, "unsupported action: " + action);
             };
@@ -113,6 +115,9 @@ public final class BlockConfigTools {
             else out.put("bridge_to", Jval.newArray().add(Point2.x(ibb.link)).add(Point2.y(ibb.link)));
         } else if (b instanceof SwitchBuild) {
             out.put("switch_enabled", b.enabled);
+        } else if (b instanceof LogicBuild lb) {
+            out.put("logic_instructions", lb.executor.instructions.length)
+                .put("ipt", lb.ipt);
         }
         return out;
     }
@@ -261,6 +266,22 @@ public final class BlockConfigTools {
         boolean enabled = Args.optBool(args, "enabled", true);
         if (!dryRun) b.configure(enabled);
         return Plans.toJson(base(b, "set_switch", dryRun, !dryRun).put("switch_enabled", enabled));
+    }
+
+    private static String setLogicTemplate(Building b, JsonValue args, boolean dryRun) {
+        if (!(b instanceof LogicBuild) || !LogicTemplateConfig.isAllowedProcessor(b.block)) {
+            return error("set_logic_template", b.block.name + " is not a supported logic processor");
+        }
+        if (!args.has("logic_template")) {
+            return error("set_logic_template", "logic_template object is required");
+        }
+        var compiled = LogicTemplateConfig.compile(args.get("logic_template"), b.block, b.tileX(), b.tileY());
+        if (!dryRun) b.configure(compiled.configBytes());
+        return Plans.toJson(base(b, "set_logic_template", dryRun, !dryRun)
+            .put("template", compiled.template())
+            .put("flag", compiled.flag())
+            .put("instruction_count", compiled.instructionCount())
+            .put("config_logic", compiled.descriptor()));
     }
 
     private static String clear(Building b, boolean dryRun) {

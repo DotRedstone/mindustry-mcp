@@ -14,10 +14,14 @@ import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
+import mindustry.world.blocks.logic.LogicBlock;
+import mindustry.world.blocks.logic.LogicBlock.LogicBuild;
 import mindustry.world.blocks.units.UnitFactory;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 import static mindustry.Vars.*;
 
@@ -119,6 +123,11 @@ final class ConstructionPlan {
         if (goal.config instanceof Item item && tile.build.config() != item) return "config_item mismatch";
         if (goal.config instanceof Integer idx && goal.block instanceof UnitFactory
             && !Integer.valueOf(idx).equals(tile.build.config())) return "config_unit mismatch";
+        if (goal.config instanceof byte[] expected && goal.block instanceof LogicBlock) {
+            if (!(tile.build instanceof LogicBuild lb) || !Arrays.equals(expected, lb.config())) {
+                return "config_logic mismatch";
+            }
+        }
         if (receiver != null) {
             if (!(tile.build instanceof ItemBridgeBuild bridge) || bridge.link != receiver.pos()) return "bridge_to mismatch";
             if (!receiverReady() || !((ItemBridge)goal.block).linkValid(tile, receiver)) return "invalid bridge_to receiver";
@@ -145,7 +154,7 @@ final class ConstructionPlan {
         if (unfinished != null && !unfinished.unchanged()) return "construction site changed";
         if (tile.build instanceof ConstructBuild c) {
             if (!aligned() || c.current != goal.block || !c.wasConstructing || c.activeDeconstruct
-                || c.lastConfig != null && !c.lastConfig.equals(goal.config)) {
+                || c.lastConfig != null && !configEquals(c.lastConfig, goal.config)) {
                 return "conflicting construction";
             }
             return null;
@@ -179,6 +188,8 @@ final class ConstructionPlan {
                 actualUnit = uf.plans.get(aIdx).unit.name;
             }
             Plans.putNullable(out, "actual_config_unit", actualUnit);
+        } else if (goal.config instanceof byte[] expected && goal.block instanceof LogicBlock) {
+            out.put("config_logic_bytes", expected.length);
         } else if (receiver != null) {
             int link = placed() && tile.build instanceof ItemBridgeBuild bridge ? bridge.link : -1;
             out.put("bridge_to", Jval.newArray().add(receiver.x).add(receiver.y));
@@ -187,5 +198,10 @@ final class ConstructionPlan {
         }
         out.put("queued", inQueue).put("stuck", inQueue && queued.stuck).put("retries", retries);
         return Plans.putNullable(out, "conflict", conflict());
+    }
+
+    private static boolean configEquals(Object a, Object b) {
+        if (a instanceof byte[] ba && b instanceof byte[] bb) return Arrays.equals(ba, bb);
+        return Objects.equals(a, b);
     }
 }

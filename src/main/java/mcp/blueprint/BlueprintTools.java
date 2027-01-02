@@ -5,15 +5,19 @@ import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;
 import mcp.construction.BuildTools;
 import mcp.construction.ConstructionTask;
+import mcp.construction.LogicTemplateConfig;
 import mcp.core.Args;
 import mcp.core.GameGuards;
 import mcp.core.Plans;
+import mindustry.content.Blocks;
 import mindustry.content.Liquids;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.Schematic;
 import mindustry.type.Item;
+import mindustry.world.Block;
 import mindustry.world.Build;
 import mindustry.world.Tile;
+import mindustry.world.blocks.logic.LogicBlock;
 import mindustry.world.blocks.production.Pump;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
@@ -27,9 +31,12 @@ public final class BlueprintTools {
 
     private static final Set<String> FIELDS = Set.of(
         "action", "id", "schematic", "category", "product", "no_titanium",
-        "x", "y", "rotation", "radius", "allow_merge", "dry_run"
+        "x", "y", "rotation", "radius", "allow_merge", "dry_run",
+        "template", "processor", "unit", "item", "target_x", "target_y",
+        "retreat_pct", "resume_pct", "repair_x", "repair_y", "flag"
     );
     private static final Set<String> CATEGORIES = Set.of("production", "power", "unit", "defense");
+    private static final Set<String> LOGIC_WRAPPER_FIELDS = Set.of("action", "processor", "x", "y", "dry_run");
     private static final String INSUFFICIENT = "insufficient core resources";
 
     public static String handle(JsonValue args) {
@@ -43,7 +50,8 @@ public final class BlueprintTools {
                 case "list" -> list(args);
                 case "preview" -> preview(args);
                 case "find_site" -> findSite(args);
-                default -> error(action, "action must be list, preview or find_site");
+                case "logic_template" -> logicTemplate(args);
+                default -> error(action, "action must be list, preview, find_site or logic_template");
             };
         } catch (IllegalArgumentException e) {
             String action = args != null && args.isObject() && args.has("action") && args.get("action").isString()
@@ -103,7 +111,58 @@ public final class BlueprintTools {
             .put("action", "list")
             .put("in_game", inGame)
             .put("count", entries.size())
-            .put("blueprints", arr));
+            .put("blueprints", arr)
+            .put("logic_templates", LogicTemplateConfig.catalogJval()));
+    }
+
+    private static String logicTemplate(JsonValue args) {
+        if (!GameGuards.inGame()) return error("logic_template", "not in game");
+        Args.requireObject(args);
+        int x = Args.reqInt(args, "x");
+        int y = Args.reqInt(args, "y");
+        if (world.tile(x, y) == null) return error("logic_template", "coordinates out of bounds");
+        String procName = Args.optString(args, "processor", "micro-processor").trim().toLowerCase(Locale.ROOT);
+        Block procBlock = switch (procName) {
+            case "micro-processor" -> Blocks.microProcessor;
+            case "logic-processor" -> Blocks.logicProcessor;
+            default -> throw new IllegalArgumentException("processor must be micro-processor or logic-processor");
+        };
+        if (state.rules.isBanned(procBlock)) return error("logic_template", "banned block: " + procBlock.name);
+
+        var compiled = LogicTemplateConfig.compile(args, procBlock, x, y, LOGIC_WRAPPER_FIELDS);
+        BuildPlan bp = new BuildPlan(x, y, 0, procBlock, compiled.configBytes());
+        BuildTools.BatchResult preview = BuildTools.previewPlans(List.of(bp), false);
+        List<String> errors = new ArrayList<>(preview.errors());
+        boolean batchReady = false;
+        if (preview.ok()) {
+            if (GameGuards.activeBuilder()) {
+                Jval taskCheck = ConstructionTask.validatePlans(List.of(bp), false);
+                if (taskCheck.getBool("ok", false)) batchReady = true;
+                else errors.add(taskCheck.getString("error", "construction validation failed"));
+            }
+        }
+        Jval planObj = Jval.newObject()
+            .put("x", x)
+            .put("y", y)
+            .put("block", procBlock.name)
+            .put("rotation", 0)
+            .put("config_logic", compiled.descriptor());
+        Jval out = Jval.newObject()
+            .put("ok", errors.isEmpty())
+            .put("action", "logic_template")
+            .put("dry_run", true)
+            .put("queued", 0)
+            .put("template", compiled.template())
+            .put("processor", procBlock.name)
+            .put("flag", compiled.flag())
+            .put("instruction_count", compiled.instructionCount())
+            .put("ipt", ((LogicBlock) procBlock).instructionsPerTick)
+            .put("batch_ready", batchReady)
+            .put("total_cost", toJvalMap(preview.totalCost()))
+            .put("missing_cost", toJvalMap(preview.missingCost()))
+            .put("errors", toJvalList(errors))
+            .put("plans", Jval.newArray().add(planObj));
+        return Plans.toJson(out);
     }
 
     private static String preview(JsonValue args) {

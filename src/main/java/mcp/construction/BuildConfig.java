@@ -76,8 +76,9 @@ public final class BuildConfig {
         JsonValue target = args.get("bridge_to");
         JsonValue item = args.get("config_item");
         JsonValue unit = args.get("config_unit");
-        int count = (target != null ? 1 : 0) + (item != null ? 1 : 0) + (unit != null ? 1 : 0);
-        if (count > 1) return "bridge_to, config_item and config_unit are mutually exclusive";
+        JsonValue logic = args.get("config_logic");
+        int count = (target != null ? 1 : 0) + (item != null ? 1 : 0) + (unit != null ? 1 : 0) + (logic != null ? 1 : 0);
+        if (count > 1) return "bridge_to, config_item, config_unit and config_logic are mutually exclusive";
         if (item != null) {
             if (!plan.block.configurations.containsKey(Item.class)) return plan.block.name + " does not support config_item";
             if (!item.isString() || item.asString().isBlank()) return "config_item must be a non-empty item name";
@@ -89,6 +90,14 @@ public final class BuildConfig {
             if (!(plan.block instanceof UnitFactory)) return plan.block.name + " does not support config_unit";
             if (!unit.isString() || unit.asString().isBlank()) return "config_unit must be a non-empty unit name";
             return applyUnit(plan, unit.asString());
+        }
+        if (logic != null) {
+            try {
+                plan.config = LogicTemplateConfig.compile(logic, plan.block, plan.x, plan.y).configBytes();
+                return null;
+            } catch (IllegalArgumentException e) {
+                return e.getMessage();
+            }
         }
         if (target != null) {
             if (!(plan.block instanceof ItemBridge)) return plan.block.name + " does not support bridge_to";
