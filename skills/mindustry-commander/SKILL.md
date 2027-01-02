@@ -18,7 +18,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 1. 先用 `get_status`、`get_enemies`、`inspect_task` 核对角色、地图、队伍、波次、核心、库存、机体和在建任务。保留已有生产、手工命令和他人的回收任务。来敌已突破或防线即将失效时先救急，恢复安全后回到清场步骤。
 2. **首个安全窗口先清核心周围，再下普通建设、采矿或驻守命令。** 后续进入新矿区、厂区、主干线和前沿阵地时，先清本次用地。用 `inspect_region` 确认范围，向 `salvage_ruins` 传 `action: "preview"`、明确的格坐标 `x,y`、`radius`、`limit`。开局用 `core.tile_x,tile_y` 为中心、半径 32、上限 64。默认中心跟随机体，长线路分段取点。已接手的活动批次先查状态，不重复启动。
 3. 只清授权区内可见、空载、有返还的白名单中立遗迹。核对 `selected`，有需要保留的掩体或设施就缩小范围重查。非空且安全时原参数改为 `action: "start"`，核对启动时重新选出的目标。禁止用 `queue_deconstruct` 绕过筛选。工具缺失、预览失败和空列表分别处理，无法清理时说明原因，保留障碍物。
-4. 用 `salvage_ruins` 的 `{"action":"status"}` 跟踪 `salvage.state` 和 `remaining`。运行中可侦察和预排，避免新建造、移动和驻守抢占机体。`paused` 时检查 `autonomy.mode`，仅解除自己安排且已不需要的驻守或巡逻，等战斗、补弹或手工任务结束后确认恢复。失效或重生后重新核对现场和授权。
+4. 用 `salvage_ruins` 的 `{"action":"status"}` 跟踪 `salvage.state` 和 `remaining`。运行中可侦察和预排，避免新建造、移动和驻守抢占机体。`paused` 时检查 `autonomy.mode`，仅解除自己安排且已不需要的驻守（`set_guard`）、巡逻（`set_patrol`）或全局暂停（`control_autonomy`），等战斗、低血撤退（`set_auto_retreat`）、补弹或手工任务结束后确认恢复。失效或重生后重新核对现场和授权。
 5. `completed` 只表示一批结束。记下 `removed`、`skipped` 和 `skip_reasons`，在同一中心复扫，有进展且仍有合格目标就继续分批。空选区直接开工。无进展、反复跳过或仓满时记录遗留位置和原因，绕开受阻地块，条件改变后再查。清场后重读地形和核心库存，重新规划并校验。区分实际腾空的格子与预计返还，不能把 `estimated_items` 当作实收。
 
 ## 每次决策都推进整局
@@ -54,7 +54,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 
 - 按地图逐种用 `find_ores` 查铜、铅、煤、沙、钛、钍和废料。默认只给最近五片，结果达到 `limit` 时增加上限或换区域中心查漏并去重。中心可能落在矿外，结合 `inspect_region` 分片确认。该查询只计空矿，已有钻区另用 `audit_production` 查 `ore_patches` 与 `underdeveloped`，沙地单独观察。
 - 每片可利用矿区都安排去向。铜铅等建材、钛钍优先回核心，煤按前线、发电、石墨和硅需求分配，沙按硅和钢化玻璃需求分配。加工原料直送独立厂区，成品集中回核心，其他原料有可用库容时分线回收。远端仓库必须有后续出货路径。为防线和下一阶段留建材。满仓、无合适钻头、火力未覆盖或暂时无法接通的矿区记下解锁条件，继续开发其他矿区，有条件后回访。
-- 整片直采用 `plan_production` 指定矿种和矿区中心，**省略 `target_per_sec`**。此模式只送核心或己方仓储。优先双排满钻，边缘少量补位。看 `full_drills`、`coverage_pct`、`lanes` 和 `stop_reason`。达到上限或只覆盖一角时，重扫剩余可采区域，换中心、出口或分区再铺。起步缺料可短时机采，随后转为钻头和固定运线。
+- 整片直采用 `plan_production` 指定矿种和矿区中心，**省略 `target_per_sec`**。此模式只送核心或己方仓储。优先双排满钻，边缘少量补位。仅需钻位时用 `pack_drills`。看 `full_drills`、`coverage_pct`、`lanes` 和 `stop_reason`。达到上限或只覆盖一角时，重扫剩余可采区域，换中心、出口或分区再铺。起步缺料可短时机采（`set_auto_mine`），随后转为钻头和固定运线。
 - 先留出直线回库通道和厂区，减少拐弯。同物品、同去向且有余量才合流，跨线优先直交或架桥。`route_conveyor` 先传 `dry_run:true`，保留旧带时关闭交叉替换并视情况开启 `allow_bridges`。用 `analyze_logistics` 和 `trace_item_flow` 查混料、回流及末端方向。
 - 用 `get_recipes`、`analyze_capacity` 反推缺口。常规加工区（硅、石墨、钢化玻璃、冷冻液、塑料、硫化物、爆炸物、油煤离心、废料转沙）和浅水蒸汽发电优先查 `blueprint`（`action: "list"`，无钛图传 `no_titanium: true`），再用 `action: "find_site"` 或 `preview` 选址并交给 `validate_plan`/`execute_plan` 施工，最后按返回 `ports` 接线、接电并复核收料。需要紧贴矿区联排时给 `plan_production` 指定加工品和目标产量，需要自定义并联排时用 `plan_factory_array` 逐排接全原料口、成品回程和外部电源。检查本地电网，多个电网合计有余电也可能局部断电。原料不足先补上游，成品积压先扩出口。
 
@@ -64,7 +64,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 
 - 硅与铅稳定后优先用 `blueprint`（`category: "unit"`）建造 `unit_mono_1` 或 `unit_poly_1`（零钛）。单位出厂后用 `list_units` 核查状态，用 `command_units` 将 `mono` 设为 `mine`、`poly` 设为 `repair` 或 `rebuild`，为兵厂设置 `set_rally`，并用 `move`/`attack` 编队支援前线。默认不抢 `LogicAI` 接管的单位。需要全自动空运补弹或残血回修时，使用 `blueprint(action="logic_template")`（`air_supply` / `retreat_repair`）或 `configure_block(action="set_logic_template")`，禁止自由编写 `mlog`。进攻图先调 `get_enemies({"attack_recon":true})` 定位敌核缺口与暴露发电厂，再组织编队绕后拆核。
 
-仅在授权范围内执行。核对预览、成本、缺料和外部依赖，取 `plans` 和适用的 `allow_merge` 交给 `validate_plan`。通过后用 `execute_plan` 明确传 `dry_run:false`，保留原单。一次只跑一单。`inspect_task` 按 `task_id` 查 `state`。施工被回援暂停时保留任务，受阻时查失败格和现场，避免重复整单。重生后复查旧单和队列。若 `invalidated` 且 `resumable: true`，确认同局同队新机体就绪后用 `resume_task` 仅传原 `task_id`。校验失败先排障，不重复提交。原始 `batch_build` 不支持续建。队列归零时对照原单逐段查现场，确认缺口再补。优先复查发电进料、断带两端和末端炮位，记录被跳过的抢修项。
+仅在授权范围内执行。核对预览、成本、缺料和外部依赖，取 `plans` 和适用的 `allow_merge` 交给 `validate_plan`。通过后用 `execute_plan` 明确传 `dry_run:false`，保留原单。一次只跑一单。`inspect_task` 按 `task_id` 查 `state`。施工被回援暂停时保留任务，受阻时查失败格和现场，避免重复整单。重生后复查旧单和队列。若 `invalidated` 且 `resumable: true`，确认同局同队新机体就绪后用 `resume_task` 仅传原 `task_id`，放弃旧单时用 `cancel_task`。校验失败先排障，不重复提交。原始 `batch_build` 不支持续建。队列归零时对照原单逐段查现场，确认缺口再补。优先复查发电进料、断带两端和末端炮位，记录被跳过的抢修项。
 
 完工后让带线填充，检查末台和核心入口。用 `sample_production` 观察缺料、欠电和积压，结合货物流向、接收端库存和同期消耗判断实收。分清预览、入队、完工和稳定交货。汇报新增防区、投产矿区、实际回库、仍受阻的项目和下一步。
 

@@ -145,7 +145,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 - `dry_run: true` 只预览，返回的 `plans` 按起点至终点排列。默认允许在一至两条直线上放交叉器，`allow_junctions: false` 禁止替换旧带。无法避开侧向来料时可能无解。
 - `route_conveyor` 可用 `allow_bridges: true` 启用[自动架桥](docs/bridge-routing.md)，限一对新桥。要保留所有旧带，同时关闭 `allow_junctions`。
 - `get_status` 额外返回精简 `construction_task`（在建任务状态、进度与阻塞原因）和 `power_alert`（欠电网数、失电负载与关键受影响数），减少重复查询。
-- 单格与批量计划每项可选 `bridge_to`、`config_item` 或 `config_unit` 之一。无效配置会被拒绝，接收端须存在或有有效计划。已建成的友方建筑可用 `configure_block` 手动配置物品/液体筛选、兵厂产线、电杆连线与开关。参见[施工配置校验](docs/build-config.md)。
+- 单格与批量计划每项可选 `bridge_to`、`config_item`、`config_unit` 或 `config_logic` 之一。无效配置会被拒绝，接收端须存在或有有效计划。已建成的友方建筑可用 `configure_block` 手动配置物品/液体筛选、兵厂产线、电杆连线、受控逻辑模板（`set_logic_template`）与开关。参见[施工配置校验](docs/build-config.md)。
 - `queue_build` 和 `batch_build` 接受 `rotation` 或 `rot`，0、1、2、3 分别表示东、北、西、南。两字段同时出现时必须一致。多条带向同一条带输入默认拒绝，有意合流时在工具参数顶层传 `allow_merge: true`。对顶和当前单位队列占地冲突始终拒绝。批量建造在核心库存不足时返回 `missing_cost`，整批不入队。
 - 校验使用调用时的地图与当前单位队列。铺带检查相邻输入、钻头分料和工厂回灌，不能锁定其他玩家的计划。`batch_build` 只向当前机体追加，核对 `unit_id`、`queue_before`、`queue_after` 和 `queued`。换机后该批次不能用 `resume_task` 恢复，要比对现场再补缺口。
 
@@ -189,7 +189,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 | `get_enemies` | 按距离返回客户端可见的敌人格坐标、世界坐标、阵营、血量与目标类型。`domain` 区分舰艇、空军和地面单位，并给出武器射程和可攻击目标。`visible_naval` 与 `visible_units` 均为区域过滤前计数。可选中心格 `x,y`、半径 `radius`、`limit`（1–100）、`include_buildings`。`spawn_tiles` 为刷怪标记，服务端 `wave_enemies` 和本机 `visible_units` 的统计范围不同。`next_wave` 按同步规则估计下一波，不受区域过滤限制。进攻图传 `attack_recon: true` 可额外分析敌核心八方位火力缺口、关键发电节点与敌方兵厂。 |
 | `set_guard` / `set_patrol` | [驻守与巡逻](docs/guard-patrol.md)共用一条路线。指定守点或 2–16 个巡逻点，切换时替换上一条路线。单独配置索敌和开火。 |
 | `set_auto_target` | [索敌与追击](docs/combat-tactics.md)默认只瞄准。`fire` 和 `chase` 分别授权开火和飞行追击，`standoff` 调整期望射距。 |
-| `set_auto_retreat` | [低血撤退](docs/retreat.md)默认在血量降至 30% 时撤离，达到 80% 后恢复。没有合适维修设施时在核心附近等待，核心本身不提供治疗。 |
+| `set_auto_retreat` | [低血撤退](docs/retreat.md)默认在血量降至 30% 时撤离，达到 80% 后恢复。没有可用维修设施时先回核心附近避险，核心本身不提供治疗，脱离威胁且无新伤害或新修理点后自动释锁恢复施工。 |
 | `set_auto_mine` | [自动采矿](docs/mining.md)可指定矿种 `item` 或核心库存目标 `targets`，省略时优先补充默认可采矿种中库存较低的物品。 |
 | `supply_items` | [定点运输](docs/supply.md)从己方核心向指定工厂或炮台运送限定数量的物品，支持保留核心库存。 |
 | `rearm_turrets` | [区域循环补弹](docs/rearm.md)优先空炮。指定 `x,y` 和 `item` 或 `items`，先预览再用 `action: "start"` 启动。 |
