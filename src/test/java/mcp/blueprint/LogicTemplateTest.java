@@ -35,6 +35,7 @@ public final class LogicTemplateTest {
             testEndToEndValidationAndConfigure();
             testAirSupplySimulation();
             testRetreatRepairSimulation();
+            testRetreatRepairUnpoweredOrDestroyed();
         } finally {
             ConstructionTask.reset();
             Groups.unit.clear();
@@ -92,6 +93,8 @@ public final class LogicTemplateTest {
             .getBool("ok", false), "world-processor must be rejected");
         check(!bp("{\"action\":\"logic_template\",\"template\":\"air_supply\",\"x\":10,\"y\":10,\"unit\":\"dagger\",\"item\":\"graphite\",\"target_x\":20,\"target_y\":20}")
             .getBool("ok", false), "ground unit for air_supply must fail");
+        check(!bp("{\"action\":\"logic_template\",\"template\":\"air_supply\",\"x\":10,\"y\":10,\"unit\":\"horizon\",\"item\":\"graphite\",\"target_x\":20,\"target_y\":20}")
+            .getBool("ok", false), "zero-cargo horizon for air_supply must fail");
         check(!bp("{\"action\":\"logic_template\",\"template\":\"retreat_repair\",\"x\":10,\"y\":10,\"unit\":\"flare\",\"retreat_pct\":60,\"resume_pct\":50}")
             .getBool("ok", false), "resume_pct <= retreat_pct must fail");
         check(!bp("{\"action\":\"logic_template\",\"template\":\"air_supply\",\"x\":10,\"y\":10,\"item\":\"graphite\",\"target_x\":20,\"target_y\":20,\"retreat_pct\":40}")
@@ -210,6 +213,41 @@ public final class LogicTemplateTest {
             "repaired flare not released: flag=" + hurt.flag + " ctrl=" + hurt.controller());
         check(Math.round(mateHurt.flag) == 8888 && mateHurt.tileX() == 32,
             "teammate damaged flare stolen: flag=" + mateHurt.flag);
+    }
+
+    private static void testRetreatRepairUnpoweredOrDestroyed() {
+        // 指定修理点未通电时，残血单位抵达核验后必须释锁退避，避免永久卡死。
+        setupMap();
+        world.tile(10, 10).setBlock(Blocks.repairPoint, player.team(), 0);
+        world.tile(8, 8).setBlock(Blocks.microProcessor, player.team(), 0);
+        Jval cfg = Jval.read(BlockConfigTools.configure(JSON.parse(
+            "{\"action\":\"set_logic_template\",\"x\":8,\"y\":8,\"logic_template\":{\"template\":\"retreat_repair\",\"unit\":\"flare\",\"retreat_pct\":40,\"resume_pct\":90,\"repair_x\":10,\"repair_y\":10,\"flag\":23056}}")));
+        check(cfg.getBool("ok", false), "retreat_repair manual site config failed: " + cfg);
+
+        Unit hurt = UnitTypes.flare.create(player.team());
+        hurt.set(20 * tilesize, 20 * tilesize);
+        hurt.health = hurt.maxHealth * 0.25f;
+        hurt.add();
+
+        step(600);
+        check(Math.round(hurt.flag) == 0 && hurt.controller() instanceof CommandAI,
+            "flare locked at unpowered repair-point: flag=" + hurt.flag + " ctrl=" + hurt.controller());
+
+        // 拆除手动指定的修理点后，冷却结束再次核验也应迅速释放。
+        setupMap();
+        world.tile(8, 8).setBlock(Blocks.microProcessor, player.team(), 0);
+        cfg = Jval.read(BlockConfigTools.configure(JSON.parse(
+            "{\"action\":\"set_logic_template\",\"x\":8,\"y\":8,\"logic_template\":{\"template\":\"retreat_repair\",\"unit\":\"flare\",\"retreat_pct\":40,\"resume_pct\":90,\"repair_x\":10,\"repair_y\":10,\"flag\":23057}}")));
+        check(cfg.getBool("ok", false), "retreat_repair destroyed site config failed: " + cfg);
+
+        Unit hurt2 = UnitTypes.flare.create(player.team());
+        hurt2.set(16 * tilesize, 16 * tilesize);
+        hurt2.health = hurt2.maxHealth * 0.25f;
+        hurt2.add();
+
+        step(600);
+        check(Math.round(hurt2.flag) == 0 && hurt2.controller() instanceof CommandAI,
+            "flare locked at destroyed repair-point: flag=" + hurt2.flag + " ctrl=" + hurt2.controller());
     }
 
     private static void check(boolean ok, String message) {

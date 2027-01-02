@@ -19,7 +19,7 @@ import static mindustry.Vars.*;
 public final class LogicTemplateConfig {
     private LogicTemplateConfig() {}
 
-    public static final Set<String> SUPPLY_UNITS = Set.of("flare", "horizon", "zenith", "poly", "mega", "mono");
+    public static final Set<String> SUPPLY_UNITS = Set.of("flare", "zenith", "poly", "mega", "mono");
     private static final Set<String> AIR_SUPPLY_FIELDS = Set.of("template", "unit", "item", "target_x", "target_y", "flag");
     private static final Set<String> RETREAT_REPAIR_FIELDS = Set.of(
         "template", "unit", "retreat_pct", "resume_pct", "repair_x", "repair_y", "flag"
@@ -239,12 +239,32 @@ public final class LogicTemplateConfig {
             healing:
             jump release greaterThanEq pct highPct
             %s
-            jump release equal rfound 0
+            jump releaseCool equal rfound 0
             ucontrol approach rx ry 4 0 0
+            ucontrol within rx ry 6 nearRep 0
+            jump loop equal nearRep 0
+            ucontrol getBlock rx ry btype rbldg 0
+            jump releaseCool equal rbldg null
+            sensor rteam rbldg @team
+            sensor myTeam @this @team
+            jump releaseCool notEqual rteam myTeam
+            sensor ren rbldg @enabled
+            jump releaseCool equal ren 0
+            sensor pIn rbldg @powerNetIn
+            sensor pSt rbldg @powerNetStored
+            sensor eff rbldg @efficiency
+            op add pSum pIn pSt
+            op add pSum pSum eff
+            jump releaseCool lessThanEq pSum 0
             jump loop always 0 0
             release:
             ucontrol flag 0 0 0 0 0
             ucontrol unbind 0 0 0 0 0
+            jump loop always 0 0
+            releaseCool:
+            ucontrol flag 0 0 0 0 0
+            ucontrol unbind 0 0 0 0 0
+            wait 20
             jump loop always 0 0
             """.formatted(retreatPct, resumePct, flag, unitType.name, locateBlock, locateBlock);
 
