@@ -14,7 +14,7 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 import static mindustry.Vars.*;
 
 /** 玩家单位通过原版 mineTile 快照采矿，卸货只发送玩家请求，库存以服务器同步结果为准。 */

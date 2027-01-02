@@ -1,6 +1,7 @@
 package mcp.mining;
 
-import mcp.construction.BuildSafety;
+import mcp.core.DrillOre;
+import mcp.core.Plans;
 
 import mindustry.content.Blocks;
 import mindustry.content.Items;
@@ -12,14 +13,14 @@ import mindustry.world.blocks.production.Drill.DrillBuild;
 
 import java.util.*;
 
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 import static mindustry.Vars.*;
 
 /** 从己方钻头下的主矿格出发，按四邻域统计已开发矿脉。沙地不适用矿脉覆盖率。 */
 public final class OreAudit {
     private static final int MAX_TILES = 4096, MAX_PATCHES = 32;
     private final Set<Tile> seen = new HashSet<>();
-    private final Set<Tile> reserved = BuildSafety.reservations(player.unit()).keySet();
+    private final Set<Tile> reserved = Plans.reservations(player.unit()).keySet();
     private final List<String> notices = new ArrayList<>();
     private final StringJoiner patches = new StringJoiner(",", "[", "]");
     private int probes = 4096, count;

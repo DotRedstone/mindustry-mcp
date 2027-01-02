@@ -2,11 +2,11 @@ package mcp.power;
 
 import arc.math.geom.Point2;
 import arc.struct.Seq;
-import arc.util.serialization.JsonReader;
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;
-import mcp.construction.BuildConfig;
-import mcp.construction.BuildSafety;
+import mcp.core.Args;
+import mcp.core.GameGuards;
+import mcp.core.Plans;
 import mcp.construction.BuildTools;
 import mindustry.game.Team;
 import mindustry.gen.Building;
@@ -30,12 +30,12 @@ public final class PowerLink {
         var result = newObject().put("ok", false).put("dry_run", true).put("queued", 0)
             .put("batch_ready", false).put("plans", newArray()).put("steps", newArray());
         try {
-            if (!state.isGame() || player == null || player.team() == Team.derelict)
+            if (!GameGuards.activeTeam())
                 throw new IllegalArgumentException("requires an active team");
             if (args == null || !args.isObject()) throw new IllegalArgumentException("expected arguments");
             var missing = new HashSet<>(COORDS);
             for (var arg : args) {
-                if (!missing.remove(arg.name) || !BuildConfig.integer(arg))
+                if (!missing.remove(arg.name) || !Args.isInt(arg))
                     throw new IllegalArgumentException("unexpected, duplicate or non-integer argument " + arg.name);
             }
             if (!missing.isEmpty()) throw new IllegalArgumentException("requires from_x, from_y, x and y");
@@ -51,7 +51,7 @@ public final class PowerLink {
     }
 
     static boolean visible(Tile t) {
-        return !state.rules.fog || fogControl != null && fogControl.isVisibleTile(player.team(), t.x, t.y);
+        return GameGuards.visible(t);
     }
 
     private static Building endpoint(JsonValue args, String prefix) {
@@ -109,16 +109,16 @@ public final class PowerLink {
             return;
         }
         result.put("diagnosis", right.size() == 1 ? "isolated_target" : "disconnected");
-        var reserved = BuildSafety.reservations(player.unit());
+        var reserved = Plans.reservations(player.unit());
         if (audit.inconsistent || audit.limited || left.stream().anyMatch(b -> reserved.containsKey(b.tile))
             || right.stream().anyMatch(b -> reserved.containsKey(b.tile))) {
             result.put("repair", audit.inconsistent || audit.limited ? "verify_network" : "reserved_network");
             return;
         }
-        new RelayRoute(reserved, result).plan(left, right, source, target);
-        if (!result.get("plans").asArray().isEmpty()) {
-            var batch = new JsonReader().parse(newObject().put("plans", result.get("plans")).toString(Jformat.plain));
-            var check = Jval.read(BuildTools.previewLayout(batch));
+        var relay = new RelayRoute(reserved, result);
+        relay.plan(left, right, source, target);
+        if (!relay.plans().isEmpty()) {
+            var check = BuildTools.previewPlans(relay.plans(), false).toJval();
             result.put("validation", check).put("batch_ready", check.getBool("ok", false)
                 && !player.dead() && player.unit().canBuild() && (state.rules.infiniteResources || player.bestCore() != null));
         }

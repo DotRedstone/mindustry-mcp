@@ -1,7 +1,7 @@
 package mcp.production;
 
-import mcp.construction.BuildConfig;
-import mcp.mining.DrillOre;
+import mcp.core.Args;
+import mcp.core.DrillOre;
 
 import arc.util.serialization.JsonValue;
 import mindustry.content.Blocks;
@@ -12,7 +12,7 @@ import mindustry.world.blocks.production.Drill;
 
 import java.util.*;
 
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 import static mindustry.Vars.*;
 
 /** 整片直采。只向本次新建、矿种已知且仍有余量的出料带合流。 */
@@ -32,7 +32,7 @@ final class OreField {
         this.radius = radius;
         this.layout = layout;
         this.product = product;
-        if (args.has("max_drills") && !BuildConfig.integer(args.get("max_drills"))) {
+        if (args.has("max_drills") && !Args.isInt(args.get("max_drills"))) {
             throw new PlannerLayout.NoPlan("expected integer max_drills");
         }
         limit = args.getInt("max_drills", 24);

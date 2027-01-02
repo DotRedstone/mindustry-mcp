@@ -1,22 +1,23 @@
 package mcp.production;
 
 import arc.math.geom.Geometry;
-import arc.util.serialization.JsonReader;
 import arc.util.serialization.JsonValue;
-import arc.util.serialization.JsonWriter;
-import mcp.construction.BuildSafety;
+import arc.util.serialization.Jval;
 import mcp.construction.BuildTools;
+import mcp.core.Args;
+import mcp.core.Plans;
 import mindustry.content.Blocks;
+import mindustry.entities.units.BuildPlan;
 import mindustry.world.Block;
 import mindustry.world.Build;
 import mindustry.world.Tile;
 import mindustry.world.blocks.distribution.Conveyor;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-import static arc.util.serialization.JsonValue.ValueType.*;
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 import static mindustry.Vars.*;
 
 /** 仅生成加工区。各排独立接料、收料，所有端口沿同一方向延伸。 */
@@ -28,7 +29,8 @@ public final class FactoryArray {
     private final Block factory;
     private final Conveyor belt;
     private final List<String> inputs;
-    private final JsonValue plans = new JsonValue(array), groups = new JsonValue(array);
+    private final List<BuildPlan> goalPlans = new ArrayList<>();
+    private final Jval plans = Jval.newArray(), groups = Jval.newArray();
 
     public static String plan(JsonValue args) {
         try {
@@ -44,16 +46,15 @@ public final class FactoryArray {
     }
 
     private static int integer(JsonValue args, String key) {
-        var v = args.get(key);
-        if (v == null || !v.isNumber() || v.asDouble() != v.asInt()) throw new IllegalArgumentException("invalid " + key);
-        return v.asInt();
+        try {
+            return Args.reqInt(args, key);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("invalid " + key);
+        }
     }
 
     private FactoryArray(JsonValue args) {
-        if (args == null || !args.isObject()) throw new IllegalArgumentException("expected arguments object");
-        for (var field : args) {
-            if (!FIELDS.contains(field.name) || args.get(field.name) != field) throw new IllegalArgumentException("unexpected or duplicate field");
-        }
+        Args.checkFields(args, FIELDS);
         if (args.has("dry_run") && !args.get("dry_run").isBoolean()) throw new IllegalArgumentException("expected boolean dry_run");
         x = integer(args, "x");
         y = integer(args, "y");
@@ -91,13 +92,6 @@ public final class FactoryArray {
         return t;
     }
 
-    private static JsonValue position(Tile t) {
-        var value = new JsonValue(object);
-        value.addChild("x", new JsonValue(t.x));
-        value.addChild("y", new JsonValue(t.y));
-        return value;
-    }
-
     private Tile add(Block block, int u, int v, int direction) {
         Tile t = tile(u, v);
         if (block == factory) {
@@ -106,35 +100,30 @@ public final class FactoryArray {
             t = world.tile(Math.min(t.x, opposite.x), Math.min(t.y, opposite.y));
         }
         if (state.rules.isBanned(block)) throw new IllegalArgumentException("banned block " + block.name);
-        var p = position(t);
-        p.addChild("block", new JsonValue(block.name));
-        p.addChild("rotation", new JsonValue(direction));
-        plans.addChild(p);
+        goalPlans.add(new BuildPlan(t.x, t.y, direction, block));
+        plans.add(Plans.xy(t).put("block", block.name).put("rotation", direction));
         return t;
     }
 
-    private JsonValue port(String item, double rate, int u, int v, int step) {
+    private Jval port(String item, double rate, int u, int v, int step) {
         Tile extension = tile(u + step, v);
         if (!Build.validPlace(belt, player.team(), extension.x, extension.y, rotation)) {
             throw new IllegalArgumentException("invalid port extension at " + extension.x + "," + extension.y);
         }
-        var p = position(add(belt, u, v, rotation));
-        p.addChild("item", new JsonValue(item));
-        p.addChild("rotation", new JsonValue(rotation));
-        p.addChild("required_per_sec", new JsonValue(rate));
-        p.addChild("belt_per_sec", new JsonValue(belt.displayedSpeed));
-        p.addChild("extension", position(extension));
-        return p;
+        return Plans.xy(add(belt, u, v, rotation))
+            .put("item", item).put("rotation", rotation)
+            .put("required_per_sec", rate).put("belt_per_sec", belt.displayedSpeed)
+            .put("extension", Plans.xy(extension));
     }
 
     private void row(int base, int machines) {
-        var group = new JsonValue(object);
-        var ports = new JsonValue(array);
-        var factories = new JsonValue(array);
+        var group = Jval.newObject();
+        var ports = Jval.newArray();
+        var factories = Jval.newArray();
         int branch = base + inputs.size();
         for (int i = 0; i < inputs.size(); i++) {
             String item = inputs.get(i);
-            ports.addChild(port(item, machines * recipe.inputsPerSec().get(item), 0, base + i, -1));
+            ports.add(port(item, machines * recipe.inputsPerSec().get(item), 0, base + i, -1));
         }
         for (int i = 0; i < machines; i++) {
             int u = 1 + i * 2;
@@ -147,14 +136,13 @@ public final class FactoryArray {
             }
             if (inputs.size() == 2 || i + 1 < machines) add(Blocks.junction, u + 1, branch - 1, 0);
             add(belt, u, branch, (rotation + 1) % 4);
-            factories.addChild(position(add(factory, u, branch + 1, 0)));
+            factories.add(Plans.xy(add(factory, u, branch + 1, 0)));
             add(belt, u, branch + 3, rotation);
             add(belt, u + 1, branch + 3, rotation);
         }
-        group.addChild("inputs", ports);
-        group.addChild("factories", factories);
-        group.addChild("output", port(product, machines * recipe.outputPerSec(), 2 * machines + 1, branch + 3, 1));
-        groups.addChild(group);
+        group.put("inputs", ports).put("factories", factories)
+            .put("output", port(product, machines * recipe.outputPerSec(), 2 * machines + 1, branch + 3, 1));
+        groups.add(group);
     }
 
     private String solve() {
@@ -166,7 +154,7 @@ public final class FactoryArray {
         int pitch = inputs.size() + 5;
         int width = 2 * Math.min(count, limit) + 2, height = ((count - 1) / limit + 1) * pitch - 1;
         // 连同排间空隙及外围一圈一起检查。端口留一格直带，后续路线由调用方复查。
-        var queued = BuildSafety.reservations(player.unit());
+        var queued = Plans.reservations(player.unit());
         for (int v = -1; v <= height; v++) {
             for (int u = -1; u <= width; u++) {
                 Tile t = tile(u, v);
@@ -177,45 +165,30 @@ public final class FactoryArray {
         }
         for (int i = 0; i < count; i += limit) row(i / limit * pitch, Math.min(count - i, limit));
 
-        var batch = new JsonValue(object);
-        batch.addChild("plans", plans);
-        var result = new JsonReader().parse(BuildTools.previewLayout(batch));
+        var result = BuildTools.previewPlans(goalPlans, false).toJval();
         if (!result.has("missing_cost")) throw new IllegalArgumentException(result.getString("error", "invalid layout"));
-        if (!result.getBoolean("ok") && (result.get("missing_cost").size == 0 || result.get("errors").size != 1)) {
-            throw new IllegalArgumentException(result.get("errors").getString(0));
+        if (!result.getBool("ok", false) && (result.get("missing_cost").asObject().size == 0 || result.get("errors").asArray().size != 1)) {
+            throw new IllegalArgumentException(result.get("errors").asArray().get(0).asString());
         }
-        boolean stocked = state.rules.infiniteResources || player.bestCore() != null && result.get("missing_cost").size == 0;
+        boolean stocked = state.rules.infiniteResources || player.bestCore() != null && result.get("missing_cost").asObject().size == 0;
         boolean ready = stocked && !player.dead() && player.unit() != null && player.unit().canBuild();
-        result.get("ok").set(ready);
-        result.addChild("allow_merge", new JsonValue(false));
-        result.addChild("plans", plans);
-        result.addChild("batch_ready", new JsonValue(ready));
-        result.addChild("executable", new JsonValue(false));
-        result.addChild("requires_external_connections", new JsonValue(true));
-        result.addChild("core_available", new JsonValue(player.bestCore() != null));
-        result.addChild("infinite_resources", new JsonValue(state.rules.infiniteResources));
-        result.addChild("requires_external_power", new JsonValue(recipe.powerPerSec() > 0));
-        result.addChild("power_needed_per_sec", new JsonValue(count * recipe.powerPerSec()));
-        if (!ready) result.addChild("error", new JsonValue(stocked ? "no active builder" : "insufficient core resources"));
-        result.addChild("product", new JsonValue(product));
-        result.addChild("count", new JsonValue(count));
-        result.addChild("rotation", new JsonValue(rotation));
-        result.addChild("belt", new JsonValue(belt.name));
-        result.addChild("max_per_group", new JsonValue(limit));
-        result.addChild("model", new JsonValue("steady_state_upper_bound"));
-        result.addChild("capacity_per_sec", new JsonValue(count * recipe.outputPerSec()));
-        var demand = new JsonValue(object);
-        recipe.inputsPerSec().forEach((item, rate) -> demand.addChild(item, new JsonValue(count * rate)));
-        result.addChild("inputs_per_sec", demand);
+        result.put("ok", ready).put("allow_merge", false).put("plans", plans)
+            .put("batch_ready", ready).put("executable", false).put("requires_external_connections", true)
+            .put("core_available", player.bestCore() != null).put("infinite_resources", state.rules.infiniteResources)
+            .put("requires_external_power", recipe.powerPerSec() > 0)
+            .put("power_needed_per_sec", count * recipe.powerPerSec());
+        if (!ready) result.put("error", stocked ? "no active builder" : "insufficient core resources");
+        result.put("product", product).put("count", count).put("rotation", rotation)
+            .put("belt", belt.name).put("max_per_group", limit)
+            .put("model", "steady_state_upper_bound").put("capacity_per_sec", count * recipe.outputPerSec());
+        var demand = Jval.newObject();
+        recipe.inputsPerSec().forEach((item, rate) -> demand.put(item, count * rate));
+        result.put("inputs_per_sec", demand);
         Tile end = tile(width - 1, height - 1);
-        var bounds = new JsonValue(object);
-        bounds.addChild("min_x", new JsonValue(Math.min(end.x, x)));
-        bounds.addChild("min_y", new JsonValue(Math.min(end.y, y)));
-        bounds.addChild("max_x", new JsonValue(Math.max(end.x, x)));
-        bounds.addChild("max_y", new JsonValue(Math.max(end.y, y)));
-        bounds.addChild("clearance", new JsonValue(1));
-        result.addChild("bounds", bounds);
-        result.addChild("groups", groups);
-        return result.toJson(JsonWriter.OutputType.json);
+        var bounds = Jval.newObject()
+            .put("min_x", Math.min(end.x, x)).put("min_y", Math.min(end.y, y))
+            .put("max_x", Math.max(end.x, x)).put("max_y", Math.max(end.y, y))
+            .put("clearance", 1);
+        return Plans.toJson(result.put("bounds", bounds).put("groups", groups));
     }
 }

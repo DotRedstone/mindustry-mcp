@@ -2,7 +2,9 @@ package mcp.construction;
 
 import arc.math.geom.Point2;
 import arc.util.serialization.JsonValue;
-import arc.util.serialization.JsonWriter;
+import arc.util.serialization.Jval;
+import mcp.core.Args;
+import mcp.core.Plans;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
 import mindustry.gen.Building;
@@ -16,7 +18,6 @@ import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
 import java.util.ArrayList;
 import java.util.List;
 
-import static mcp.JsonText.quote;
 import static mindustry.Vars.*;
 
 /** 目标和实际入队对象分开保存，避免将原版更新或移除计划视为完工。 */
@@ -33,7 +34,6 @@ final class ConstructionPlan {
     }
 
     final int index;
-    final String json;
     final BuildPlan goal;
     final Tile tile;
     final Team team;
@@ -58,7 +58,7 @@ final class ConstructionPlan {
         if (block == null) throw new IllegalArgumentException("unknown block");
         if (input.has("rot")) integer(input.get("rot"));
         if (input.has("rotation")) integer(input.get("rotation"));
-        int rotation = BuildSafety.rotation(input);
+        int rotation = Plans.rotation(input);
         if (rotation < 0) throw new IllegalArgumentException("invalid or conflicting rotation");
         if (input.has("dry_run")) throw new IllegalArgumentException("dry_run belongs at the top level");
         team = player.team();
@@ -66,13 +66,30 @@ final class ConstructionPlan {
         String error = BuildConfig.apply(goal, input);
         if (error != null) throw new IllegalArgumentException(error);
         receiver = goal.config instanceof Point2 offset ? world.tile(x + offset.x, y + offset.y) : null;
-        json = input.toJson(JsonWriter.OutputType.json);
         tile.getLinkedTilesAs(block, t -> footprint.add(new Site(t)));
         verified = built();
     }
 
+    ConstructionPlan(int index, BuildPlan input) {
+        this.index = index;
+        if (input == null || input.block == null) throw new IllegalArgumentException("expected plan object");
+        tile = world.tile(input.x, input.y);
+        if (tile == null) throw new IllegalArgumentException("outside map");
+        if (input.rotation < 0 || input.rotation > 3) throw new IllegalArgumentException("invalid or conflicting rotation");
+        team = player.team();
+        goal = new BuildPlan(input.x, input.y, input.rotation, input.block);
+        goal.config = input.config;
+        receiver = goal.config instanceof Point2 offset ? world.tile(input.x + offset.x, input.y + offset.y) : null;
+        tile.getLinkedTilesAs(goal.block, t -> footprint.add(new Site(t)));
+        verified = built();
+    }
+
+    Jval toPlanJval() {
+        return Plans.toJval(goal);
+    }
+
     static int integer(JsonValue value) {
-        if (!BuildConfig.integer(value)) {
+        if (!Args.isInt(value)) {
             throw new IllegalArgumentException("expected integer");
         }
         return value.asInt();
@@ -138,25 +155,26 @@ final class ConstructionPlan {
     }
 
     String describe(boolean inQueue) {
-        return "{\"index\":" + index + ",\"x\":" + goal.x + ",\"y\":" + goal.y
-            + ",\"block\":" + quote(goal.block.name) + ",\"rotation\":" + goal.rotation
-            + ",\"actual_block\":" + quote(tile.block().name) + ",\"actual_rotation\":" + direction(tile)
-            + ",\"actual_team\":" + quote(tile.team().name) + ",\"built\":" + built()
-            + configurationReport()
-            + ",\"queued\":" + inQueue + ",\"stuck\":" + (inQueue && queued.stuck)
-            + ",\"retries\":" + retries + ",\"conflict\":" + quote(conflict()) + "}";
+        return Plans.toJson(describeJval(inQueue));
     }
 
-    private String configurationReport() {
+    Jval describeJval(boolean inQueue) {
+        Jval out = Jval.newObject()
+            .put("index", index).put("x", goal.x).put("y", goal.y)
+            .put("block", goal.block.name).put("rotation", goal.rotation)
+            .put("actual_block", tile.block().name).put("actual_rotation", direction(tile))
+            .put("actual_team", tile.team().name).put("built", built());
         if (goal.config instanceof Item item) {
             Item actual = placed() && tile.build.config() instanceof Item value ? value : null;
-            return ",\"config_item\":" + quote(item.name) + ",\"actual_config_item\":" + quote(actual == null ? null : actual.name);
-        }
-        if (receiver != null) {
+            out.put("config_item", item.name);
+            Plans.putNullable(out, "actual_config_item", actual == null ? null : actual.name);
+        } else if (receiver != null) {
             int link = placed() && tile.build instanceof ItemBridgeBuild bridge ? bridge.link : -1;
-            return ",\"bridge_to\":[" + receiver.x + "," + receiver.y + "],\"actual_bridge_to\":"
-                + (link == -1 ? "null" : "[" + Point2.x(link) + "," + Point2.y(link) + "]");
+            out.put("bridge_to", Jval.newArray().add(receiver.x).add(receiver.y));
+            if (link == -1) out.put("actual_bridge_to", Jval.NULL);
+            else out.put("actual_bridge_to", Jval.newArray().add(Point2.x(link)).add(Point2.y(link)));
         }
-        return "";
+        out.put("queued", inQueue).put("stuck", inQueue && queued.stuck).put("retries", retries);
+        return Plans.putNullable(out, "conflict", conflict());
     }
 }

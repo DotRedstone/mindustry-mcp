@@ -2,6 +2,7 @@ package mcp.construction;
 
 import arc.util.Time;
 import arc.util.serialization.JsonValue;
+import mcp.core.Args;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
 import mindustry.gen.Building;
@@ -10,7 +11,7 @@ import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 
 import java.util.*;
 
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 import static mindustry.Vars.*;
 
 /** 仅在游戏主线程运行。一次回收限定在启动时选定的中立建筑集合内。 */
@@ -39,7 +40,7 @@ public final class AutoSalvage {
                     if (!field.isString()) return error("expected string action");
                 }
                 case "x", "y", "radius", "limit" -> {
-                    if (!BuildConfig.integer(field)) return error("expected integer " + field.name);
+                    if (!Args.isInt(field)) return error("expected integer " + field.name);
                 }
                 default -> { return error("unknown argument " + field.name); }
             }

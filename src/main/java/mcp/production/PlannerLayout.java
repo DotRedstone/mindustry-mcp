@@ -1,6 +1,6 @@
 package mcp.production;
 
-import mcp.construction.BuildSafety;
+import mcp.core.Plans;
 import mcp.production.PlannerLanes.Cargo;
 
 import arc.struct.Seq;
@@ -24,7 +24,7 @@ final class PlannerLayout {
     static final int MAX_LENGTH = 160;
     final PlannerLanes lanes = new PlannerLanes(((Conveyor) Blocks.conveyor).displayedSpeed);
     private final long started = System.nanoTime();
-    private final Map<Tile, BuildPlan> queued = BuildSafety.reservations(player.unit());
+    private final Map<Tile, BuildPlan> queued = Plans.reservations(player.unit());
     private final Map<Tile, BuildPlan> occupied = new HashMap<>();
     private int remaining = 32000, routes = 96;
     final List<BuildPlan> plans = new ArrayList<>();

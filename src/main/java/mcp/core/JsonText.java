@@ -1,9 +1,10 @@
-package mcp;
+package mcp.core;
 
 import arc.util.serialization.JsonWriter;
 import java.util.List;
 import java.util.StringJoiner;
 
+/** [JSON] 字符串转义与数组拼接工具。 */
 public final class JsonText {
     private JsonText() {}
 

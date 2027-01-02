@@ -1,12 +1,12 @@
 package mcp.defense;
 
-import arc.util.serialization.JsonReader;
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;
-import mcp.construction.BuildConfig;
-import mcp.construction.BuildSafety;
 import mcp.construction.ConstructionTask;
+import mcp.core.Args;
+import mcp.core.Plans;
 import mindustry.content.Blocks;
+import mindustry.entities.units.BuildPlan;
 import mindustry.world.Block;
 import mindustry.world.Build;
 import mindustry.world.Tile;
@@ -74,7 +74,7 @@ public final class GroundFunnel {
             }
         }
         var gates = new ArrayList<FunnelGate>();
-        var reserved = BuildSafety.reservations(player.unit()).keySet();
+        var reserved = Plans.reservations(player.unit()).keySet();
         var clear = new HashSet<Tile>();
         for (var input : inputs) {
             Tile center = EnemyRoutes.point(input, "gate");
@@ -90,21 +90,11 @@ public final class GroundFunnel {
     }
 
     private static void fields(JsonValue args, Set<String> allowed) {
-        if (args == null || !args.isObject()) throw new IllegalArgumentException("expected object");
-        var seen = new HashSet<String>();
-        for (var field : args) {
-            if (field.name == null || !allowed.contains(field.name) || !seen.add(field.name)) {
-                throw new IllegalArgumentException("unexpected or duplicate field");
-            }
-        }
+        Args.checkFields(args, allowed);
     }
 
     private static int number(JsonValue args, String key, int fallback, int max) {
-        if (!args.has(key)) return fallback;
-        if (!BuildConfig.integer(args.get(key)) || args.getInt(key) < 1 || args.getInt(key) > max) {
-            throw new IllegalArgumentException(key + " must be 1.." + max);
-        }
-        return args.getInt(key);
+        return Args.optInt(args, key, fallback, 1, max);
     }
 
     private static List<Set<Tile>> parse(JsonValue array) {
@@ -114,7 +104,7 @@ public final class GroundFunnel {
         var segments = new ArrayList<Set<Tile>>();
         for (var s : array) {
             fields(s, ENDS);
-            for (String key : ENDS) if (!BuildConfig.integer(s.get(key))) throw new IllegalArgumentException("invalid segment");
+            for (String key : ENDS) if (!Args.isInt(s.get(key))) throw new IllegalArgumentException("invalid segment");
             int x = s.getInt("x1"), y = s.getInt("y1"), x2 = s.getInt("x2"), y2 = s.getInt("y2");
             if (world.tile(x, y) == null || world.tile(x2, y2) == null
                 || Math.abs(x2 - x) + Math.abs(y2 - y) >= MAX_WALLS) throw new IllegalArgumentException("segment outside map or too long");
@@ -289,11 +279,12 @@ public final class GroundFunnel {
                 continue;
             }
             var plans = newArray();
+            List<BuildPlan> goals = new ArrayList<>();
             for (Tile t : walls) {
+                goals.add(new BuildPlan(t.x, t.y, 0, Blocks.copperWall));
                 plans.add(newObject().put("block", Blocks.copperWall.name).put("x", t.x).put("y", t.y).put("rotation", 0));
             }
-            var input = newObject().put("plans", plans);
-            var validation = read(ConstructionTask.validate(new JsonReader().parse(input.toString(Jformat.plain))));
+            var validation = ConstructionTask.validatePlans(goals, false);
             out.put("after", report).put("evaluated_segments", indices).put("construction", validation)
                 .put("duo_sites", sites.asArray().get(0)).put("gate_sites", sites);
             if (!validation.getBool("ok", false)) {

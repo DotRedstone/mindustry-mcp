@@ -123,6 +123,11 @@ public class BotDriver implements ApplicationListener {
             return;
         }
         combat.beforeLogic();
+        checkSalvage();
+        ConstructionTask.tick();
+    }
+
+    private void checkSalvage() {
         salvage.validate();
         if (!salvage.active()) return;
         var plans = player.unit().plans;

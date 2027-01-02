@@ -1,6 +1,6 @@
 package mcp.production;
 
-import mcp.mining.DrillOre;
+import mcp.core.DrillOre;
 import mcp.production.PlannerLanes.Cargo;
 import mcp.production.PlannerLayout.Run;
 import mcp.production.PlannerSites.Mine;

@@ -1,6 +1,6 @@
 package mcp.production;
 
-import mcp.JsonText;
+import mcp.core.JsonText;
 
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;

@@ -1,5 +1,7 @@
 package mcp.world;
 
+import arc.util.serialization.Jval;
+import mcp.core.Plans;
 import mindustry.content.Blocks;
 import mindustry.content.Liquids;
 import mindustry.entities.EntityCollisions;
@@ -107,12 +109,17 @@ public final class CoastSurvey {
         return water;
     }
 
+    public Jval reportJval() {
+        return Jval.newObject()
+            .put("x", x).put("y", y).put("radius", radius)
+            .put("min_x", left).put("max_x", right).put("min_y", bottom).put("max_y", top)
+            .put("water_tiles", tiles).put("water_samples", water.size()).put("water_bodies", bodies)
+            .put("shore_tiles", shore.size()).put("ignored_water_tiles", ignored)
+            .put("min_body_tiles", MIN_BODY).put("sample_limit", LIMIT).put("sampled", tiles > LIMIT)
+            .put("scope", "local_4_neighbor_water_tiles_only_no_ship_size_or_path_check");
+    }
+
     public String report() {
-        return "{\"x\":" + x + ",\"y\":" + y + ",\"radius\":" + radius
-            + ",\"min_x\":" + left + ",\"max_x\":" + right + ",\"min_y\":" + bottom + ",\"max_y\":" + top
-            + ",\"water_tiles\":" + tiles + ",\"water_samples\":" + water.size() + ",\"water_bodies\":" + bodies
-            + ",\"shore_tiles\":" + shore.size() + ",\"ignored_water_tiles\":" + ignored
-            + ",\"min_body_tiles\":" + MIN_BODY + ",\"sample_limit\":" + LIMIT + ",\"sampled\":" + (tiles > LIMIT)
-            + ",\"scope\":\"local_4_neighbor_water_tiles_only_no_ship_size_or_path_check\"}";
+        return Plans.toJson(reportJval());
     }
 }

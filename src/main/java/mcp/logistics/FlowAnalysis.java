@@ -14,7 +14,7 @@ import java.util.*;
 
 import static mcp.logistics.FlowLayout.*;
 import static mcp.logistics.FlowReport.pos;
-import static mcp.JsonText.*;
+import static mcp.core.JsonText.*;
 import static mindustry.Vars.world;
 
 /** 只分析单次调用可见的己方物流拓扑，不调用可能改变轮转或缓存的接收方法。 */

@@ -1,10 +1,11 @@
 package mcp.defense;
 
-import arc.util.serialization.JsonReader;
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;
-import mcp.construction.BuildConfig;
 import mcp.construction.ConstructionTask;
+import mcp.core.Args;
+import mcp.core.GameGuards;
+import mindustry.entities.units.BuildPlan;
 import mindustry.gen.Groups;
 import mindustry.type.Category;
 import mindustry.world.Tile;
@@ -31,13 +32,7 @@ public final class AirDefense {
             .put("plans", newArray()).put("stations", newArray()).put("supply_items", newArray());
         try {
             if (!state.isGame() || player == null) throw new IllegalArgumentException("not in game");
-            if (args == null || !args.isObject()) throw new IllegalArgumentException("expected arguments");
-            var seen = new HashSet<String>();
-            for (var field : args) {
-                if (field.name == null || !FIELDS.contains(field.name) || !seen.add(field.name)) {
-                    throw new IllegalArgumentException("unexpected or duplicate field");
-                }
-            }
+            Args.checkFields(args, FIELDS);
             if (args.has("dry_run") && !args.get("dry_run").isBoolean()) throw new IllegalArgumentException("invalid dry_run");
             if (args.has("action") && !args.get("action").isString()) throw new IllegalArgumentException("invalid action");
             String action = args.getString("action", "plan");
@@ -47,10 +42,7 @@ public final class AirDefense {
             if (radius < 1 || radius > 80) throw new IllegalArgumentException("inner_radius must be 1..80");
             Tile from = point(args.get("from_x"), args.get("from_y")), to = point(args.get("to_x"), args.get("to_y"));
             if (from == to) throw new IllegalArgumentException("expected distinct endpoints");
-            var core = player.bestCore();
-            if (core != null && (!core.isValid() || core.team != player.team() || world.build(core.tileX(), core.tileY()) != core)) {
-                core = null;
-            }
+            var core = GameGuards.activeCore();
             Tile center = core == null ? null : core.tile;
             if (args.has("inner_x") || args.has("inner_y")) center = point(args.get("inner_x"), args.get("inner_y"));
             if (center == null && args.has("inner_radius")) throw new IllegalArgumentException("missing inner center");
@@ -67,16 +59,11 @@ public final class AirDefense {
     }
 
     private static int number(JsonValue args, String key, int fallback) {
-        if (!args.has(key)) return fallback;
-        if (!BuildConfig.integer(args.get(key))) throw new IllegalArgumentException("expected integer " + key);
-        return args.getInt(key);
+        return Args.optInt(args, key, fallback);
     }
 
     private static Tile point(JsonValue x, JsonValue y) {
-        if (!BuildConfig.integer(x) || !BuildConfig.integer(y) || world.tile(x.asInt(), y.asInt()) == null) {
-            throw new IllegalArgumentException("expected integer coordinates inside map");
-        }
-        return world.tile(x.asInt(), y.asInt());
+        return Args.reqTile(x, y);
     }
 
     private static List<AirLine.Point> targets(JsonValue points, CoreBuild core, Tile center, int radius) {
@@ -116,7 +103,7 @@ public final class AirDefense {
                 float x = b.x / tilesize, y = b.y / tilesize;
                 potential.add(x, y, ((Turret)b.block).minRange / tilesize, fire.max());
                 if (fire.air()) current.add(x, y, fire.min(), fire.range());
-                turrets.add(read(fire.report()));
+                turrets.add(fire.report());
             });
         result.put("turrets", turrets).put("current", current.snapshot()).put("potential", potential.snapshot());
         if (action.equals("audit")) {
@@ -127,10 +114,10 @@ public final class AirDefense {
         if (current.gaps().isEmpty() && current.missing().isEmpty()) throw new IllegalArgumentException("already_covered");
         checkSupply(core);
         result.put("supply_core", xy(player.unit().closestCore().tile));
+        List<BuildPlan> goals = new ArrayList<>();
         var battery = new AirBattery(line, core);
-        battery.choose(result, current, limit);
-        var input = newObject().put("plans", result.get("plans"));
-        var preview = read(ConstructionTask.validate(new JsonReader().parse(input.toString(Jformat.plain))));
+        battery.choose(result, goals, current, limit);
+        var preview = ConstructionTask.validatePlans(goals, false);
         result.put("construction", preview);
         if (!preview.getBool("ok", false)) {
             result.put("plans", newArray()).put("stations", newArray()).put("supply_items", newArray());
@@ -140,16 +127,7 @@ public final class AirDefense {
     }
 
     private static void checkSupply(CoreBuild core) {
-        var unit = player.unit();
-        if (player.dead() || !unit.canBuild()) throw new IllegalArgumentException("no_builder");
-        if (!unit.type.flying || unit.itemCapacity() <= 0 || unit.team != player.team() || unit.controller() != player) {
-            throw new IllegalArgumentException("invalid_carrier");
-        }
-        if (unit.stack.amount != 0) throw new IllegalArgumentException("cargo_not_empty");
-        if (state.rules.onlyDepositCore) throw new IllegalArgumentException("only_deposit_core");
-        var source = unit.closestCore();
-        if (source == null || !source.isValid() || source.team != unit.team || !source.interactable(unit.team)
-            || source.items == null || source.items != core.items || !GroundBattery.insideLimits(source.tile)
-            || world.build(source.tileX(), source.tileY()) != source) throw new IllegalArgumentException("no_shared_supply_core");
+        String issue = GameGuards.carrierIssue(core.tile);
+        if (issue != null) throw new IllegalArgumentException(issue);
     }
 }

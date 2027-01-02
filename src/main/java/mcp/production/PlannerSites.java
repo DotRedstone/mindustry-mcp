@@ -1,6 +1,6 @@
 package mcp.production;
 
-import mcp.mining.DrillOre;
+import mcp.core.DrillOre;
 
 import mindustry.content.Blocks;
 import mindustry.entities.units.BuildPlan;

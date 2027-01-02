@@ -4,7 +4,7 @@ import mindustry.type.Item;
 import java.util.*;
 
 import static mcp.logistics.FlowLayout.Cell;
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 
 /** 各类结果分别截断，避免长路径挤掉诊断和端点。 */
 final class FlowReport {

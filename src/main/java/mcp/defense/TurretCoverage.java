@@ -1,5 +1,6 @@
 package mcp.defense;
 
+import arc.util.serialization.Jval;
 import mindustry.entities.bullet.BulletType;
 import mindustry.gen.Groups;
 import mindustry.world.Tile;
@@ -11,14 +12,14 @@ import java.util.*;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 
-import static mcp.JsonText.quote;
+import mcp.core.Plans;
 import static mindustry.Vars.*;
 
 /** 单次查询的炮塔补给及格心射程快照。就绪仅指有条件作战，不预测瞄准、装填、命中或持续供给。 */
 final class TurretCoverage {
     private final int left, bottom, size;
     private final int[][] counts;
-    private final StringJoiner report = new StringJoiner(",", "[", "]");
+    private final Jval report = Jval.newArray();
 
     TurretCoverage(int x, int y, int radius) {
         left = x - radius;
@@ -46,7 +47,7 @@ final class TurretCoverage {
 
     // 防空截线在连续坐标上求交，直接复用弹种和就绪判定，避免为分散的目标分配整图栅格。
     record Fire(TurretBuild build, float min, float range, float max, boolean ground, boolean air,
-                boolean groundWithoutPower, String report) {}
+                boolean groundWithoutPower, Jval report) {}
 
     static void scan(BiPredicate<TurretBuild, Float> relevant, Consumer<Fire> visit) {
         // 原版远程炮可能位于选区之外，不按固定外扩圈裁切。
@@ -73,7 +74,11 @@ final class TurretCoverage {
     }
 
     String report() {
-        return report.toString();
+        return Plans.toJson(report);
+    }
+
+    Jval reportJval() {
+        return report;
     }
 
     private int at(Tile tile, int layer) {
@@ -146,15 +151,19 @@ final class TurretCoverage {
         boolean air = reason == null && t.targetAir && load.bullet.collidesAir;
         // 断电演练只认有实弹或液体弹药的炮，豁免弹耗也须有足够一发的存量。
         boolean backup = ground && t.consPower == null && load.ammo != null && load.amount >= load.cost;
-        return new Fire(b, min, range, max, ground, air, backup,
-            "{\"x\":" + b.tileX() + ",\"y\":" + b.tileY() + ",\"block\":" + quote(t.name)
-            + ",\"target_ground\":" + t.targetGround + ",\"target_air\":" + t.targetAir
-            + ",\"ready_ground\":" + ground + ",\"ready_air\":" + air
-            + ",\"ready\":" + (reason == null) + ",\"reason\":" + quote(reason)
-            + ",\"ammo\":" + quote(load.ammo) + ",\"ammo_amount\":" + load.amount
-            + ",\"ammo_per_shot\":" + load.cost + ",\"missing_liquid\":" + quote(missing)
-            + ",\"power_pct\":" + (b.power == null ? "null" : Math.round(100 * b.power.status))
-            + ",\"min_range\":" + min + ",\"range\":" + range + ",\"potential_range\":" + max + "}");
+        Jval entry = Jval.newObject()
+            .put("x", b.tileX()).put("y", b.tileY()).put("block", t.name)
+            .put("target_ground", t.targetGround).put("target_air", t.targetAir)
+            .put("ready_ground", ground).put("ready_air", air)
+            .put("ready", reason == null);
+        Plans.putNullable(entry, "reason", reason);
+        Plans.putNullable(entry, "ammo", load.ammo);
+        entry.put("ammo_amount", load.amount).put("ammo_per_shot", load.cost);
+        Plans.putNullable(entry, "missing_liquid", missing);
+        if (b.power == null) entry.put("power_pct", Jval.NULL);
+        else entry.put("power_pct", Math.round(100 * b.power.status));
+        entry.put("min_range", min).put("range", range).put("potential_range", max);
+        return new Fire(b, min, range, max, ground, air, backup, entry);
     }
 
     // 各行记录射程圆的左右端点，再减去盲区内部，恰好位于最小射程上仍可命中。

@@ -1,11 +1,12 @@
 package mcp.defense;
 
-import mcp.construction.BuildSafety;
+import mcp.core.Plans;
 
 import arc.math.geom.Geometry;
 import arc.util.serialization.Jval;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
+import mindustry.entities.units.BuildPlan;
 import mindustry.type.Item;
 import mindustry.world.Block;
 import mindustry.world.Build;
@@ -73,8 +74,12 @@ record CoastalBattery(Gun gun, Tile anchor, List<Tile> walls, Tile port, List<Ti
         return newObject().put("x", t.x).put("y", t.y).put("block", block.name).put("rotation", 0);
     }
 
-    Jval describe(Jval plans) {
-        for (Tile t : walls) plans.add(plan(t, Blocks.copperWall));
+    Jval describe(Jval plans, List<BuildPlan> goals) {
+        for (Tile t : walls) {
+            goals.add(new BuildPlan(t.x, t.y, 0, Blocks.copperWall));
+            plans.add(plan(t, Blocks.copperWall));
+        }
+        goals.add(new BuildPlan(anchor.x, anchor.y, 0, gun.block));
         Jval turret = plan(anchor, gun.block);
         plans.add(turret);
         return newObject().put("turret", turret).put("min_range_tiles", gun.min / tilesize)
@@ -87,7 +92,7 @@ record CoastalBattery(Gun gun, Tile anchor, List<Tile> walls, Tile port, List<Ti
     static final class Sites {
         private final int x, y, radius;
         private final GroundRoutes ground;
-        private final Set<Tile> queued = BuildSafety.reservations(player.unit()).keySet();
+        private final Set<Tile> queued = Plans.reservations(player.unit()).keySet();
         private final Map<Tile, Boolean> free = new HashMap<>();
 
         Sites(int x, int y, int radius, GroundRoutes ground) {

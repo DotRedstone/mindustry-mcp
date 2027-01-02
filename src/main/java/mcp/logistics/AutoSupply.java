@@ -50,6 +50,37 @@ public final class AutoSupply {
     private int delivered, cargo, requested, stockBefore, rechecks;
     private long deadline, feedbackUntil, nextRequest;
 
+    private String handleCommand(JsonValue args, boolean startOnly) {
+        if (args == null || !args.isObject()) return "invalid_arguments";
+        Set<String> seen = new HashSet<>();
+        for (JsonValue field : args) {
+            if (field.name == null || !FIELDS.contains(field.name) || !seen.add(field.name)) return "invalid_field";
+        }
+        JsonValue op = args.get("action");
+        String action = op == null ? "preview" : op.isString() ? op.asString() : "";
+        if (!action.equals("start")) return startOnly ? "invalid_action" : null;
+        if (active()) return "already_running";
+        if (!ready() || player.dead()) return "no_player";
+        SupplyOrder plan;
+        try {
+            plan = new SupplyOrder(args);
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+        order = plan;
+        protectCargo = false;
+        deadline = requests.now() + TIMEOUT;
+        delivered = cargo = requested = rechecks = 0;
+        reason = null;
+        paused = false;
+        phase = Phase.to_core;
+        return null;
+    }
+
+    String startDirect(JsonValue args) {
+        return handleCommand(args, true);
+    }
+
     public String command(JsonValue args) {
         if (args == null || !args.isObject()) return error("invalid_arguments");
         Set<String> seen = new HashSet<>();
@@ -64,8 +95,11 @@ public final class AutoSupply {
                 if (action.equals("stop")) stop();
                 return status();
             }
-            case "start", "preview" -> {
-                if (action.equals("start") && active()) return error("already_running");
+            case "start" -> {
+                String err = handleCommand(args, true);
+                return err != null ? error(err) : status();
+            }
+            case "preview" -> {
                 if (!ready() || player.dead()) return error("no_player");
                 SupplyOrder plan;
                 try {
@@ -73,18 +107,8 @@ public final class AutoSupply {
                 } catch (IllegalArgumentException e) {
                     return error(e.getMessage());
                 }
-                if (action.equals("preview")) {
-                    return plan.describe().put("ok", true).put("phase", "preview")
-                        .put("active", active()).toString(Jval.Jformat.plain);
-                }
-                order = plan;
-                protectCargo = false;
-                deadline = requests.now() + TIMEOUT;
-                delivered = cargo = requested = rechecks = 0;
-                reason = null;
-                paused = false;
-                phase = Phase.to_core;
-                return status();
+                return plan.describe().put("ok", true).put("phase", "preview")
+                    .put("active", active()).toString(Jval.Jformat.plain);
             }
             default -> { return error("invalid_action"); }
         }
@@ -117,7 +141,15 @@ public final class AutoSupply {
         return protectCargo;
     }
 
-    public String status() {
+    boolean isToCore() { return phase == Phase.to_core; }
+    boolean isCompleted() { return phase == Phase.completed; }
+    boolean isFailed() { return phase == Phase.failed; }
+    boolean isPaused() { return paused; }
+    boolean isCargoProtected() { return protectCargo; }
+    int deliveredCount() { return delivered; }
+    String lastReason() { return reason; }
+
+    Jval statusJval() {
         Jval result = order == null ? Jval.newObject() : order.describe();
         result.put("ok", true).put("active", active()).put("phase", phase.name()).put("cargo_protected", protectCargo)
             .put("paused", paused).put("delivered", delivered).put("rechecks", rechecks);
@@ -125,7 +157,11 @@ public final class AutoSupply {
         if (order != null) result.put("remaining", order.amount - delivered);
         if (phase == Phase.withdrawing) result.put("requested", requested);
         if (active()) result.put("confirmed_cargo", cargo);
-        return result.toString(Jval.Jformat.plain);
+        return result;
+    }
+
+    public String status() {
+        return statusJval().toString(Jval.Jformat.plain);
     }
 
     public void reset() {

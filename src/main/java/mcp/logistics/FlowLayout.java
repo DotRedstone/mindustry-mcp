@@ -1,7 +1,7 @@
 package mcp.logistics;
 
-import mcp.construction.BuildSafety;
-import mcp.mining.DrillOre;
+import mcp.core.Plans;
+import mcp.core.DrillOre;
 
 import arc.math.geom.Point2;
 import arc.util.serialization.JsonValue;
@@ -85,7 +85,7 @@ final class FlowLayout {
             int x = number(p.get("x")), y = number(p.get("y"));
             if (p.has("rotation")) number(p.get("rotation"));
             if (p.has("rot")) number(p.get("rot"));
-            int rotation = BuildSafety.rotation(p);
+            int rotation = Plans.rotation(p);
             String name = string(p.get("block"));
             Block b = content.blocks().find(block -> block.name.equalsIgnoreCase(name));
             if (rotation < 0 || b == null || !b.hasBuilding()) throw new IllegalArgumentException("invalid block or rotation");

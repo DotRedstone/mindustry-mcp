@@ -8,7 +8,7 @@ import mindustry.gen.GameOverCallPacket;
 import mindustry.gen.UpdateGameOverCallPacket;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 import static mindustry.Vars.*;
 
 /** 快照只同步终局标志，胜方以本局收到的结算包为准。 */

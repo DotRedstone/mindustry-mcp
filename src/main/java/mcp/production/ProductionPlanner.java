@@ -1,10 +1,11 @@
 package mcp.production;
 
 import mcp.construction.BuildTools;
+import mcp.core.Args;
+import mcp.core.Plans;
 
-import arc.util.serialization.JsonReader;
 import arc.util.serialization.JsonValue;
-import arc.util.serialization.JsonWriter;
+import arc.util.serialization.Jval;
 import mindustry.content.Blocks;
 import mindustry.entities.units.BuildPlan;
 import mindustry.gen.Building;
@@ -16,7 +17,7 @@ import mindustry.world.blocks.storage.StorageBlock;
 
 import java.util.*;
 
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 import static mindustry.Vars.*;
 
 /** 只读规划原版 Serpulo 的单步产线。按产量配料，或以矿区覆盖为目标规划同矿共线。 */
@@ -51,9 +52,11 @@ public final class ProductionPlanner {
     }
 
     private static int integer(JsonValue args, String key) {
-        JsonValue v = args.get(key);
-        if (v == null || !v.isNumber() || v.asDouble() != v.asInt()) throw new PlannerLayout.NoPlan("invalid " + key);
-        return v.asInt();
+        try {
+            return Args.reqInt(args, key);
+        } catch (IllegalArgumentException e) {
+            throw new PlannerLayout.NoPlan("invalid " + key);
+        }
     }
 
     private ProductionPlanner(JsonValue args) {
@@ -204,15 +207,14 @@ public final class ProductionPlanner {
             if (p.block != factory && p.block.consPower != null) power += 60f * p.block.consPower.usage;
         }
         // 与 batch_build 共享最终放置、相邻带、资源倍率和库存语义。永不转发调用者的执行参数。
-        JsonReader reader = new JsonReader();
         boolean merge = layout.lanes.requiresMerge();
-        JsonValue preview = reader.parse(BuildTools.previewLayout(reader.parse("{\"allow_merge\":" + merge + ",\"plans\":" + plans + "}")));
-        JsonValue missing = preview.get("missing_cost");
-        if (missing == null) return error(preview.getString("error", "batch validation failed"));
-        if (!preview.getBoolean("ok") && (missing.size == 0 || preview.get("errors").size != 1)) {
+        Jval preview = BuildTools.previewPlans(layout.plans, merge).toJval();
+        if (!preview.has("missing_cost")) return error(preview.getString("error", "batch validation failed"));
+        Jval missing = preview.get("missing_cost");
+        if (!preview.getBool("ok", false) && (missing.asObject().size == 0 || preview.get("errors").asArray().size != 1)) {
             return error("batch validation failed");
         }
-        boolean stocked = state.rules.infiniteResources || player.bestCore() != null && missing.size == 0;
+        boolean stocked = state.rules.infiniteResources || player.bestCore() != null && missing.asObject().size == 0;
         boolean ready = stocked && !player.dead() && player.unit() != null && player.unit().canBuild();
         StringJoiner drills = new StringJoiner(",", "[", "]"), factories = new StringJoiner(",", "[", "]");
         Map<Item, Double> supply = new LinkedHashMap<>();
@@ -244,8 +246,8 @@ public final class ProductionPlanner {
             + ",\"drills\":" + drills + ",\"factories\":" + factories + ",\"power_needed_per_sec\":" + power
             + ",\"requires_external_power\":" + (power > 0) + ",\"infinite_resources\":" + state.rules.infiniteResources
             + ",\"core_available\":" + (player.bestCore() != null)
-            + ",\"total_cost\":" + preview.get("total_cost").toJson(JsonWriter.OutputType.json)
-            + ",\"missing_cost\":" + missing.toJson(JsonWriter.OutputType.json)
+            + ",\"total_cost\":" + Plans.toJson(preview.get("total_cost"))
+            + ",\"missing_cost\":" + Plans.toJson(missing)
             + (ready ? "" : ",\"error\":" + quote(stocked ? "no active builder" : "insufficient core resources"))
             + ",\"plans\":" + plans + "}";
     }

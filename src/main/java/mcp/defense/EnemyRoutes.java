@@ -1,7 +1,8 @@
 package mcp.defense;
 
 import mcp.combat.CombatTools;
-import mcp.construction.BuildConfig;
+import mcp.core.Args;
+import mcp.core.Plans;
 import mcp.world.CoastSurvey;
 
 import arc.math.geom.Geometry;
@@ -65,13 +66,7 @@ public final class EnemyRoutes {
     }
 
     static Tile point(JsonValue args, String name) {
-        var x = args.get(name + "_x");
-        var y = args.get(name + "_y");
-        if (x == null && y == null) return null;
-        if (!BuildConfig.integer(x) || !BuildConfig.integer(y) || world.tile(x.asInt(), y.asInt()) == null) {
-            throw new IllegalArgumentException("invalid " + name + " coordinates");
-        }
-        return world.tile(x.asInt(), y.asInt());
+        return Args.optTilePair(args, name + "_");
     }
 
     EnemyRoutes(boolean naval, Tile from, Tile to) {

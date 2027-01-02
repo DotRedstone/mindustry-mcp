@@ -1,13 +1,13 @@
 package mcp.defense;
 
 import mcp.combat.CombatTools;
-import mcp.construction.BuildConfig;
 import mcp.construction.BuildTools;
+import mcp.core.Args;
 import mcp.world.CoastSurvey;
 
-import arc.util.serialization.JsonReader;
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;
+import mindustry.entities.units.BuildPlan;
 import mindustry.gen.Groups;
 import mindustry.type.Item;
 import mindustry.world.Tile;
@@ -64,8 +64,7 @@ public final class CoastalDefense {
     }
 
     private static int number(JsonValue args, String key) {
-        if (!BuildConfig.integer(args.get(key))) throw new IllegalArgumentException("expected integer " + key);
-        return args.getInt(key);
+        return Args.reqInt(args, key);
     }
 
     private CoastalDefense(int x, int y, int radius, boolean useRoutes, boolean forward) {
@@ -208,7 +207,7 @@ public final class CoastalDefense {
         for (var threat : threats) contacts.add(threat.report);
         var spawns = newArray();
         for (var t : spawner.getSpawns()) spawns.add(newArray().add(t.x).add(t.y));
-        var result = base().put("action", action).put("survey", read(coast.report())).put("turrets", read(coverage.report()))
+        var result = base().put("action", action).put("survey", coast.reportJval()).put("turrets", coverage.reportJval())
             .put("contacts", contacts).put("contacts_truncated", truncated).put("spawn_tiles", spawns)
             .put("drop_zone_radius_tiles", state.rules.dropZoneRadius / tilesize)
             .put("current", snapshot());
@@ -236,15 +235,15 @@ public final class CoastalDefense {
         }
         var stations = newArray();
         Jval plans = result.get("plans");
-        for (var site : selected) stations.add(site.describe(plans));
+        List<BuildPlan> goals = new ArrayList<>();
+        for (var site : selected) stations.add(site.describe(plans, goals));
         result.put("stations", stations).put("after_loading", snapshot()).put("stock_limited", stockLimited)
             .put("requires_ammo", !selected.isEmpty()).put("continuous_supply", false);
         if (selected.isEmpty()) {
             return result.put("ok", false).put("error", stockLimited ? "insufficient materials or initial ammo"
                 : "no safe shore site with additional coverage");
         }
-        var input = newObject().put("plans", plans);
-        var preview = read(BuildTools.previewLayout(new JsonReader().parse(input.toString(Jformat.plain))));
+        var preview = BuildTools.previewPlans(goals, false).toJval();
         boolean ready = preview.getBool("ok", false) && !player.dead() && player.unit().canBuild();
         result.put("batch_ready", ready).put("ok", ready).put("construction", preview);
         if (!ready) result.put("error", "check construction preview and builder");

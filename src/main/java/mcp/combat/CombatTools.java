@@ -11,7 +11,7 @@ import mindustry.gen.*;
 import java.util.*;
 
 import static mindustry.Vars.*;
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 
 /** 只访问客户端已经同步的实体。查询不改变目标，索敌和武器控制只在游戏主线程执行。 */
 public final class CombatTools {

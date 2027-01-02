@@ -9,7 +9,7 @@ import mindustry.world.blocks.storage.Unloader;
 
 import java.util.Map;
 
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 
 /** 图例与物流说明共用方块名。只把实际有固定朝向的带子画成箭头。 */
 public final class Logistics {

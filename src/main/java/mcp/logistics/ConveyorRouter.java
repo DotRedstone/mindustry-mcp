@@ -1,6 +1,7 @@
 package mcp.logistics;
 
-import mcp.construction.BuildSafety;
+import mcp.core.Args;
+import mcp.core.Plans;
 
 import arc.util.serialization.JsonValue;
 import mindustry.content.Blocks;
@@ -31,21 +32,31 @@ public final class ConveyorRouter {
         this.target = target;
         this.allowJunctions = allowJunctions;
         this.allowBridges = allowBridges;
-        pending = BuildSafety.reservations(unit);
+        pending = Plans.reservations(unit);
     }
 
     public static String route(JsonValue args) {
-        if (args == null || !args.has("from_x") || !args.has("from_y") || !args.has("to_x") || !args.has("to_y")) {
-            return error("from_x, from_y, to_x and to_y are required");
+        int fromX, fromY, toX, toY;
+        boolean allowJunctions, allowBridges, dryRun;
+        try {
+            Args.requireObject(args);
+            fromX = Args.reqInt(args, "from_x");
+            fromY = Args.reqInt(args, "from_y");
+            toX = Args.reqInt(args, "to_x");
+            toY = Args.reqInt(args, "to_y");
+            allowJunctions = Args.optBool(args, "allow_junctions", true);
+            allowBridges = Args.optBool(args, "allow_bridges", false);
+            dryRun = Args.optBool(args, "dry_run", false);
+        } catch (IllegalArgumentException e) {
+            return error(e.getMessage());
         }
         if (!state.isGame() || player.dead() || !player.unit().canBuild()) return error("no active builder");
-        Tile start = world.tile(args.getInt("from_x"), args.getInt("from_y"));
-        Tile target = world.tile(args.getInt("to_x"), args.getInt("to_y"));
+        Tile start = world.tile(fromX, fromY);
+        Tile target = world.tile(toX, toY);
         if (start == null || target == null) return error("coordinates out of bounds");
         if (start == target) return error("start and target must differ");
-        var router = new ConveyorRouter(start, target, args.getBoolean("allow_junctions", true),
-            args.getBoolean("allow_bridges", false), player.unit());
-        return router.plan(args.getBoolean("dry_run", false));
+        var router = new ConveyorRouter(start, target, allowJunctions, allowBridges, player.unit());
+        return router.plan(dryRun);
     }
 
     private String plan(boolean dryRun) {
@@ -94,7 +105,7 @@ public final class ConveyorRouter {
         }
         if (target.build == null && used.contains(target.nearby(goal.dir))) return error("output loops back into route");
 
-        var conflicts = BuildSafety.check(plans, false);
+        var conflicts = PlanSafety.check(plans, false);
         if (!conflicts.isEmpty()) return error(conflicts.get(0));
         if (goal.bridge != null) {
             if (target.block() instanceof ItemBridge) return error("cannot extend an existing bridge");

@@ -1,6 +1,6 @@
 package mcp.combat;
 
-import mcp.JsonText;
+import mcp.core.JsonText;
 
 import arc.math.Mathf;
 import arc.math.geom.Position;

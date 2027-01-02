@@ -15,7 +15,8 @@ import mindustry.world.blocks.power.PowerNode;
 import java.util.*;
 
 import static arc.util.serialization.Jval.*;
-import static mcp.power.PowerLink.*;
+import mcp.core.GameGuards;
+import mcp.core.Plans;
 import static mindustry.Vars.*;
 
 /** 用两个已核实连通的分量作为起终点，不靠推测的旧线跨越断口。 */
@@ -53,7 +54,7 @@ final class RelayRoute {
                 }
             }
         }
-        result.put("gap", newObject().put("from", port(a)).put("to", port(b))
+        result.put("gap", newObject().put("from", PowerLink.port(a)).put("to", PowerLink.port(b))
             .put("distance_tiles", a.dst(b) / tilesize).put("reason", reason(a, b)));
         if (manualFrom != null) {
             if (accepts(manualFrom, manualTo)) step(manualFrom.tile, manualTo.tile, "manual_link");
@@ -120,14 +121,13 @@ final class RelayRoute {
     private boolean unsafe(int x, int y) {
         Tile t = world.tile(x, y);
         BuildPlan plan = reserved.get(t);
-        return !visible(t) || plan != null && !plan.breaking && plan.block.insulated;
+        return !GameGuards.visible(t) || plan != null && !plan.breaking && plan.block.insulated;
     }
 
     private boolean available(Tile t) {
         var r = state.rules;
         String reason = null;
-        if (!visible(t) || r.limitMapArea && (t.x < r.limitX || t.y < r.limitY
-            || t.x >= r.limitX + r.limitWidth || t.y >= r.limitY + r.limitHeight)) reason = "outside";
+        if (!GameGuards.visible(t) || !GameGuards.insideLimits(t)) reason = "outside";
         else if (t.block() != Blocks.air || t.build != null) reason = "occupied";
         else if (reserved.containsKey(t)) reason = "reserved";
         else {
@@ -224,13 +224,18 @@ final class RelayRoute {
         result.put("repair", "no_route");
     }
 
+    private final List<BuildPlan> plans = new ArrayList<>();
+
+    List<BuildPlan> plans() { return plans; }
+
     private void describe(Hop end, Map<Tile, Building> starts, Building target) {
         var path = new ArrayDeque<Tile>();
         for (Hop h = end; h != null; h = h.previous) path.addFirst(h.tile);
         Building source = starts.get(path.getFirst());
         Tile previous = source.tile;
         for (Tile t : path) {
-            result.get("plans").add(xy(t).put("block", relay.name).put("rotation", 0));
+            plans.add(new BuildPlan(t.x, t.y, 0, relay));
+            result.get("plans").add(Plans.xy(t).put("block", relay.name).put("rotation", 0));
             step(previous, t, previous == source.tile && !reaches(t, source) ? "manual_link" : "verify_after_build");
             previous = t;
         }
@@ -239,6 +244,6 @@ final class RelayRoute {
     }
 
     private void step(Tile a, Tile b, String action) {
-        result.get("steps").add(newObject().put("from", xy(a)).put("to", xy(b)).put("action", action));
+        result.get("steps").add(newObject().put("from", Plans.xy(a)).put("to", Plans.xy(b)).put("action", action));
     }
 }

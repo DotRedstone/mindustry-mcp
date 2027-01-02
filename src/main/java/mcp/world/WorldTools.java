@@ -1,5 +1,8 @@
 package mcp.world;
 
+import mcp.core.Args;
+import mcp.core.GameGuards;
+import mcp.core.Plans;
 import mcp.logistics.Logistics;
 
 import arc.struct.ObjectSet;
@@ -14,17 +17,31 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import java.util.*;
 
 import static mindustry.Vars.*;
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 
 /** 地图与矿脉的只读查询。 */
 public final class WorldTools {
     private WorldTools() {}
 
     public static String findOres(JsonValue args) {
-        String itemName = args != null ? args.getString("item", "copper") : "copper";
-        int limit = args != null ? args.getInt("limit", 5) : 5;
+        if (!GameGuards.inGame()) return Plans.errorJson("not in game");
+        String itemName;
+        int limit;
+        Integer refXArg = null, refYArg = null;
+        try {
+            if (args != null) Args.requireObject(args);
+            itemName = Args.optString(args, "item", "copper");
+            limit = Args.optInt(args, "limit", 5);
+            if (limit < 1) throw new IllegalArgumentException("limit must be >= 1");
+            if (args != null && (args.has("x") || args.has("y"))) {
+                refXArg = Args.reqInt(args, "x");
+                refYArg = Args.reqInt(args, "y");
+            }
+        } catch (IllegalArgumentException e) {
+            return Plans.errorJson(e.getMessage());
+        }
         Item target = content.items().find(i -> i.name.equalsIgnoreCase(itemName));
-        if (target == null) return "{\"error\":" + quote("unknown item: " + itemName) + "}";
+        if (target == null) return Plans.errorJson("unknown item: " + itemName);
 
         int w = world.width(), h = world.height();
         boolean[][] visited = new boolean[w][h];
@@ -62,8 +79,8 @@ public final class WorldTools {
         CoreBuild core = player.bestCore();
         int defaultX = core != null ? core.tileX() : (player.unit() != null ? player.unit().tileX() : 0);
         int defaultY = core != null ? core.tileY() : (player.unit() != null ? player.unit().tileY() : 0);
-        int refX = (args != null && args.has("x")) ? args.getInt("x") : defaultX;
-        int refY = (args != null && args.has("y")) ? args.getInt("y") : defaultY;
+        int refX = refXArg != null ? refXArg : defaultX;
+        int refY = refYArg != null ? refYArg : defaultY;
         clusters.sort(Comparator.comparingInt(c -> (c[0] - refX) * (c[0] - refX) + (c[1] - refY) * (c[1] - refY)));
 
         StringBuilder sb = new StringBuilder("{\"item\":").append(quote(target.name)).append(",\"clusters\":[");
@@ -78,9 +95,18 @@ public final class WorldTools {
     }
 
     public static String inspectRegion(JsonValue args) {
-        int cx = args.getInt("x");
-        int cy = args.getInt("y");
-        int r = Math.min(args.getInt("radius", 10), 18);
+        if (!GameGuards.inGame()) return Plans.errorJson("not in game");
+        int cx, cy, r;
+        boolean includeItems;
+        try {
+            cx = Args.reqInt(args, "x");
+            cy = Args.reqInt(args, "y");
+            r = Math.min(Args.optInt(args, "radius", 10), 18);
+            if (r < 0) throw new IllegalArgumentException("radius must be >= 0");
+            includeItems = Args.optBool(args, "include_items", false);
+        } catch (IllegalArgumentException e) {
+            return Plans.errorJson(e.getMessage());
+        }
         StringJoiner terrain = new StringJoiner(",", "[", "]");
         StringBuilder rows = new StringBuilder("[");
         StringBuilder blds = new StringBuilder("[");
@@ -105,7 +131,7 @@ public final class WorldTools {
                             .append(",\"rot\":").append(t.build.rotation)
                             .append(",\"team\":").append(quote(t.build.team.name));
                         Logistics.appendConfig(blds, t.build);
-                        if (args.getBoolean("include_items", false) && t.build.team == player.team() && t.build.items != null) {
+                        if (includeItems && t.build.team == player.team() && t.build.items != null) {
                             var items = new StringJoiner(",", "{", "}");
                             t.build.items.each((item, count) -> items.add(quote(item.name) + ":" + count));
                             blds.append(",\"items\":").append(items);

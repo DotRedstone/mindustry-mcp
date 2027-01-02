@@ -1,7 +1,9 @@
 package mcp.production;
 
+import mcp.core.Args;
+import mcp.core.Plans;
 import mcp.logistics.Logistics;
-import mcp.mining.DrillOre;
+import mcp.core.DrillOre;
 import mcp.mining.OreAudit;
 
 import arc.struct.*;
@@ -22,7 +24,7 @@ import mindustry.world.consumers.*;
 import java.util.*;
 
 import static mindustry.Vars.*;
-import static mcp.JsonText.*;
+import static mcp.core.JsonText.*;
 
 /**
  * Quantitative engineering & telemetry tools for Mindustry v160.9:
@@ -32,7 +34,13 @@ import static mcp.JsonText.*;
 public final class ProductionTools {
 
     public static String getRecipes(JsonValue args) {
-        String filter = args != null ? args.getString("filter", "") : "";
+        String filter;
+        try {
+            if (args != null) Args.requireObject(args);
+            filter = Args.optString(args, "filter", "");
+        } catch (IllegalArgumentException e) {
+            return Plans.errorJson(e.getMessage());
+        }
         String f = filter.toLowerCase(Locale.ROOT);
         StringBuilder sb = new StringBuilder("{\"blocks\":[");
         boolean first = true;

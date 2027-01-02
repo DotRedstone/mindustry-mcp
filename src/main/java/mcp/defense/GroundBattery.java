@@ -1,9 +1,11 @@
 package mcp.defense;
 
 import arc.util.serialization.Jval;
-import mcp.construction.BuildSafety;
+import mcp.core.GameGuards;
+import mcp.core.Plans;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
+import mindustry.entities.units.BuildPlan;
 import mindustry.type.Item;
 import mindustry.world.Block;
 import mindustry.world.Build;
@@ -45,7 +47,8 @@ final class GroundBattery {
     }
 
     private record Site(Gun gun, Tile anchor, List<Tile> footprint, BitSet hits, double loadTicks) {
-        void describe(Jval result, int amount) {
+        void describe(Jval result, List<BuildPlan> goals, int amount) {
+            goals.add(new BuildPlan(anchor.x, anchor.y, 0, gun.block));
             var turret = newObject().put("x", anchor.x).put("y", anchor.y)
                 .put("block", gun.block.name).put("rotation", 0);
             var order = newObject().put("action", "preview").put("item", gun.ammo.name)
@@ -61,7 +64,7 @@ final class GroundBattery {
 
     private final GroundRoutes routes;
     private final boolean blackout;
-    private final Set<Tile> queued = BuildSafety.reservations(player.unit()).keySet();
+    private final Set<Tile> queued = Plans.reservations(player.unit()).keySet();
     private final List<Site> sites = new ArrayList<>();
     private final Map<Item, Long> spent = new LinkedHashMap<>();
     private final List<Gun> guns = new ArrayList<>();
@@ -92,9 +95,7 @@ final class GroundBattery {
     }
 
     static boolean insideLimits(Tile t) {
-        var r = state.rules;
-        return !r.limitMapArea || t.x >= r.limitX && t.y >= r.limitY
-            && t.x < r.limitX + r.limitWidth && t.y < r.limitY + r.limitHeight;
+        return GameGuards.insideLimits(t);
     }
 
     private boolean safe(Tile t) {
@@ -151,7 +152,7 @@ final class GroundBattery {
         return gain.improvement() / site.loadTicks > previous.improvement() / best.loadTicks;
     }
 
-    String choose(Jval result, int limit, boolean forward) {
+    String choose(Jval result, List<BuildPlan> goals, int limit, boolean forward) {
         Set<Tile> occupied = new HashSet<>();
         var selected = new ArrayList<Site>();
         var affordable = new ArrayList<Gun>();
@@ -191,7 +192,7 @@ final class GroundBattery {
             long remaining = player.bestCore().items.get(gun.ammo) - spent.get(gun.ammo);
             int extra = (int)Math.min(gun.capacity - gun.amount, remaining);
             spent.merge(gun.ammo, (long)extra, Long::sum);
-            site.describe(result, gun.amount + extra);
+            site.describe(result, goals, gun.amount + extra);
         }
         var limited = newArray();
         var available = newArray();

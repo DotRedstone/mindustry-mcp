@@ -1,7 +1,9 @@
 package mcp.construction;
 
-import arc.util.serialization.JsonReader;
 import arc.util.serialization.JsonValue;
+import arc.util.serialization.Jval;
+import mcp.core.Plans;
+import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
 import mindustry.gen.Unit;
 import mindustry.world.Tile;
@@ -9,7 +11,6 @@ import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 
 import java.util.*;
 
-import static mcp.JsonText.quote;
 import static mindustry.Vars.*;
 
 /** 仅在游戏主线程使用。每次原版 Logic 消费队列前核对本批目标。 */
@@ -31,7 +32,8 @@ public final class ConstructionTask {
     private long id, lastProgress;
     private long pausedAt, pausedMillis;
     private boolean paused;
-    private String status = "running", reason, failure;
+    private String status = "running", reason;
+    private Jval failure;
     private int retries, resumes;
 
     private ConstructionTask(JsonValue args) {
@@ -59,6 +61,21 @@ public final class ConstructionTask {
         plans.addAll(previous.plans);
         retries = previous.retries;
         resumes = previous.resumes + 1;
+    }
+
+    private ConstructionTask(List<BuildPlan> goals, boolean allowMerge) {
+        batchSize = 8;
+        this.allowMerge = allowMerge;
+        if (goals == null || goals.isEmpty() || goals.size() > 1024) {
+            throw new IllegalArgumentException("expected 1..1024 plans");
+        }
+        for (BuildPlan goal : goals) {
+            try {
+                plans.add(new ConstructionPlan(plans.size(), goal));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("plan[" + plans.size() + "]: " + e.getMessage());
+            }
+        }
     }
 
     private void validateBridges() {
@@ -92,11 +109,22 @@ public final class ConstructionTask {
     }
 
     public static String validate(JsonValue args) {
-        return prepare(args, true);
+        return Plans.toJson(prepare(args, true));
+    }
+
+    public static Jval validatePlans(List<BuildPlan> plans, boolean allowMerge) {
+        if (!BuildTools.activeBuilder()) return errorJval("requires an active builder");
+        ConstructionTask task;
+        try {
+            task = new ConstructionTask(plans, allowMerge);
+        } catch (IllegalArgumentException e) {
+            return errorJval(e.getMessage());
+        }
+        return start(task, true);
     }
 
     public static String execute(JsonValue args) {
-        return prepare(args, false);
+        return Plans.toJson(prepare(args, false));
     }
 
     public static String resume(JsonValue args) {
@@ -108,84 +136,83 @@ public final class ConstructionTask {
         if (player.bestCore() == null && !state.rules.infiniteResources && !current.team.rules().infiniteResources) {
             return error("requires a core to resume construction");
         }
-        return start(new ConstructionTask(current), false);
+        return Plans.toJson(start(new ConstructionTask(current), false));
     }
 
-    private static String prepare(JsonValue args, boolean preview) {
-        if (args == null || !args.isObject()) return error("expected arguments");
-        if (args.has("config_item") || args.has("bridge_to")) return error("configuration belongs inside individual plans");
+    private static Jval prepare(JsonValue args, boolean preview) {
+        if (args == null || !args.isObject()) return errorJval("expected arguments");
+        if (args.has("config_item") || args.has("bridge_to")) return errorJval("configuration belongs inside individual plans");
         for (String flag : List.of("dry_run", "allow_merge")) {
-            if (args.has(flag) && !args.get(flag).isBoolean()) return error("expected boolean " + flag);
+            if (args.has(flag) && !args.get(flag).isBoolean()) return errorJval("expected boolean " + flag);
         }
         preview |= args.getBoolean("dry_run", false);
-        if (!preview && current != null && current.running()) return error("construction already running");
+        if (!preview && current != null && current.running()) return errorJval("construction already running");
         if (!preview && current != null && current.resumable()) {
-            return error("construction interrupted; resume or cancel task " + current.id + " first");
+            return errorJval("construction interrupted; resume or cancel task " + current.id + " first");
         }
-        if (!BuildTools.activeBuilder()) return error("requires an active builder");
+        if (!BuildTools.activeBuilder()) return errorJval("requires an active builder");
         ConstructionTask task;
         try {
             task = new ConstructionTask(args);
         } catch (IllegalArgumentException e) {
-            return error(e.getMessage());
+            return errorJval(e.getMessage());
         }
         return start(task, preview);
     }
 
-    private static String start(ConstructionTask task, boolean preview) {
+    private static Jval start(ConstructionTask task, boolean preview) {
         try {
             task.validateBridges();
         } catch (IllegalArgumentException e) {
-            return error(e.getMessage());
+            return errorJval(e.getMessage());
         }
         List<ConstructionPlan> pending = task.plans.stream().filter(p -> !p.built()).toList();
         for (var p : pending) {
             String issue = p.conflict();
             if (issue != null) {
-                return "{\"ok\":false,\"queued\":0,\"error\":" + quote("plan[" + p.index + "]: " + issue)
-                    + ",\"plan\":" + p.describe(false) + "}";
+                return Jval.newObject().put("ok", false).put("queued", 0)
+                    .put("error", "plan[" + p.index + "]: " + issue)
+                    .put("plan", p.describeJval(false));
             }
         }
         // 已建目标不再计费，但仍参与整单占地和物流冲突检查。
         if (pending.size() != task.plans.size()) {
             var errors = BuildSafety.check(task.plans.stream().map(p -> p.goal).toList(), task.allowMerge);
-            if (!errors.isEmpty()) return error(errors.get(0));
+            if (!errors.isEmpty()) return errorJval(errors.get(0));
         }
-        JsonValue check = task.submit(pending, true);
-        if (!check.getBoolean("ok")) return json(check);
+        BuildTools.BatchResult check = task.submit(pending, true);
+        if (!check.ok()) return check.toJval();
         task.selectBatch(pending);
-        if (task.batch.isEmpty() && !pending.isEmpty()) return error("bridge_to receiver unavailable");
+        if (task.batch.isEmpty() && !pending.isEmpty()) return errorJval("bridge_to receiver unavailable");
         if (preview) {
             if (task.batch.size() < pending.size()) {
-                JsonValue first = task.submit(task.batch, true);
-                if (!first.getBoolean("ok")) return json(first);
+                BuildTools.BatchResult first = task.submit(task.batch, true);
+                if (!first.ok()) return first.toJval();
             }
-            check.addChild("batch_size", new JsonValue(task.batchSize));
-            check.addChild("total", new JsonValue(task.plans.size()));
-            check.addChild("completed", new JsonValue(task.plans.size() - pending.size()));
-            return json(check);
+            return check.toJval()
+                .put("batch_size", task.batchSize)
+                .put("total", task.plans.size())
+                .put("completed", task.plans.size() - pending.size());
         }
         if (task.batch.isEmpty()) {
             task.status = "completed";
         } else {
-            JsonValue result = task.submit(task.batch, false);
-            if (!result.getBoolean("ok")) return json(result);
+            BuildTools.BatchResult result = task.submit(task.batch, false);
+            if (!result.ok()) return result.toJval();
         }
         for (var p : task.plans) p.checkpoint();
         task.lastProgress = now();
         if (task.id == 0) task.id = ++sequence;
         current = task;
-        return task.report();
+        return task.reportJval();
     }
 
     // BuildTools 原子校验后按输入顺序追加。只持有本次新增的计划对象，不按坐标认领。
-    private JsonValue submit(List<ConstructionPlan> targets, boolean preview) {
-        var input = new StringJoiner(",", "{\"dry_run\":" + preview + ",\"allow_merge\":" + allowMerge + ",\"plans\":[", "]}");
-        for (var p : targets) input.add(p.json);
+    private BuildTools.BatchResult submit(List<ConstructionPlan> targets, boolean preview) {
+        List<BuildPlan> goals = targets.stream().map(p -> p.goal).toList();
         int start = owner.plans.size;
-        var reader = new JsonReader();
-        JsonValue result = reader.parse(BuildTools.batchBuild(reader.parse(input.toString())));
-        if (!preview && result.getBoolean("ok")) {
+        BuildTools.BatchResult result = BuildTools.submitPlans(goals, allowMerge, preview);
+        if (!preview && result.ok()) {
             for (var p : targets) {
                 p.queued = owner.plans.get(start++);
                 p.missingSince = -1;
@@ -301,10 +328,10 @@ public final class ConstructionTask {
     }
 
     private boolean enqueue(List<ConstructionPlan> targets) {
-        JsonValue result = submit(targets, false);
-        if (result.getBoolean("ok")) return true;
-        failure = json(result);
-        stop("blocked", result.has("errors") ? result.get("errors").getString(0) : result.getString("error"));
+        BuildTools.BatchResult result = submit(targets, false);
+        if (result.ok()) return true;
+        failure = result.toJval();
+        stop("blocked", !result.errors().isEmpty() ? result.errors().get(0) : result.error());
         return false;
     }
 
@@ -354,28 +381,37 @@ public final class ConstructionTask {
     }
 
     private String report() {
+        return Plans.toJson(reportJval());
+    }
+
+    private Jval reportJval() {
         int completed = 0, queued = 0;
-        StringJoiner details = new StringJoiner(",", "[", "]");
+        Jval details = Jval.newArray();
         for (var p : plans) {
             if (p.built()) completed++;
             boolean inQueue = p.queued != null && owner.plans.contains(p.queued, true);
             if (inQueue) queued++;
-            details.add(p.describe(inQueue));
+            details.add(p.describeJval(inQueue));
         }
-        return "{\"ok\":true,\"task_id\":" + id + ",\"state\":" + quote(status) + ",\"reason\":" + quote(reason)
-            + ",\"unit_id\":" + ownerId + ",\"current_unit_id\":" + (player.dead() ? "null" : player.unit().id)
-            + ",\"resumable\":" + resumable() + ",\"resumes\":" + resumes
-            + ",\"construction_paused\":" + (running() && !owner.updateBuilding)
-            + ",\"failure\":" + failure + ",\"total\":" + plans.size() + ",\"completed\":" + completed
-            + ",\"remaining\":" + (plans.size() - completed) + ",\"batch_size\":" + batchSize
-            + ",\"queued\":" + queued + ",\"retries\":" + retries + ",\"plans\":" + details + "}";
+        Jval out = Jval.newObject().put("ok", true).put("task_id", id).put("state", status);
+        Plans.putNullable(out, "reason", reason);
+        out.put("unit_id", ownerId);
+        if (player.dead()) out.put("current_unit_id", Jval.NULL);
+        else out.put("current_unit_id", player.unit().id);
+        out.put("resumable", resumable()).put("resumes", resumes)
+            .put("construction_paused", running() && !owner.updateBuilding)
+            .put("failure", failure == null ? Jval.NULL : failure)
+            .put("total", plans.size()).put("completed", completed)
+            .put("remaining", plans.size() - completed).put("batch_size", batchSize)
+            .put("queued", queued).put("retries", retries).put("plans", details);
+        return out;
     }
 
-    private static String json(JsonValue value) {
-        return value.toJson(arc.util.serialization.JsonWriter.OutputType.json);
+    private static Jval errorJval(String reason) {
+        return Plans.putNullable(Jval.newObject().put("ok", false).put("queued", 0), "error", reason);
     }
 
     private static String error(String reason) {
-        return "{\"ok\":false,\"queued\":0,\"error\":" + quote(reason) + "}";
+        return Plans.toJson(errorJval(reason));
     }
 }

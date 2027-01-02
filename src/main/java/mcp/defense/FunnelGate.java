@@ -41,7 +41,7 @@ final class FunnelGate {
             }
         }
         var coverage = new TurretCoverage(center.x, center.y, Math.max(1, high));
-        var guns = read(coverage.report());
+        var guns = coverage.reportJval();
         var cells = newArray();
         for (Tile tile : mouth) {
             cells.add(newObject().put("at", xy(tile)).put("ready", coverage.ready(tile, false))

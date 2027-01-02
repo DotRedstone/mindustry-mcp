@@ -1,9 +1,11 @@
 package mcp.defense;
 
 import arc.util.serialization.Jval;
-import mcp.construction.BuildSafety;
+import mcp.core.GameGuards;
+import mcp.core.Plans;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
+import mindustry.entities.units.BuildPlan;
 import mindustry.type.Item;
 import mindustry.world.Build;
 import mindustry.world.Tile;
@@ -23,7 +25,7 @@ final class AirBattery {
     private final int amount;
     private final double range;
     private final Map<Item, Long> cost = new LinkedHashMap<>();
-    private final Set<Tile> reserved = BuildSafety.reservations(player.unit()).keySet();
+    private final Set<Tile> reserved = Plans.reservations(player.unit()).keySet();
     private final Set<Tile> path = new HashSet<>(), occupied = new HashSet<>();
 
     AirBattery(AirLine line, CoreBuild core) {
@@ -47,7 +49,7 @@ final class AirBattery {
 
     private boolean safe(Tile t) {
         if (t == null || t.block() != Blocks.air || t.floor().isLiquid || !t.floor().hasSurface()
-            || !GroundBattery.insideLimits(t) || reserved.contains(t) || occupied.contains(t) || path.contains(t)) return false;
+            || !GameGuards.insideLimits(t) || reserved.contains(t) || occupied.contains(t) || path.contains(t)) return false;
         for (var spawn : spawner.getSpawns()) if (t.within(spawn, state.rules.dropZoneRadius + tilesize)) return false;
         for (int d = 0; d < 4; d++) {
             Tile n = t.nearby(d);
@@ -121,7 +123,7 @@ final class AirBattery {
         return best;
     }
 
-    void choose(Jval result, AirLine.Layer layer, int limit) {
+    void choose(Jval result, List<BuildPlan> goals, AirLine.Layer layer, int limit) {
         result.put("stock_limited", !affordable(1)).put("drop_zone_radius_tiles", state.rules.dropZoneRadius / tilesize);
         if (!affordable(1)) throw new IllegalArgumentException("insufficient_materials_or_ammo");
         var ground = new EnemyRoutes(false, null, null);
@@ -145,6 +147,7 @@ final class AirBattery {
             if (site == null) break;
             site.tile.getLinkedTilesAs(gun, occupied::add);
             layer.add(site.x, site.y, 0, range);
+            goals.add(new BuildPlan(site.tile.x, site.tile.y, 0, gun));
             var turret = newObject().put("x", site.tile.x).put("y", site.tile.y).put("block", gun.name).put("rotation", 0);
             var order = newObject().put("action", "preview").put("item", Items.lead.name)
                 .put("amount", amount).put("x", site.tile.x).put("y", site.tile.y);

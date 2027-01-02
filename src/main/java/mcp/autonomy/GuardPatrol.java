@@ -6,7 +6,7 @@ import mindustry.gen.Unit;
 
 import java.util.StringJoiner;
 
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 import static mindustry.Vars.*;
 
 /** 由主线程驱动。驻守是单点路线，巡逻至少两点，二者共用一个追击锚点。 */

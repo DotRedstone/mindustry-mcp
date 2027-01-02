@@ -9,7 +9,8 @@ import java.util.Objects;
 import java.util.StringJoiner;
 import java.util.function.Function;
 
-import static mcp.JsonText.quote;
+import mcp.core.JsonText;
+import static mcp.core.JsonText.quote;
 
 /** 启动时一次性生成工具清单和分派表。HTTP 线程只读清单，调用由游戏主线程执行。 */
 final class ToolRegistry {

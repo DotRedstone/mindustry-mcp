@@ -14,7 +14,7 @@ import mindustry.world.blocks.units.RepairTower;
 import mindustry.world.blocks.units.RepairTurret;
 import mindustry.world.meta.BlockFlag;
 
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 import static mindustry.Vars.*;
 
 /** 主线程只读决策。等待时仍接管自主行为，移动和暂停其他行为由驱动器负责。 */

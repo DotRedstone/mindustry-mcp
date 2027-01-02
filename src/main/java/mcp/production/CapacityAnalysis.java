@@ -1,7 +1,7 @@
 package mcp.production;
 
-import mcp.JsonText;
-import mcp.mining.DrillOre;
+import mcp.core.JsonText;
+import mcp.core.DrillOre;
 
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.JsonWriter;

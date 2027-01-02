@@ -1,6 +1,7 @@
 package mcp;
 
-import mcp.construction.ConstructionTask;
+import mcp.core.Args;
+import mcp.core.Plans;
 import mcp.power.PowerAudit;
 
 import arc.*;
@@ -22,11 +23,13 @@ import mindustry.world.blocks.storage.CoreBlock.*;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static mindustry.Vars.*;
-import static mcp.JsonText.quote;
+import static mcp.core.JsonText.quote;
 
 /**
  * Pure headless Mindustry v160.9 client + Streamable HTTP MCP server.
@@ -42,6 +45,7 @@ import static mcp.JsonText.quote;
  */
 public class MindustryMcpServer implements ApplicationListener {
     private static final String VERSION = "0.2.10-dev-v160.9";
+    private static final int MAX_REQUEST_BYTES = 2 * 1024 * 1024;
     private final String bindHost;
     private final int mcpPort;
     private final String authToken;
@@ -136,7 +140,6 @@ public class MindustryMcpServer implements ApplicationListener {
         Core.app.addListener(new ApplicationListener() {
             public void update() {
                 driver.beforeLogic();
-                ConstructionTask.tick();
             }
         });
         Core.app.addListener(logic = new Logic());
@@ -209,7 +212,9 @@ public class MindustryMcpServer implements ApplicationListener {
         }
         if (!authToken.isEmpty()) {
             String auth = ex.getRequestHeaders().getFirst("Authorization");
-            if (auth == null || !auth.equals("Bearer " + authToken)) {
+            byte[] expected = ("Bearer " + authToken).getBytes(StandardCharsets.UTF_8);
+            byte[] actual = auth == null ? new byte[0] : auth.getBytes(StandardCharsets.UTF_8);
+            if (!MessageDigest.isEqual(actual, expected)) {
                 sendJson(ex, 401, "{\"error\":\"Unauthorized\"}");
                 return;
             }
@@ -228,7 +233,12 @@ public class MindustryMcpServer implements ApplicationListener {
             return;
         }
 
-        String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        byte[] raw = readRequestBody(ex.getRequestBody());
+        if (raw == null) {
+            sendJson(ex, 413, "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Request body too large\"}}");
+            return;
+        }
+        String body = new String(raw, StandardCharsets.UTF_8);
         JsonValue req;
         try {
             req = new JsonReader().parse(body);
@@ -236,10 +246,15 @@ public class MindustryMcpServer implements ApplicationListener {
             sendJson(ex, 400, "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}");
             return;
         }
+        if (req == null || !req.isObject()) {
+            sendJson(ex, 400, "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}");
+            return;
+        }
 
-        String method = req.getString("method", "");
+        String method = req.has("method") && req.get("method").isString() ? req.getString("method") : "";
         JsonValue idVal = req.get("id");
-        String idJson = idVal == null ? "null" : (idVal.isString() ? quote(idVal.asString()) : idVal.asString());
+        String idJson = idVal == null || idVal.isNull() ? "null"
+            : (idVal.isString() ? quote(idVal.asString()) : idVal.asString());
 
         String reqSession = ex.getRequestHeaders().getFirst("Mcp-Session-Id");
         ex.getResponseHeaders().set("Mcp-Session-Id", (reqSession != null && !reqSession.isBlank()) ? reqSession : sessionId);
@@ -270,29 +285,56 @@ public class MindustryMcpServer implements ApplicationListener {
             }
             if ("tools/call".equals(method)) {
                 JsonValue params = req.get("params");
-                String toolName = params.getString("name");
+                if (params == null || !params.isObject() || !params.has("name") || !params.get("name").isString()) {
+                    sendJson(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
+                    return;
+                }
                 JsonValue args = params.get("arguments");
-                String toolOutput = runOnMainThread(() -> tools.call(toolName, args));
+                if (args != null && !args.isNull() && !args.isObject()) {
+                    sendJson(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"error\":{\"code\":-32602,\"message\":\"Tool arguments must be an object\"}}");
+                    return;
+                }
+                String toolName = params.getString("name");
+                String toolOutput = runOnMainThread(() -> tools.call(toolName, args != null && args.isNull() ? null : args));
                 String res = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":" + quote(toolOutput) + "}]}}";
                 sendJson(ex, 200, res);
                 return;
             }
-            sendJson(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"error\":{\"code\":-32601,\"message\":\"Method not found: " + method + "\"}}");
+            sendJson(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"error\":{\"code\":-32601,\"message\":" + quote("Method not found: " + method) + "}}");
         } catch (Exception e) {
             sendJson(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"error\":{\"code\":-32000,\"message\":" + quote(e.toString()) + "}}");
         }
     }
 
+    private static byte[] readRequestBody(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int total = 0, read;
+        while ((read = in.read(buffer)) != -1) {
+            total += read;
+            if (total > MAX_REQUEST_BYTES) return null;
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
+    }
+
     private <T> T runOnMainThread(Callable<T> task) throws Exception {
         CompletableFuture<T> future = new CompletableFuture<>();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
         Core.app.post(() -> {
+            if (cancelled.get()) return;
             try {
                 future.complete(task.call());
             } catch (Throwable t) {
                 future.completeExceptionally(t);
             }
         });
-        return future.get(10, TimeUnit.SECONDS);
+        try {
+            return future.get(10, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            cancelled.set(true);
+            throw e;
+        }
     }
 
     String toolConnect(JsonValue args) {
@@ -421,18 +463,27 @@ public class MindustryMcpServer implements ApplicationListener {
     }
 
     String toolSendChat(JsonValue args) {
-        String msg = args != null ? args.getString("message", "") : "";
-        msg = msg.replace("\n", " ").trim();
-        if (msg.isEmpty()) return "{\"error\":\"empty message\"}";
+        String msg;
+        try {
+            msg = Args.reqString(args, "message").replace("\n", " ").trim();
+        } catch (IllegalArgumentException e) {
+            return "{\"ok\":false,\"sent\":false,\"error\":" + quote(e.getMessage()) + "}";
+        }
+        if (msg.isEmpty()) return "{\"ok\":false,\"sent\":false,\"error\":\"empty message\"}";
         Call.sendChatMessage(msg);
         return "{\"sent\":true,\"message\":" + quote(msg) + "}";
     }
 
     String toolMoveTo(JsonValue args) {
-        int x = args.getInt("x");
-        int y = args.getInt("y");
+        int x, y;
+        try {
+            x = Args.reqInt(args, "x");
+            y = Args.reqInt(args, "y");
+        } catch (IllegalArgumentException e) {
+            return "{\"ok\":false,\"moving\":false,\"error\":" + quote(e.getMessage()) + "}";
+        }
         if (!state.isGame() || player.dead() || world.tile(x, y) == null) {
-            return "{\"moving\":false,\"error\":\"no active unit or target out of bounds\"}";
+            return "{\"ok\":false,\"moving\":false,\"error\":\"no active unit or target out of bounds\"}";
         }
         driver.setMoveTargetTile(x, y);
         return "{\"moving\":true,\"target\":[" + x + "," + y + "]}";

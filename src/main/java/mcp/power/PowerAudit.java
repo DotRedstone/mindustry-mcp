@@ -2,7 +2,8 @@ package mcp.power;
 
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;
-import mcp.construction.BuildConfig;
+import mcp.core.Args;
+import mcp.core.GameGuards;
 import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
@@ -22,7 +23,7 @@ public final class PowerAudit {
     private PowerAudit() {}
 
     private static boolean active() {
-        return state.isGame() && player != null && player.team() != Team.derelict;
+        return GameGuards.activeTeam();
     }
 
     /** 保留 get_status.power 的整数口径，按全队合计后取整。 */
@@ -37,7 +38,7 @@ public final class PowerAudit {
         if (args != null) {
             if (!args.isObject()) return error("expected arguments");
             for (var arg : args) {
-                if (arg != args.get(arg.name) || !BuildConfig.integer(arg) || arg.asInt() < 1)
+                if (arg != args.get(arg.name) || !Args.isInt(arg) || arg.asInt() < 1)
                     return error("expected unique positive integer limits");
                 if (arg.name.equals("limit") && arg.asInt() <= 32) limit = arg.asInt();
                 else if (arg.name.equals("load_limit") && arg.asInt() <= 8) loadLimit = arg.asInt();

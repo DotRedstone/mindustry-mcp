@@ -1,4 +1,4 @@
-package mcp.mining;
+package mcp.core;
 
 import mindustry.type.Item;
 import mindustry.world.Tile;

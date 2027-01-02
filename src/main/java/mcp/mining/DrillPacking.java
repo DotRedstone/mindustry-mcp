@@ -1,7 +1,9 @@
 package mcp.mining;
 
-import mcp.construction.BuildConfig;
-import mcp.construction.BuildSafety;
+import mcp.core.Args;
+import mcp.core.DrillOre;
+import mcp.core.Plans;
+import mcp.logistics.PlanSafety;
 
 import arc.util.serialization.JsonValue;
 import mindustry.content.Blocks;
@@ -15,7 +17,7 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
 import java.util.*;
 
-import static mcp.JsonText.*;
+import static mcp.core.JsonText.*;
 import static mindustry.Vars.*;
 
 /** 按双排通道布置满钻，再检查连续出口和边角补位。 */
@@ -39,7 +41,7 @@ public final class DrillPacking {
         if (!state.isGame()) return error("not in game");
         if (args == null || !args.isObject()) return error("expected arguments object");
         for (String key : List.of("x", "y", "radius", "max_drills")) {
-            if (args.has(key) && !BuildConfig.integer(args.get(key))) return error("invalid " + key);
+            if (args.has(key) && !Args.isInt(args.get(key))) return error("invalid " + key);
         }
         for (String key : List.of("auto_build", "require_exit", "avoid_core", "dry_run")) {
             if (args.has(key) && !args.get(key).isBoolean()) return error("invalid " + key);
@@ -86,7 +88,7 @@ public final class DrillPacking {
         belt = new boolean[grid.length];
         boolean[] ore = new boolean[grid.length];
         boolean[] core = new boolean[grid.length];
-        Set<Tile> reserved = BuildSafety.reservations(player.unit()).keySet();
+        Set<Tile> reserved = Plans.reservations(player.unit()).keySet();
         for (int i = 0; i < grid.length; i++) {
             int x = left + drill.sizeOffset + i % stride - MARGIN;
             int y = bottom + drill.sizeOffset + i / stride - MARGIN;
@@ -331,7 +333,7 @@ public final class DrillPacking {
                 + ",\"est_items_per_sec\":" + round2(p.total * rate) + ",\"exit_tiles\":" + exits + "}");
             queue.add(new BuildPlan(x, y, 0, drill));
         }
-        var errors = BuildSafety.check(queue, false);
+        var errors = PlanSafety.check(queue, false);
         if (!errors.isEmpty()) return "{\"ok\":false,\"queued\":0,\"errors\":" + strArray(errors) + "}";
         if (autoBuild) {
             if (player.dead() || !player.unit().canBuild()) return error("no active builder");

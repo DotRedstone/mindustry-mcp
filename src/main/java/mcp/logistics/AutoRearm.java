@@ -125,8 +125,7 @@ public final class AutoRearm {
     public String supplyCommand(AutoSupply manual, JsonValue args) {
         if (args == null || !args.isObject() || !args.has("action") || !args.get("action").isString()
             || !"start".equals(args.getString("action"))) return manual.command(args);
-        Jval current = Jval.read(trip.status());
-        if (current.getBool("cargo_protected", false) || active() && !"to_core".equals(current.getString("phase"))) {
+        if (trip.isCargoProtected() || active() && !trip.isToCore()) {
             return Jval.newObject().put("ok", false).put("error", "rearm_busy")
                 .put("active", manual.active()).toString(Jval.Jformat.plain);
         }
@@ -145,7 +144,7 @@ public final class AutoRearm {
 
     public String status() {
         Jval out = area == null ? Jval.newObject() : area.describe().put("scan", scan);
-        Jval order = Jval.read(trip.status());
+        Jval order = trip.statusJval();
         if (active()) out.put("trip", order);
         if (reason != null) out.put("reason", reason);
         return out.put("ok", true).put("enabled", enabled()).put("active", active())
@@ -173,7 +172,7 @@ public final class AutoRearm {
     private void finish(String end, String why) {
         if (active()) {
             trip.stop();
-            delivered += Jval.read(trip.status()).getInt("delivered", 0);
+            delivered += trip.deliveredCount();
         }
         owner = null;
         unit = null;
@@ -205,7 +204,7 @@ public final class AutoRearm {
                 return;
             }
             // 手工请求也可能没有反馈，不能在交还机体后自动补发。
-            if ("feedback_timeout".equals(Jval.read(handoff.status()).getString("reason", null))) {
+            if ("feedback_timeout".equals(handoff.lastReason())) {
                 finish("failed", "supply_feedback_timeout");
                 return;
             }
@@ -232,9 +231,9 @@ public final class AutoRearm {
             reason = snapshot.needs() > 0 ? "insufficient_stock" : "no_demand";
             return;
         }
-        String result = trip.command(batch.order(area.reserve()));
-        if (!active()) {
-            finish("failed", Jval.read(result).getString("error"));
+        String err = trip.startDirect(batch.order(area.reserve()));
+        if (err != null) {
+            finish("failed", err);
             return;
         }
         phase = "running";
@@ -261,13 +260,12 @@ public final class AutoRearm {
     // 只在终态读取一次定点任务结果。反馈不足、身份变化或残货均禁止自动重开。
     private void settle() {
         if (active()) return;
-        Jval end = Jval.read(trip.status());
-        delivered += end.getInt("delivered", 0);
-        reason = end.getString("reason", null);
-        if ("completed".equals(end.getString("phase"))) {
+        delivered += trip.deliveredCount();
+        reason = trip.lastReason();
+        if (trip.isCompleted()) {
             completed++;
             last = batch.target().pos();
-        } else if (end.getBool("cargo_protected", false) || ("failed".equals(end.getString("phase"))
+        } else if (trip.isCargoProtected() || (trip.isFailed()
             && !"insufficient_stock".equals(reason) && !"target_rejected".equals(reason))) {
             finish("failed", reason);
             return;

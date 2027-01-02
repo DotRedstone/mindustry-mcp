@@ -2,6 +2,8 @@ package mcp.construction;
 
 import arc.math.geom.Point2;
 import arc.util.serialization.JsonValue;
+import mcp.core.Args;
+import mcp.core.Plans;
 import mindustry.entities.units.BuildPlan;
 import mindustry.type.Item;
 import mindustry.world.Tile;
@@ -22,15 +24,36 @@ public final class BuildConfig {
             layout = Map.of();
             return;
         }
-        layout = BuildSafety.reservations(player.unit());
+        layout = Plans.reservations(player.unit());
         for (BuildPlan plan : plans) {
             plan.tile().getLinkedTilesAs(plan.block, tile -> layout.put(tile, plan));
         }
     }
 
-    // JsonValue.getInt 会把布尔值、小数、数字字符串转换成整数，并截断过大的 long。
     public static boolean integer(JsonValue value) {
-        return value != null && value.isLong() && value.asLong() == value.asInt();
+        return Args.isInt(value);
+    }
+
+    static String applyItem(BuildPlan plan, Item selected) {
+        if (!plan.block.configurations.containsKey(Item.class)) return plan.block.name + " does not support config_item";
+        if (selected == null) return "unknown config_item";
+        // 与原版 ItemSelection 的可选物品范围一致。
+        if (!selected.unlockedNow() || !selected.isOnPlanet(state.getPlanet()) || selected.isHidden()) {
+            return "config_item unavailable: " + selected.name;
+        }
+        plan.config = selected;
+        return null;
+    }
+
+    static String applyBridge(BuildPlan plan, int x, int y) {
+        if (!(plan.block instanceof ItemBridge bridge)) return plan.block.name + " does not support bridge_to";
+        if (world.tile(x, y) == null) return "bridge_to outside map";
+        if (x == plan.x && y == plan.y) return "bridge_to cannot link to itself";
+        if (!bridge.positionsValid(plan.x, plan.y, x, y)) {
+            return "bridge_to must be in the same row or column within range " + bridge.range;
+        }
+        plan.config = new Point2(x - plan.x, y - plan.y);
+        return null;
     }
 
     static String apply(BuildPlan plan, JsonValue args) {
@@ -42,25 +65,14 @@ public final class BuildConfig {
             if (!item.isString() || item.asString().isBlank()) return "config_item must be a non-empty item name";
             String name = item.asString().trim();
             Item selected = content.items().find(i -> i.name.equalsIgnoreCase(name));
-            if (selected == null) return "unknown config_item";
-            // 与原版 ItemSelection 的可选物品范围一致。
-            if (!selected.unlockedNow() || !selected.isOnPlanet(state.getPlanet()) || selected.isHidden()) {
-                return "config_item unavailable: " + selected.name;
-            }
-            plan.config = selected;
+            return applyItem(plan, selected);
         }
         if (target != null) {
-            if (!(plan.block instanceof ItemBridge bridge)) return plan.block.name + " does not support bridge_to";
-            if (!target.isArray() || target.size != 2 || !integer(target.get(0)) || !integer(target.get(1))) {
+            if (!(plan.block instanceof ItemBridge)) return plan.block.name + " does not support bridge_to";
+            if (!target.isArray() || target.size != 2 || !Args.isInt(target.get(0)) || !Args.isInt(target.get(1))) {
                 return "bridge_to must be an array of two integer coordinates";
             }
-            int x = target.getInt(0), y = target.getInt(1);
-            if (world.tile(x, y) == null) return "bridge_to outside map";
-            if (x == plan.x && y == plan.y) return "bridge_to cannot link to itself";
-            if (!bridge.positionsValid(plan.x, plan.y, x, y)) {
-                return "bridge_to must be in the same row or column within range " + bridge.range;
-            }
-            plan.config = new Point2(x - plan.x, y - plan.y);
+            return applyBridge(plan, target.getInt(0), target.getInt(1));
         }
         return null;
     }
