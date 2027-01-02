@@ -17,6 +17,15 @@ import static mindustry.Vars.*;
 final class MatchOutcomeTest {
     private static void check(MindustryMcpServer server, int cores, boolean over, String result, Team winner) {
         var value = new JsonReader().parse(server.toolGetStatus());
+        if (!value.has("construction_task") || !value.has("power_alert")) {
+            throw new AssertionError("missing summary fields: " + value);
+        }
+        var task = value.get("construction_task");
+        var alert = value.get("power_alert");
+        if (!task.has("state") || !alert.has("deficit_grids") || !alert.has("unpowered_loads")
+            || !alert.has("critical_affected")) {
+            throw new AssertionError("invalid summary structure: " + value);
+        }
         if (value.getInt("core_count") != cores || value.has("core") != (cores > 0)
             || value.getBoolean("game_over") != over || !value.getString("result").equals(result)
             || !(winner == null ? value.get("winner_team").isNull() : winner.name.equals(value.getString("winner_team")))) {

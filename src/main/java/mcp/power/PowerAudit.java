@@ -32,6 +32,22 @@ public final class PowerAudit {
         return totals(grids).toString(Jformat.plain);
     }
 
+    public static String alertSummary() {
+        if (!active()) return "{\"deficit_grids\":0,\"unpowered_loads\":0,\"critical_affected\":0}";
+        var grids = scan(true);
+        int deficit = 0, unpowered = 0, critical = 0;
+        for (var g : grids) {
+            if (g.reading.needed > g.reading.produced) deficit++;
+            unpowered += g.unpowered;
+            critical += g.critical;
+        }
+        return newObject()
+            .put("deficit_grids", deficit)
+            .put("unpowered_loads", unpowered)
+            .put("critical_affected", critical)
+            .toString(Jformat.plain);
+    }
+
     public static String audit(JsonValue args) {
         if (!active()) return error("requires an active team");
         int limit = 12, loadLimit = 4;

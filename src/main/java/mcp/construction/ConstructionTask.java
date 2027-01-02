@@ -366,6 +366,27 @@ public final class ConstructionTask {
         return current.report();
     }
 
+    public static String statusSummary() {
+        if (current == null || !current.sameGame()) {
+            return "{\"state\":\"idle\",\"task_id\":null,\"completed\":0,\"total\":0,\"remaining\":0,\"queued\":0,\"resumable\":false,\"paused\":false}";
+        }
+        int completed = 0, queued = 0;
+        for (var p : current.plans) {
+            if (p.built()) completed++;
+            if (p.queued != null && current.owner.plans.contains(p.queued, true)) queued++;
+        }
+        Jval out = Jval.newObject()
+            .put("state", current.status)
+            .put("task_id", current.id)
+            .put("completed", completed)
+            .put("total", current.plans.size())
+            .put("remaining", current.plans.size() - completed)
+            .put("queued", queued)
+            .put("resumable", current.resumable())
+            .put("paused", current.running() && !current.owner.updateBuilding);
+        return Plans.toJson(Plans.putNullable(out, "reason", current.reason));
+    }
+
     private boolean matches(JsonValue args) {
         return args == null || (args.isObject() && (!args.has("task_id")
             || (args.get("task_id").isLong() && args.getLong("task_id") == id)));

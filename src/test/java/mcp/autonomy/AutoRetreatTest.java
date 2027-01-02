@@ -63,6 +63,7 @@ public final class AutoRetreatTest {
             && status(mode).getDouble("retreat_pct") == 30, mode.status());
 
         facilities(mode, u);
+        shelterRelease(mode, u);
         evasion(mode, u);
         configure(mode, "{enabled:false}");
         check(!mode.retreating() && phase(mode, "off") && mode.update(u) == null, mode.status());
@@ -113,6 +114,53 @@ public final class AutoRetreatTest {
         check(mode.update(u) == null && reason(mode, "no_safe_site"), mode.status());
         u.health = u.maxHealth;
         check(mode.update(u) == null && !mode.retreating(), mode.status());
+    }
+
+    private static void shelterRelease(AutoRetreat mode, Unit u) {
+        world.tile(16, 16).setAir();
+        world.tile(24, 24).setAir();
+        world.tile(9, 9).setBlock(Blocks.coreShard, u.team, 0);
+        var core = world.build(9, 9);
+        mode.reset();
+        configure(mode, "{enabled:true,retreat_pct:30,resume_pct:80}");
+        u.set(core);
+        u.health = u.maxHealth * 0.2f;
+        // 到达核心后前 179 帧继续等待，满 180 帧仍无修理设施且未回血则释放撤退锁。
+        for (int i = 0; i < 179; i++) {
+            check(mode.update(u) == null && mode.retreating() && phase(mode, "waiting")
+                && reason(mode, "core_shelter"), "frame " + i + ": " + mode.status());
+        }
+        check(mode.update(u) == null && !mode.retreating() && reason(mode, "no_repair_facility"),
+            "must release after shelter timeout: " + mode.status());
+        // 释锁后不抖动重触发。
+        for (int i = 0; i < 30; i++) {
+            check(mode.update(u) == null && !mode.retreating() && reason(mode, "no_repair_facility"),
+                "released must stay unlocked: " + mode.status());
+        }
+        // 受到新伤害立即重新撤退。
+        u.health = u.maxHealth * 0.15f;
+        check(mode.retreating() == false, "precondition");
+        mode.update(u);
+        check(mode.retreating() && reason(mode, "core_shelter"), "new damage must re-enter retreat: " + mode.status());
+        // 外部缓慢回血会重置计时，不提前误释放。
+        for (int i = 0; i < 150; i++) mode.update(u);
+        u.health = u.maxHealth * 0.25f;
+        mode.update(u);
+        for (int i = 0; i < 150; i++) {
+            check(mode.update(u) == null && mode.retreating(), "healing should reset timer: " + mode.status());
+        }
+        // 继续不回血至释锁。
+        for (int i = 0; i < 35; i++) mode.update(u);
+        check(!mode.retreating() && reason(mode, "no_repair_facility"), "should release after healing stops: " + mode.status());
+        // 新建可用修理设施后自动重新撤退去回血。
+        world.tile(16, 16).setBlock(Blocks.repairPoint, u.team, 0);
+        world.build(16, 16).potentialEfficiency = 1;
+        for (int i = 0; i < 65; i++) mode.update(u);
+        check(mode.retreating() && reason(mode, "repair_facility"), "new repair facility should trigger retreat: " + mode.status());
+        world.tile(16, 16).setAir();
+        world.tile(9, 9).setAir();
+        mode.reset();
+        configure(mode, "{enabled:true}");
     }
 
     private static void evasion(AutoRetreat mode, Unit u) {

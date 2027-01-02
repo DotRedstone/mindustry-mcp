@@ -1,5 +1,6 @@
 package mcp;
 
+import mcp.construction.ConstructionTask;
 import mcp.core.Args;
 import mcp.core.Plans;
 import mcp.power.PowerAudit;
@@ -423,6 +424,8 @@ public class MindustryMcpServer implements ApplicationListener {
         }
 
         sb.append(",\"power\":").append(PowerAudit.status());
+        sb.append(",\"power_alert\":").append(PowerAudit.alertSummary());
+        sb.append(",\"construction_task\":").append(ConstructionTask.statusSummary());
         sb.append(",\"players\":[");
         boolean firstPlayer = true;
         for (Player pl : Groups.player) {

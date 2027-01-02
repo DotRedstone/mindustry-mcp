@@ -20,6 +20,8 @@ import static mindustry.Vars.*;
 /** 主线程只读决策。等待时仍接管自主行为，移动和暂停其他行为由驱动器负责。 */
 public final class AutoRetreat {
     private static final int scanFrames = 12;
+    private static final int shelterReleaseFrames = 180;
+    private static final int repairRecheckFrames = 60;
     private static final float sight = 32 * tilesize;
     private record Config(boolean enabled, double retreat, double resume, int x, int y) {}
     private static final Config defaults = new Config(false, 30, 80, -1, -1);
@@ -27,6 +29,10 @@ public final class AutoRetreat {
     private Unit owner;
     private boolean active;
     private int untilScan;
+    private int shelterFrames;
+    private int repairRecheck;
+    private float shelterHealth = Float.NaN;
+    private float releasedAtHealth = Float.NaN;
     private Building site;
     private Position goal;
     private String phase = "off", reason = "disabled";
@@ -56,6 +62,9 @@ public final class AutoRetreat {
             // 重发配置时保留同一机体在两个阈值之间的撤退状态。
             if (owner != player.unit()) respawn();
             clearGoal();
+            resetShelter();
+            releasedAtHealth = Float.NaN;
+            repairRecheck = 0;
             phase = active ? "waiting" : "monitoring";
             reason = "configured";
         }
@@ -96,8 +105,16 @@ public final class AutoRetreat {
         owner = null;
         active = false;
         clearGoal();
+        resetShelter();
+        releasedAtHealth = Float.NaN;
+        repairRecheck = 0;
         phase = config.enabled ? "monitoring" : "off";
         reason = config.enabled ? "awaiting_unit" : "disabled";
+    }
+
+    private void resetShelter() {
+        shelterFrames = 0;
+        shelterHealth = Float.NaN;
     }
 
     private void clearGoal() {
@@ -124,9 +141,33 @@ public final class AutoRetreat {
         if (active ? pct >= config.resume : pct > config.retreat) {
             if (active) clearGoal();
             active = false;
+            resetShelter();
+            releasedAtHealth = Float.NaN;
+            repairRecheck = 0;
             phase = "monitoring";
             reason = pct >= config.resume ? "recovered" : "above_retreat_threshold";
             return null;
+        }
+        // 核心本身不提供治疗，释锁后仅在受新伤害或出现真实修理设施时重新撤退。
+        if (!active && !Float.isNaN(releasedAtHealth)) {
+            if (u.health < releasedAtHealth - 0.01f) {
+                releasedAtHealth = Float.NaN;
+                repairRecheck = 0;
+            } else {
+                if (repairRecheck <= 0) {
+                    repairRecheck = repairRecheckFrames;
+                    if (hasSafeRepairFacility(u)) {
+                        releasedAtHealth = Float.NaN;
+                    }
+                } else {
+                    repairRecheck--;
+                }
+                if (!Float.isNaN(releasedAtHealth)) {
+                    phase = "monitoring";
+                    reason = "no_repair_facility";
+                    return null;
+                }
+            }
         }
         active = true;
         if (untilScan <= 0 || (site != null && !usable(u, site))
@@ -140,9 +181,39 @@ public final class AutoRetreat {
         }
         untilScan--;
         if (goal == null || (u.within(goal, tilesize) && world.isInMapArea(u.tileX(), u.tileY()))) {
+            if (site instanceof CoreBuild && u.within(site, tilesize) && "core_shelter".equals(reason)) {
+                if (!Float.isNaN(shelterHealth) && u.health > shelterHealth + 0.01f) {
+                    shelterFrames = 0;
+                    shelterHealth = u.health;
+                } else {
+                    shelterHealth = u.health;
+                    shelterFrames++;
+                    if (shelterFrames >= shelterReleaseFrames) {
+                        choose(u);
+                        if (site instanceof CoreBuild && "core_shelter".equals(reason)) {
+                            active = false;
+                            releasedAtHealth = u.health;
+                            repairRecheck = repairRecheckFrames;
+                            clearGoal();
+                            resetShelter();
+                            phase = "monitoring";
+                            reason = "no_repair_facility";
+                            return null;
+                        }
+                        resetShelter();
+                        if (goal != null && !u.within(goal, tilesize)) {
+                            phase = "moving";
+                            return goal;
+                        }
+                    }
+                }
+            } else {
+                resetShelter();
+            }
             phase = "waiting";
             return null;
         }
+        resetShelter();
         phase = "moving";
         return goal;
     }
@@ -156,8 +227,13 @@ public final class AutoRetreat {
             || (b.block instanceof RepairTower && !b.isHealSuppressed()));
     }
 
-    private void choose(Unit u) {
-        clearGoal();
+    private boolean hasSafeRepairFacility(Unit u) {
+        if (config.x >= 0) return false;
+        var threat = scanThreat(u);
+        return threat.margin > 0 && nearest(u, indexer.getFlagged(u.team, BlockFlag.repair), threat) != null;
+    }
+
+    private static Threat scanThreat(Unit u) {
         var threat = new Threat();
         Units.nearbyEnemies(u.team, u.x, u.y, sight, enemy -> {
             if (enemy.team != Team.derelict && enemy.isValid() && enemy.type.canAttack && enemy.type.targetAir
@@ -169,6 +245,12 @@ public final class AutoRetreat {
                 threat.consider(u, b, turret.range);
             }
         });
+        return threat;
+    }
+
+    private void choose(Unit u) {
+        clearGoal();
+        var threat = scanThreat(u);
         if (threat.margin <= 0) {
             goal = threat.escape(u);
             reason = goal == null ? "no_escape" : "evading";
