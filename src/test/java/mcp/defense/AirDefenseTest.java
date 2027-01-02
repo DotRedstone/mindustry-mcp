@@ -205,6 +205,34 @@ public final class AirDefenseTest {
         for (var gun : guns) gun.tile.setAir();
     }
 
+    private static void industryPerimeterAudit() {
+        var reader = new JsonReader();
+        // 空防时调用无端点 action=audit 应返回暴露的核心/发电/工厂
+        var before = reader.parse(AirDefense.plan(reader.parse("{action:audit}")));
+        check(before.getBoolean("ok") && before.getBoolean("dry_run") && before.has("industry_perimeter"),
+            "missing industry_perimeter: " + before);
+        var bp = before.get("industry_perimeter");
+        check(bp.getInt("assets_total") >= 3 && bp.getInt("exposed_total") >= 3
+            && bp.getInt("intercepted_total") == 0, "expected exposed assets before AA: " + bp);
+
+        // 在出生点 (8,17) 与 core(82,112)/solar(58,106)/smelter(102,106) 航线前移拦截处放 2 座满弹 scatter
+        var g1 = scatter(30, 42);
+        var g2 = scatter(48, 56);
+        var after = reader.parse(AirDefense.plan(reader.parse("{action:audit}")));
+        var ap = after.get("industry_perimeter");
+        check(after.getBoolean("ok") && ap.getInt("exposed_total") == 0
+            && ap.getInt("intercepted_total") == ap.getInt("assets_total")
+            && ap.getFloat("min_fire_chord_tiles", 0f) > 10f,
+            "expected all industry intercepted after forward AA: " + ap);
+
+        // 仅传部分端点时依然必须报错且不返回 current
+        var partial = reader.parse(AirDefense.plan(reader.parse("{action:audit,from_x:1}")));
+        check(!partial.getBoolean("ok") && !partial.has("current"), "partial audit endpoints must fail: " + partial);
+
+        g1.tile.setAir();
+        g2.tile.setAir();
+    }
+
     public static void run() {
         world.loadGenerator(164, 136, tiles -> {
             tiles.fill();
@@ -236,6 +264,7 @@ public final class AirDefenseTest {
             spawner.getSpawns().add(spawn);
             limits();
             buildAndLoad();
+            industryPerimeterAudit();
             check(stock.get(Items.lead) == 1000 && stock.get(Items.copper) == 1000, "stock changed");
         } finally {
             state.rules.dropZoneRadius = radius;

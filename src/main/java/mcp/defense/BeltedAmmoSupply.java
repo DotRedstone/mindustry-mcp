@@ -387,7 +387,7 @@ final class BeltedAmmoSupply {
                 int dx = x - inlet.x, dy = y - inlet.y;
                 // 排除前线敌军侧；弧形包围阵侧翼明显远离出生点的安全矿仍允许接入。
                 if (dx * fx + dy * fy > 2) {
-                    if (inletSpawnDist < 0 || nearestSpawnDist(x, y) <= inletSpawnDist + 12.0) continue;
+                    if (inletSpawnDist < 0 || nearestSpawnDist(x, y) <= inletSpawnDist + 2.0) continue;
                 }
                 int d2 = dx * dx + dy * dy;
                 if (d2 > SEARCH_RADIUS * SEARCH_RADIUS) continue;

@@ -159,7 +159,7 @@ final class ToolCatalog {
 
     private static void defense(ToolRegistry.Builder tools) {
         tools.add("survey_map", MapSurvey::survey,
-            "Read-only whole-map survey and seal verification. Without verify_seals returns map_size, core, spawns, drop_zone_radius_tiles, wave schedule (has_naval_waves), enemy ground/naval routes, natural chokepoints (excluding near-core pseudo-chokes, with facing, seal_segment, nearest_copper/coal), global 8-connected Dinic vertex min-cut recommended_fronts (with wing_seals), recommended_seals (strict {x1,y1,x2,y2} segments for seal_wall/verify_seals), recommended_coastal_fronts (shoreline naval defenses near core), recommended_air_fronts (scatter AA lines against cross-water/off-axis spawns), forward_seals_verified, recommended_power_sites (safe shallow water near coal), ore clusters (with safe_zone), sand flats, shallow water near coal, derelict ruins and a 60x60 macro ASCII map. Pass verify_seals (1..24 [{x1,y1,x2,y2}]) to run exact BFS leak detection with suggested_snap endpoints.",
+            "Read-only whole-map survey and seal verification. Without verify_seals returns map_size, core, spawns, drop_zone_radius_tiles, wave schedule (has_naval_waves), enemy ground/naval routes, natural chokepoints (excluding near-core pseudo-chokes, with facing, seal_segment, nearest_copper/coal), global 8-connected Dinic vertex min-cut recommended_fronts (with wing_seals), recommended_seals (strict {x1,y1,x2,y2} segments for seal_wall/verify_seals), recommended_coastal_fronts (shoreline naval defenses near core), recommended_air_fronts (forward perimeter scatter AA set-cover wrapping all safe industry, wall_layers=0), air_perimeter_coverage_pct, forward_seals_verified, recommended_power_sites (safe shallow water near coal), ore clusters (with safe_zone), sand flats, shallow water near coal, derelict ruins and a 60x60 macro ASCII map. Pass verify_seals (1..24 [{x1,y1,x2,y2}]) to run exact BFS leak detection with suggested_snap endpoints.",
             """
             {"include_ascii":{"type":"boolean","default":true},
              "ore_limit":{"type":"integer","minimum":1,"maximum":64,"default":32},
@@ -167,18 +167,19 @@ final class ToolCatalog {
                "x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}}}}}
             """);
         tools.add("plan_belted_defense", BeltedDefense::plan,
-            "Algorithmic defense planner (preview by default; pass execute=true to start or FIFO-queue construction directly without copying plans). Use mode=front_line with x,y,facing (from survey_map.recommended_fronts) to generate walls + menders + zero-backflow underflow-gate zipper turrets; auto_supply_ammo defaults to true and bundles local copper/lead drills (or coal drill + graphite-press for hail) and isolated bridged ammo belts into one task (fails closed with ok=false when no ammo route exists; skips menders cleanly when core lead < 25). Use mode=belt_aa (x,y optional: auto-scans all friendly lead/metaglass/scrap belts) to tap scatter AA guns onto a lead bus with overflow back to core. Use mode=seal_wall with segments (1..24 {x1,y1,x2,y2}, e.g. survey_map.recommended_seals directly) to snap and rasterize side-passage and wing sealing walls.",
+            "Algorithmic defense planner (preview by default; pass execute=true to start or FIFO-queue construction directly without copying plans). Use mode=front_line with x,y,facing (from survey_map.recommended_fronts or recommended_air_fronts with wall_layers=0) to generate walls + menders + zero-backflow underflow-gate zipper turrets; auto_supply_ammo defaults to true and bundles local copper/lead drills (or coal drill + graphite-press for hail) and isolated bridged ammo belts into one task (fails closed with ok=false when no ammo route exists; skips menders cleanly when core lead < 25). Use mode=belt_aa (x,y optional: auto-scans all friendly lead/metaglass/scrap belts; set spread=true to distribute scatter AA across all ammo belts wrapping unprotected factories/generators/core/drills with overflow back to core). Use mode=seal_wall with segments (1..24 {x1,y1,x2,y2}, e.g. survey_map.recommended_seals directly) to snap and rasterize side-passage and wing sealing walls.",
             """
             {"mode":{"type":"string","enum":["front_line","belt_aa","seal_wall"]},
              "x":{"type":"integer"},"y":{"type":"integer"},
              "facing":{"type":"integer","minimum":0,"maximum":3},
              "width":{"type":"integer","minimum":3,"maximum":16,"default":8},
              "turret":{"type":"string","enum":["duo","hail","scatter","arc"],"default":"duo"},
-             "wall_layers":{"type":"integer","minimum":1,"maximum":2,"default":1},
+             "wall_layers":{"type":"integer","minimum":0,"maximum":2,"default":1},
              "menders":{"type":"boolean","default":true},
              "auto_supply_ammo":{"type":"boolean","default":true},
-             "count":{"type":"integer","minimum":1,"maximum":6,"default":3},
+             "count":{"type":"integer","minimum":1,"maximum":16,"default":3},
              "side":{"type":"string","enum":["auto","left","right"],"default":"auto"},
+             "spread":{"type":"boolean","default":false,"description":"For belt_aa: distribute scatter AA across all friendly lead/metaglass/scrap belts to wrap unprotected assets and flight rays."},
              "segments":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"object","required":["x1","y1","x2","y2"],"properties":{
                "x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}}}},
              "snap_to_barrier":{"type":"boolean","default":true},
@@ -217,7 +218,7 @@ final class ToolCatalog {
             "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """, "gate_x", "gate_y", "axis", "segments");
         tools.add("plan_air_defense", AirDefense::plan,
-            "Audit and emergency fallback tool only — produces bare un-belted guns requiring manual lead. For automated anti-air always use plan_belted_defense(mode=belt_aa) first. Check continuous, gaps and inner_uncovered near core, generators and factories.",
+            "Audit and emergency fallback tool only — produces bare un-belted guns requiring manual lead. For automated anti-air always use survey_map.recommended_air_fronts + plan_belted_defense(mode=front_line/belt_aa, spread=true) first. Call action=audit with no endpoints to audit full-base industry_perimeter interception (core, generators, factories, drills, min_fire_chord_tiles, exposed_total). With endpoints, also checks line continuous, gaps and inner_uncovered.",
             """
             {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
              "from_x":{"type":"integer"},"from_y":{"type":"integer"},"to_x":{"type":"integer"},"to_y":{"type":"integer"},
@@ -226,7 +227,7 @@ final class ToolCatalog {
              "inner_points":{"type":"array","maxItems":32,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}},
              "max_turrets":{"type":"integer","minimum":1,"maximum":12,"default":6},
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
-            """, "from_x", "from_y", "to_x", "to_y");
+            """);
         tools.add("plan_coastal_defense", CoastalDefense::plan,
             "Preview shore guns, walls and ammo. Check ground_current and ground_routes for land flanks before building. Preserve sampled land corridors. Audit naval outside_routes and first_distance_tiles. Air coverage is over water only. Load and audit again.",
             """

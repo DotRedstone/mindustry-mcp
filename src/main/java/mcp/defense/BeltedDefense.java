@@ -21,6 +21,7 @@ import mindustry.world.Tile;
 import mindustry.world.blocks.defense.turrets.ItemTurret;
 import mindustry.world.blocks.distribution.Conveyor;
 import mindustry.world.blocks.distribution.Junction;
+import mindustry.world.blocks.power.PowerGenerator;
 import mindustry.world.blocks.production.Drill;
 import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.blocks.sandbox.ItemSource;
@@ -35,7 +36,7 @@ import static mindustry.Vars.*;
 /** 只读传送带驱动防线生成器：前线零回流拉链供弹炮阵与铅带顺挂防空。 */
 public final class BeltedDefense {
     private static final Set<String> FIELDS = Set.of(
-        "mode", "x", "y", "facing", "width", "turret", "wall_layers", "menders", "count", "side",
+        "mode", "x", "y", "facing", "width", "turret", "wall_layers", "menders", "count", "side", "spread",
         "auto_supply_ammo", "segments", "snap_to_barrier", "block", "dry_run", "execute"
     );
     private static final Set<String> SEAL_FIELDS = Set.of("x1", "y1", "x2", "y2");
@@ -124,7 +125,7 @@ public final class BeltedDefense {
             case "arc" -> Blocks.arc;
             default -> throw new IllegalArgumentException("turret must be duo, hail, scatter or arc");
         };
-        int wallLayers = Args.optInt(args, "wall_layers", 1, 1, 2);
+        int wallLayers = Args.optInt(args, "wall_layers", 1, 0, 2);
         boolean wantMenders = Args.optBool(args, "menders", true);
         boolean mendersSkippedForLead = false;
         if (wantMenders && !state.rules.infiniteResources) {
@@ -139,23 +140,31 @@ public final class BeltedDefense {
         boolean requiresPower = turret == Blocks.arc;
         FrontAttempt chosen = tryFrontAt(ox, oy, facing, width, turret, wallLayers, wantMenders,
             mendersSkippedForLead, autoSupply, requiresPower);
-        if (chosen == null) {
+        if (chosen == null || (autoSupply && !requiresPower && !chosen.ammoSupplied)) {
             int fx = Geometry.d4x(facing), fy = Geometry.d4y(facing);
             int bx = -fx, by = -fy;
             int sideRot = (facing + 1) % 4;
             int lx = Geometry.d4x(sideRot), ly = Geometry.d4y(sideRot);
             int[][] nudges = {
-                {bx, by}, {2 * bx, 2 * by}, {3 * bx, 3 * by},
-                {2 * bx + 2 * lx, 2 * by + 2 * ly}, {2 * bx - 2 * lx, 2 * by - 2 * ly}
+                {bx, by}, {2 * bx, 2 * by}, {3 * bx, 3 * by}, {4 * bx, 4 * by}, {5 * bx, 5 * by},
+                {2 * bx + 2 * lx, 2 * by + 2 * ly}, {2 * bx - 2 * lx, 2 * by - 2 * ly},
+                {4 * bx + 2 * lx, 4 * by + 2 * ly}, {4 * bx - 2 * lx, 4 * by - 2 * ly},
+                {2 * lx, 2 * ly}, {-2 * lx, -2 * ly}, {4 * lx, 4 * ly}, {-4 * lx, -4 * ly},
+                {-bx, -by}, {-2 * bx, -2 * by}
             };
+            int minGoodGuns = turret == Blocks.scatter ? 3 : 4;
             for (int[] off : nudges) {
                 int ax = ox + off[0], ay = oy + off[1];
                 if (world.tile(ax, ay) == null) continue;
                 FrontAttempt cand = tryFrontAt(ax, ay, facing, width, turret, wallLayers, wantMenders,
                     mendersSkippedForLead, autoSupply, requiresPower);
                 if (cand == null) continue;
-                if (chosen == null || (cand.ammoSupplied && !chosen.ammoSupplied)) chosen = cand;
-                if (chosen.ammoSupplied || !autoSupply || requiresPower) break;
+                if (chosen == null
+                    || (cand.ammoSupplied && !chosen.ammoSupplied)
+                    || (cand.ammoSupplied == chosen.ammoSupplied && cand.turretCount > chosen.turretCount)) {
+                    chosen = cand;
+                }
+                if (!autoSupply || requiresPower || (chosen.ammoSupplied && chosen.turretCount >= minGoodGuns)) break;
             }
         }
         if (chosen == null) {
@@ -205,7 +214,7 @@ public final class BeltedDefense {
 
     private record FrontAttempt(
         Jval meta, List<BuildPlan> goals, boolean allowMerge,
-        boolean ammoSupplied, boolean inletPlaced, String ammoReason, int[] inlet
+        boolean ammoSupplied, boolean inletPlaced, String ammoReason, int[] inlet, int turretCount
     ) {}
 
     private static FrontAttempt frontLineAttempt(
@@ -409,12 +418,13 @@ public final class BeltedDefense {
             .put("ammo_crafters", ammoCrafters)
             .put("allow_merge", allowMerge)
             .put("requires_external_power", requiresPower);
-        return new FrontAttempt(meta, goals, allowMerge, ammoSupplied, inletPlaced, ammoReason, inlet);
+        return new FrontAttempt(meta, goals, allowMerge, ammoSupplied, inletPlaced, ammoReason, inlet, turretCount);
     }
 
     private static Jval beltAa(JsonValue args) {
         boolean execute = Args.optBool(args, "execute", false);
-        int count = Args.optInt(args, "count", 3, 1, 6);
+        boolean spread = Args.optBool(args, "spread", false);
+        int count = Args.optInt(args, "count", spread ? 8 : 3, 1, 16);
         String side = Args.optString(args, "side", "auto").trim().toLowerCase(Locale.ROOT);
         if (!side.equals("auto") && !side.equals("left") && !side.equals("right")) {
             throw new IllegalArgumentException("side must be auto, left or right");
@@ -424,6 +434,9 @@ public final class BeltedDefense {
         }
         var ammoTypes = ((ItemTurret) Blocks.scatter).ammoTypes;
         Map<Tile, BuildPlan> reserved = Plans.reservations(player.unit());
+        if (spread) {
+            return spreadBeltAa(count, side, reserved, ammoTypes, execute);
+        }
         boolean hasCoords = args.has("x");
         int refX = 0, refY = 0;
         if (hasCoords) {
@@ -538,14 +551,82 @@ public final class BeltedDefense {
         return new AaChoice(bestSide, bestGoals, bestCount);
     }
 
+    private record AirUnit(float x, float y, float range) {}
+    private record AssetPoint(float x, float y, int weight, Building building) {}
+    private record SpreadCand(Tile belt, int sx, int sy, int rot, String side, Item ammo, long lineKey) {}
+
+    private static double pointToSegDist(double px, double py, double x1, double y1, double x2, double y2) {
+        double vx = x2 - x1, vy = y2 - y1;
+        double wx = px - x1, wy = py - y1;
+        double c1 = vx * wx + vy * wy;
+        if (c1 <= 0) return Math.hypot(px - x1, py - y1);
+        double c2 = vx * vx + vy * vy;
+        if (c2 <= c1) return Math.hypot(px - x2, py - y2);
+        double t = c1 / c2;
+        return Math.hypot(px - (x1 + t * vx), py - (y1 + t * vy));
+    }
+
+    private static List<AirUnit> scanReadyAirTurrets() {
+        List<AirUnit> out = new ArrayList<>();
+        TurretCoverage.scan((b, max) -> b.block instanceof mindustry.world.blocks.defense.turrets.Turret t
+                && t.targetAir && max >= 20f,
+            fire -> {
+                if (fire.air()) {
+                    var b = fire.build();
+                    out.add(new AirUnit(b.x / tilesize, b.y / tilesize, fire.range()));
+                }
+            });
+        return out;
+    }
+
+    private static List<AssetPoint> scanFriendlyAssets() {
+        List<AssetPoint> out = new ArrayList<>();
+        for (Building b : Groups.build) {
+            if (b.team != player.team() || !b.isValid() || world.build(b.tileX(), b.tileY()) != b) continue;
+            int w = b instanceof CoreBuild ? 10
+                : b.block instanceof PowerGenerator ? 8
+                : b.block instanceof GenericCrafter ? 6
+                : b.block instanceof Drill ? 2 : 0;
+            if (w > 0) out.add(new AssetPoint(b.x / tilesize, b.y / tilesize, w, b));
+        }
+        return out;
+    }
+
+    private static boolean hasAdjacentOverflowGate(Tile t) {
+        for (int d = 0; d < 4; d++) {
+            Tile adj = t.nearby(d);
+            if (adj != null && adj.build != null && adj.team() == player.team()
+                && (adj.block() == Blocks.underflowGate || adj.block() == Blocks.overflowGate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean coveredByAny(List<AirUnit> units, float x, float y, float cap) {
+        for (AirUnit u : units) {
+            if (Math.hypot(u.x - x, u.y - y) <= Math.min(u.range, cap)) return true;
+        }
+        return false;
+    }
+
     private static Jval autoSelectLeadBelt(
         int refX, int refY, int count, String side, Map<Tile, BuildPlan> reserved,
         arc.struct.ObjectMap<Item, ?> ammoTypes, boolean execute
     ) {
+        List<AirUnit> existingAir = scanReadyAirTurrets();
+        List<AssetPoint> uncoveredAssets = new ArrayList<>();
+        if (!existingAir.isEmpty()) {
+            for (AssetPoint a : scanFriendlyAssets()) {
+                if (!coveredByAny(existingAir, a.x, a.y, 26.0f)) uncoveredAssets.add(a);
+            }
+        }
+
         Set<Long> seenLines = new HashSet<>();
         AaChoice bestChoice = null;
         Tile bestAnchor = null;
-        int bestRot = 0, bestLen = -1;
+        int bestRot = 0, bestLen = -1, bestAssetGain = -1;
+        boolean bestSeparated = false;
         double bestDist = Double.POSITIVE_INFINITY;
         Item bestItem = null;
 
@@ -564,10 +645,37 @@ public final class BeltedDefense {
 
             Tile mid = line.get(line.size() / 2);
             double dist = Math.hypot(mid.x - refX, mid.y - refY);
-            boolean better = bestChoice == null
-                || choice.count > bestChoice.count
-                || (choice.count == bestChoice.count && line.size() > bestLen)
-                || (choice.count == bestChoice.count && line.size() == bestLen && dist < bestDist);
+            boolean separated = existingAir.isEmpty();
+            int assetGain = 0;
+            if (!existingAir.isEmpty()) {
+                separated = true;
+                for (AirUnit u : existingAir) {
+                    if (Math.hypot(mid.x - u.x, mid.y - u.y) < 22.0) { separated = false; break; }
+                }
+                for (AssetPoint a : uncoveredAssets) {
+                    for (BuildPlan bp : choice.goals) {
+                        if (bp.block == Blocks.scatter && Math.hypot(bp.x + 0.5 - a.x, bp.y + 0.5 - a.y) <= 26.0) {
+                            assetGain += a.weight;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            boolean better;
+            if (bestChoice == null) {
+                better = true;
+            } else if (!existingAir.isEmpty()) {
+                better = (separated && !bestSeparated)
+                    || (separated == bestSeparated && assetGain > bestAssetGain)
+                    || (separated == bestSeparated && assetGain == bestAssetGain && choice.count > bestChoice.count)
+                    || (separated == bestSeparated && assetGain == bestAssetGain && choice.count == bestChoice.count && line.size() > bestLen)
+                    || (separated == bestSeparated && assetGain == bestAssetGain && choice.count == bestChoice.count && line.size() == bestLen && dist < bestDist);
+            } else {
+                better = choice.count > bestChoice.count
+                    || (choice.count == bestChoice.count && line.size() > bestLen)
+                    || (choice.count == bestChoice.count && line.size() == bestLen && dist < bestDist);
+            }
             if (better) {
                 bestChoice = choice;
                 bestAnchor = mid;
@@ -575,6 +683,8 @@ public final class BeltedDefense {
                 bestLen = line.size();
                 bestDist = dist;
                 bestItem = ammo;
+                bestAssetGain = assetGain;
+                bestSeparated = separated;
             }
         }
 
@@ -591,12 +701,231 @@ public final class BeltedDefense {
             .put("scatter_count", bestChoice.count), bestChoice.goals, false, execute);
     }
 
+    private static Jval spreadBeltAa(
+        int count, String side, Map<Tile, BuildPlan> reserved,
+        arc.struct.ObjectMap<Item, ?> ammoTypes, boolean execute
+    ) {
+        List<AirUnit> existingAir = scanReadyAirTurrets();
+        List<AssetPoint> allAssets = scanFriendlyAssets();
+        List<AssetPoint> uncoveredAssets = new ArrayList<>();
+        for (AssetPoint a : allAssets) {
+            if (!coveredByAny(existingAir, a.x, a.y, 26.0f)) uncoveredAssets.add(a);
+        }
+        record AirRay(float sx, float sy, float ax, float ay) {}
+        List<AirRay> exposedRays = new ArrayList<>();
+        if (spawner != null) {
+            for (Tile sp : spawner.getSpawns()) {
+                if (sp == null) continue;
+                for (AssetPoint a : allAssets) {
+                    boolean intercepted = false;
+                    for (AirUnit u : existingAir) {
+                        if (pointToSegDist(u.x, u.y, sp.x + 0.5, sp.y + 0.5, a.x, a.y) <= u.range) {
+                            intercepted = true;
+                            break;
+                        }
+                    }
+                    if (!intercepted) exposedRays.add(new AirRay(sp.x + 0.5f, sp.y + 0.5f, a.x, a.y));
+                }
+            }
+        }
+
+        // 1. 扫描全图含 scatter 弹药（lead/metaglass/scrap）的传送带挂点（按直线段缓存弹药检测）
+        List<String> sides = side.equals("auto") ? List.of("left", "right") : List.of(side);
+        Map<Long, Item> lineAmmoCache = new HashMap<>();
+        List<SpreadCand> cands = new ArrayList<>();
+        Set<Tile> seenBelts = new HashSet<>();
+
+        for (Building b : Groups.build) {
+            if (b.team != player.team() || !(b.block instanceof Conveyor) || !GameGuards.visible(b.tile)) continue;
+            int rot = b.rotation;
+            List<Tile> line = collectBeltLine(b.tile, rot);
+            if (line.isEmpty()) continue;
+            long lineKey = (((long) line.get(0).pos()) << 3) | rot;
+            Item ammo;
+            if (lineAmmoCache.containsKey(lineKey)) {
+                ammo = lineAmmoCache.get(lineKey);
+            } else {
+                ammo = firstAaAmmo(detectBeltItems(line), ammoTypes);
+                lineAmmoCache.put(lineKey, ammo);
+            }
+            if (ammo == null) continue;
+
+            for (Tile bt : line) {
+                if (!seenBelts.add(bt)) continue;
+                if (reserved.containsKey(bt) || inDropZone(bt) || hasAdjacentOverflowGate(bt)) continue;
+                if (!Build.validPlace(Blocks.underflowGate, player.team(), bt.x, bt.y, 0)) continue;
+                int fdX = Geometry.d4x(rot), fdY = Geometry.d4y(rot);
+                for (String s : sides) {
+                    int dir = s.equals("left") ? (rot + 1) % 4 : (rot + 3) % 4;
+                    int sdX = Geometry.d4x(dir), sdY = Geometry.d4y(dir);
+                    int c1x = bt.x + sdX, c1y = bt.y + sdY;
+                    int c2x = bt.x + sdX * 2 + fdX, c2y = bt.y + sdY * 2 + fdY;
+                    int sx = Math.min(c1x, c2x), sy = Math.min(c1y, c2y);
+                    if (canPlace(Blocks.scatter, sx, sy, Set.of(), reserved)) {
+                        cands.add(new SpreadCand(bt, sx, sy, rot, s, ammo, lineKey));
+                    }
+                }
+            }
+        }
+        if (cands.isEmpty()) {
+            return base().put("mode", "belt_aa").put("spread", true)
+                .put("error", "no_friendly_lead_belt_found (build a lead conveyor to core via plan_production(product=lead) first)");
+        }
+
+        // 2. 贪心分布式布点：优先覆盖最多未保护资产与未拦截航线；全部覆盖后按 >=24 格间距均匀外扩
+        BitSet coveredAssets = new BitSet(uncoveredAssets.size());
+        BitSet coveredRays = new BitSet(exposedRays.size());
+        List<SpreadCand> picked = new ArrayList<>();
+        Set<Tile> usedTiles = new HashSet<>();
+        Set<Tile> usedGates = new HashSet<>();
+        Set<Long> usedLines = new LinkedHashSet<>();
+
+        while (picked.size() < count) {
+            SpreadCand best = null;
+            int bestScore = 0;
+            double bestTie = Double.NEGATIVE_INFINITY;
+
+            for (SpreadCand c : cands) {
+                if (!candFits(c, usedTiles, usedGates, reserved)) continue;
+                double cx = c.sx + 0.5, cy = c.sy + 0.5;
+                boolean farEnough = true;
+                for (AirUnit u : existingAir) {
+                    if (Math.hypot(cx - u.x, cy - u.y) < 18.0) { farEnough = false; break; }
+                }
+                if (farEnough) {
+                    for (SpreadCand p : picked) {
+                        if (Math.hypot(cx - (p.sx + 0.5), cy - (p.sy + 0.5)) < 18.0) { farEnough = false; break; }
+                    }
+                }
+                if (!farEnough) continue;
+
+                int score = 0;
+                for (int i = 0; i < uncoveredAssets.size(); i++) {
+                    if (coveredAssets.get(i)) continue;
+                    AssetPoint a = uncoveredAssets.get(i);
+                    if (Math.hypot(cx - a.x, cy - a.y) <= 26.0) score += a.weight;
+                }
+                for (int i = 0; i < exposedRays.size(); i++) {
+                    if (coveredRays.get(i)) continue;
+                    AirRay r = exposedRays.get(i);
+                    if (pointToSegDist(cx, cy, r.sx, r.sy, r.ax, r.ay) <= 26.0) score += 5;
+                }
+                double tie = (c.ammo == Items.lead || c.ammo == Items.metaglass ? 1.0 : 0.0)
+                    + (usedLines.contains(c.lineKey) ? 0.0 : 2.0);
+                if (score > bestScore || (score == bestScore && score > 0 && tie > bestTie)) {
+                    best = c;
+                    bestScore = score;
+                    bestTie = tie;
+                }
+            }
+
+            if (best == null) {
+                // 兜底：若当前资产均已覆盖或受限于间距，继续沿距现有防空 >=24 格的外围铅带均匀布点
+                double bestSpreadDist = 0.0;
+                for (SpreadCand c : cands) {
+                    if (!candFits(c, usedTiles, usedGates, reserved)) continue;
+                    double cx = c.sx + 0.5, cy = c.sy + 0.5;
+                    double nearest = Double.POSITIVE_INFINITY;
+                    for (AirUnit u : existingAir) nearest = Math.min(nearest, Math.hypot(cx - u.x, cy - u.y));
+                    for (SpreadCand p : picked) nearest = Math.min(nearest, Math.hypot(cx - (p.sx + 0.5), cy - (p.sy + 0.5)));
+                    if (nearest < 24.0) continue;
+                    double totalBonus = (usedLines.contains(c.lineKey) ? 0.0 : 4.0)
+                        + (c.ammo == Items.lead || c.ammo == Items.metaglass ? 1.0 : 0.0);
+                    double metric = nearest + totalBonus;
+                    if (metric > bestSpreadDist) {
+                        bestSpreadDist = metric;
+                        best = c;
+                    }
+                }
+            }
+            if (best == null) break;
+
+            picked.add(best);
+            usedGates.add(best.belt);
+            usedTiles.add(best.belt);
+            claim(Blocks.scatter, best.sx, best.sy, usedTiles);
+            usedLines.add(best.lineKey);
+
+            double bx = best.sx + 0.5, by = best.sy + 0.5;
+            for (int i = 0; i < uncoveredAssets.size(); i++) {
+                AssetPoint a = uncoveredAssets.get(i);
+                if (Math.hypot(bx - a.x, by - a.y) <= 26.0) coveredAssets.set(i);
+            }
+            for (int i = 0; i < exposedRays.size(); i++) {
+                AirRay r = exposedRays.get(i);
+                if (pointToSegDist(bx, by, r.sx, r.sy, r.ax, r.ay) <= 26.0) coveredRays.set(i);
+            }
+        }
+
+        if (picked.isEmpty()) {
+            return base().put("mode", "belt_aa").put("spread", true)
+                .put("error", "no_valid_spread_scatter_site_along_belts");
+        }
+
+        // 3. 若核心资源不足导致整批超预算，按贪心顺序自动截断至最大可负担数量
+        List<SpreadCand> chosen = new ArrayList<>(picked);
+        List<BuildPlan> goals = buildSpreadGoals(chosen);
+        if (!state.rules.infiniteResources) {
+            while (chosen.size() > 1) {
+                BuildTools.BatchResult prev = BuildTools.previewPlans(goals, false);
+                if (prev.ok()) break;
+                boolean onlyInsufficient = !prev.errors().isEmpty()
+                    && prev.errors().stream().allMatch(e -> e.contains("insufficient core resources"));
+                if (!onlyInsufficient) break;
+                chosen.remove(chosen.size() - 1);
+                goals = buildSpreadGoals(chosen);
+            }
+        }
+
+        Jval stations = newArray();
+        Set<Long> finalLines = new HashSet<>();
+        int assetsCovered = 0;
+        for (SpreadCand c : chosen) {
+            stations.add(newArray().add(c.sx).add(c.sy));
+            finalLines.add(c.lineKey);
+        }
+        for (AssetPoint a : uncoveredAssets) {
+            for (SpreadCand c : chosen) {
+                if (Math.hypot(c.sx + 0.5 - a.x, c.sy + 0.5 - a.y) <= 26.0) {
+                    assetsCovered++;
+                    break;
+                }
+            }
+        }
+        Jval meta = base().put("mode", "belt_aa")
+            .put("spread", true)
+            .put("auto_selected_belt", true)
+            .put("scatter_count", chosen.size())
+            .put("belts_used", finalLines.size())
+            .put("stations", stations)
+            .put("covered_assets_added", assetsCovered);
+        return finalizePreview(meta, goals, false, execute);
+    }
+
+    private static boolean candFits(SpreadCand c, Set<Tile> usedTiles, Set<Tile> usedGates, Map<Tile, BuildPlan> reserved) {
+        if (usedTiles.contains(c.belt)) return false;
+        for (int d = 0; d < 4; d++) {
+            Tile adj = c.belt.nearby(d);
+            if (adj != null && usedGates.contains(adj)) return false;
+        }
+        return canPlace(Blocks.scatter, c.sx, c.sy, usedTiles, reserved);
+    }
+
+    private static List<BuildPlan> buildSpreadGoals(List<SpreadCand> chosen) {
+        List<BuildPlan> goals = new ArrayList<>(chosen.size() * 2);
+        for (SpreadCand c : chosen) {
+            goals.add(new BuildPlan(c.belt.x, c.belt.y, 0, Blocks.underflowGate));
+            goals.add(new BuildPlan(c.sx, c.sy, c.rot, Blocks.scatter));
+        }
+        return goals;
+    }
+
     private static Jval sealWall(JsonValue args) {
         JsonValue arr = args.get("segments");
         if (arr == null || !arr.isArray() || arr.size < 1 || arr.size > 24) {
             throw new IllegalArgumentException("segments must be an array of 1..24 {x1,y1,x2,y2} objects");
         }
-        int wallLayers = Args.optInt(args, "wall_layers", 1, 1, 2);
+        int wallLayers = Args.optInt(args, "wall_layers", 1, 0, 2);
         boolean snap = Args.optBool(args, "snap_to_barrier", true);
         String blockName = Args.optString(args, "block", "copper-wall").trim().toLowerCase(Locale.ROOT);
         Block wallBlock = switch (blockName) {
@@ -719,7 +1048,7 @@ public final class BeltedDefense {
             q.add(new Node(head, -1));
         }
         int visited = 0;
-        while (!q.isEmpty() && visited < 64) {
+        while (!q.isEmpty() && visited < 300) {
             Node cur = q.remove();
             Tile t = cur.tile;
             if (t.build == null) continue;
@@ -732,6 +1061,8 @@ public final class BeltedDefense {
                     q.add(new Node(next, cur.dir));
                 } else if (next.block() instanceof Junction && seen.add(next.pos())) {
                     q.add(new Node(next, cur.dir));
+                } else if ((next.block() == Blocks.underflowGate || next.block() == Blocks.overflowGate) && seen.add(next.pos())) {
+                    q.add(new Node(next, cur.dir));
                 } else if (next.block().outputsItems()) {
                     addProducerItem(next.build, items);
                 }
@@ -742,14 +1073,20 @@ public final class BeltedDefense {
                     if (count > 0) items.add(item);
                 });
             }
+            boolean isGate = t.block() == Blocks.underflowGate || t.block() == Blocks.overflowGate;
+            int backDir = cur.dir >= 0 ? (cur.dir + 2) % 4 : -1;
             for (int d = 0; d < 4; d++) {
-                if (d == t.build.rotation) continue;
+                if (isGate) {
+                    if (d == backDir) continue;
+                } else if (d == t.build.rotation) {
+                    continue;
+                }
                 Tile adj = t.nearby(d);
                 if (adj == null || adj.build == null || adj.team() != player.team()) continue;
                 int inward = (d + 2) % 4;
                 if (adj.block() instanceof Conveyor) {
                     if (adj.build.rotation == inward && seen.add(adj.pos())) q.add(new Node(adj, d));
-                } else if (adj.block() instanceof Junction) {
+                } else if (adj.block() instanceof Junction || adj.block() == Blocks.underflowGate || adj.block() == Blocks.overflowGate) {
                     if (seen.add(adj.pos())) q.add(new Node(adj, d));
                 } else if (adj.block().outputsItems()) {
                     addProducerItem(adj.build, items);

@@ -44,8 +44,8 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 2. **一键落成自给前线堡垒**（直接照抄 `recommended_fronts` 参数，铅开始入库后再下发）：
    - `plan_belted_defense({"mode": "front_line", "x": <fx>, "y": <fy>, "facing": <f>, "width": <w>, "turret": "duo"|"hail", "wall_layers": 1, "menders": true, "auto_supply_ammo": true, "execute": true})`；
    - 算法已将「前墙 + 维修器 + 零回流拉链炮阵 + 就地铜/铅钻或煤钻+石墨机 + 跨障隔离供弹带」打包成单条施工任务并直接入队；若找不到供弹线会直接返回 `ok: false` 拒绝空炮。
-3. **前置跨海防空与南岸海防（Wave 5–12 完成，先占防空阵位再建海防供弹线）**：
-   - 若 `recommended_air_fronts` 非空，按其参数调 `plan_belted_defense({"mode": "front_line", "x": <ax>, "y": <ay>, "facing": <f>, "width": <w>, "turret": "scatter", "wall_layers": 1, "menders": true, "auto_supply_ammo": true, "execute": true})`，并用 `plan_air_defense({"action": "audit", ...})` 复核；
+3. **前线全产线防空幕与南岸海防（Wave 5–12 完成，先占防空阵位再建海防供弹线）**：
+   - 若 `recommended_air_fronts` 非空，按其参数逐座调 `plan_belted_defense({"mode": "front_line", "x": <ax>, "y": <ay>, "facing": <f>, "width": <w>, "turret": "scatter", "wall_layers": 0, "menders": true, "auto_supply_ammo": true, "execute": true})`，铺齐前线全产线防空幕消除前线到产线之间的空档（核对 `air_perimeter_coverage_pct`），并用 `plan_air_defense({"action": "audit"})` 复核 `industry_perimeter.exposed_total`；
    - 若 `recommended_coastal_fronts` 非空，按其参数调 `plan_belted_defense({"mode": "front_line", "x": <cx>, "y": <cy>, "facing": <f>, "width": <w>, "turret": <recommended_turret>, "wall_layers": 1, "menders": true, "auto_supply_ammo": true, "execute": true})`，并用 `plan_coastal_defense({"action": "audit", "x": <cx>, "y": <cy>})` 复核；
 4. **一键正交拉电**：`plan_power_link({"x": <mender_x>, "y": <mender_y>, "execute": true})`（省略 `from_x, from_y` 自动选最近在线电源）。前线永远**实弹为主、电炮为辅**，断电也不哑火。
 5. **验收门禁**：`audit_production` 核对 0 战损/0 堵钻，`plan_ground_defense({"action": "audit", "x": <fx>, "y": <fy>, "blackout": true})` 核对断电下仍有覆盖。
@@ -58,7 +58,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 3. **持续扩采全图安全矿脉（南北岛 48 簇自动递进 + 核心扩口/并线）、扩电与二层防空**：
    - 连续多轮调 `plan_production({"product": "copper"|"lead"|"coal", "execute": true})`（省略 `x, y, target_per_sec` 会自动跳过已饱和矿簇、优先并入未满载同矿旧带、并在核心空口不足时自动贴核补建 `container`/`distributor`/`router` 扩口，石墨 `>= 120` 时自动改用 `pneumatic-drill`）；
    - 扩建第 2 座 `steam_coal_2`（同样省略 `x, y`）；
-   - 再调 `plan_belted_defense({"mode": "belt_aa", "count": 3, "execute": true})` 保护电厂与工厂区，并用 `plan_air_defense({"action": "audit", ...})` 复查连续防空覆盖。
+   - 产线与外围铅/玻璃带建成后，调 `plan_belted_defense({"mode": "belt_aa", "spread": true, "count": 10, "execute": true})` 沿全图铅/玻璃传送带铺开二层分布式防空网罩住工厂、电厂与核心，再调 `plan_air_defense({"action": "audit"})` 确认 `industry_perimeter.exposed_total == 0`。
 
 ## Phase 4：海防强化与波间轻维护（Wave 19–终局）
 1. 若 `has_naval_waves == true`，在 `first_naval_wave` 前对照 `recommended_coastal_fronts` / `naval_routes` 复核岸防覆盖（`plan_coastal_defense({"action": "audit", ...})`），必要时补充二线 `hail` 炮阵。

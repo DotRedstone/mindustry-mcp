@@ -439,6 +439,117 @@ public final class BeltedDefenseTest {
             "scatter belt nudge failed: " + r);
     }
 
+    private static void verifyWalllessScatter() {
+        setup();
+        for (int x = 30; x <= 34; x++) {
+            for (int y = 20; y <= 26; y++) world.tile(x, y).setOverlay(Blocks.oreLead);
+        }
+        var r = parse(BeltedDefense.plan(parse(
+            "{mode:front_line,x:24,y:24,facing:2,width:8,turret:scatter,wall_layers:0,menders:true,auto_supply_ammo:true}")));
+        check(r.getBoolean("ok") && r.getBoolean("batch_ready")
+            && r.getBoolean("ammo_supplied") && r.getInt("wall_count") == 0 && r.getInt("turret_count") >= 3,
+            "wall-less scatter failed: " + r);
+        placePlans(r.get("plans"));
+        step(12000);
+        int total = 0, loaded = 0;
+        for (var b : Groups.build) {
+            if (b instanceof ItemTurretBuild tb && b.team == player.team() && tb.block == Blocks.scatter) {
+                total++;
+                if (tb.totalAmmo > 0) loaded++;
+            }
+        }
+        check(total == r.getInt("turret_count") && loaded == total,
+            "wall-less scatter loaded=" + loaded + "/" + total + " plan=" + r);
+    }
+
+    private static void verifySpreadBeltAa() {
+        if (!player.dead()) player.unit().remove();
+        player.team().cores().clear();
+        world.loadGenerator(88, 64, tiles -> {
+            tiles.fill();
+            for (var t : tiles) t.setFloor(Blocks.stone.asFloor());
+        });
+        world.tile(80, 32).setBlock(Blocks.coreShard, player.team(), 0);
+        var core = player.bestCore();
+        core.storageCapacity = 4000;
+        for (var it : content.items()) core.items.set(it, 2000);
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().set(40 * tilesize, 32 * tilesize);
+        player.unit().add();
+        world.tile(6, 32).setOverlay(Blocks.spawn);
+        spawner.reset();
+
+        // 两条相距 32 格的独立铅带（南北各一条）+ 南北两处工厂与发电机
+        world.tile(18, 12).setBlock(Blocks.itemSource, player.team(), 0);
+        world.build(18, 12).configureAny(Items.lead);
+        for (int x = 19; x <= 70; x++) world.tile(x, 12).setBlock(Blocks.conveyor, player.team(), 0);
+
+        world.tile(18, 48).setBlock(Blocks.itemSource, player.team(), 0);
+        world.build(18, 48).configureAny(Items.lead);
+        for (int x = 19; x <= 70; x++) world.tile(x, 48).setBlock(Blocks.conveyor, player.team(), 0);
+
+        world.tile(52, 8).setBlock(Blocks.graphitePress, player.team(), 0);
+        world.tile(52, 54).setBlock(Blocks.siliconSmelter, player.team(), 0);
+        world.tile(68, 22).setBlock(Blocks.solarPanel, player.team(), 0);
+
+        // 先测 spread=true 应自动分散挂到南北两条铅带上
+        var spread = parse(BeltedDefense.plan(parse("{mode:belt_aa,spread:true,count:4}")));
+        check(spread.getBoolean("ok") && spread.getBoolean("batch_ready") && spread.getBoolean("spread")
+            && spread.getInt("belts_used") >= 2 && spread.getInt("scatter_count") >= 2,
+            "spread belt_aa failed: " + spread);
+
+        // 把南带挂好 1 座并装弹后，无坐标 spread=false 应优先转去北带
+        var northSouth = parse(BeltedDefense.plan(parse("{mode:belt_aa,x:40,y:12,count:1}")));
+        check(northSouth.getBoolean("ok"), "south anchor failed: " + northSouth);
+        placePlans(northSouth.get("plans"));
+        step(1200);
+        var next = parse(BeltedDefense.plan(parse("{mode:belt_aa,count:1}")));
+        check(next.getBoolean("ok") && next.get("belt_anchor").getInt(1) >= 40,
+            "auto belt_aa should shift away from already covered south belt: " + next);
+
+        // 重置并实放 spread 计划，确认全部 scatter 满弹且铅带仍可把铅送到最右端
+        world.tile(71, 12).setBlock(Blocks.vault, player.team(), 0);
+        world.tile(71, 48).setBlock(Blocks.vault, player.team(), 0);
+        // 干净场景实放 spread
+        player.team().cores().clear();
+        world.loadGenerator(88, 64, tiles -> {
+            tiles.fill();
+            for (var t : tiles) t.setFloor(Blocks.stone.asFloor());
+        });
+        world.tile(72, 12).setBlock(Blocks.coreShard, player.team(), 0);
+        core = player.bestCore();
+        core.storageCapacity = 4000;
+        for (var it : content.items()) core.items.set(it, 2000);
+        world.tile(18, 12).setBlock(Blocks.itemSource, player.team(), 0);
+        world.build(18, 12).configureAny(Items.lead);
+        for (int x = 19; x <= 70; x++) world.tile(x, 12).setBlock(Blocks.conveyor, player.team(), 0);
+        world.tile(18, 48).setBlock(Blocks.itemSource, player.team(), 0);
+        world.build(18, 48).configureAny(Items.lead);
+        for (int x = 19; x <= 70; x++) world.tile(x, 48).setBlock(Blocks.conveyor, player.team(), 0);
+        world.tile(52, 8).setBlock(Blocks.graphitePress, player.team(), 0);
+        world.tile(52, 54).setBlock(Blocks.siliconSmelter, player.team(), 0);
+        world.tile(6, 32).setOverlay(Blocks.spawn);
+        spawner.reset();
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().set(40 * tilesize, 32 * tilesize);
+        player.unit().add();
+        spread = parse(BeltedDefense.plan(parse("{mode:belt_aa,spread:true,count:4}")));
+        check(spread.getBoolean("ok") && spread.getBoolean("batch_ready") && spread.getInt("belts_used") >= 2,
+            "spread sim plan failed: " + spread);
+        placePlans(spread.get("plans"));
+        core.items.set(Items.lead, 0);
+        step(2400);
+        int total = 0, loaded = 0;
+        for (var b : Groups.build) {
+            if (b instanceof ItemTurretBuild tb && b.team == player.team() && tb.block == Blocks.scatter) {
+                total++;
+                if (tb.totalAmmo > 0) loaded++;
+            }
+        }
+        check(total == spread.getInt("scatter_count") && loaded == total && core.items.get(Items.lead) > 0,
+            "spread belt_aa sim failed: loaded=" + loaded + "/" + total + " lead=" + core.items.get(Items.lead));
+    }
+
     public static void run() {
         float delta = Time.delta, time = Time.time;
         double tick = state.tick;
@@ -452,6 +563,8 @@ public final class BeltedDefenseTest {
             verifyIntegratedHail();
             verifyIntegratedScatter();
             verifyScatterBeltNudge();
+            verifyWalllessScatter();
+            verifySpreadBeltAa();
             verifyAutoBeltAa();
             verifySealWall();
             verifyZeroLeadLongRangeDuo();

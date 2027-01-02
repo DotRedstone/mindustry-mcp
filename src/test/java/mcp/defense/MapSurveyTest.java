@@ -97,6 +97,7 @@ public final class MapSurveyTest {
 
             verifyForwardMinCut();
             verifyCoastalAndAirFronts();
+            verifyForwardAirPerimeter();
             verifyForwardCapturesResourceIsland();
             System.out.println("MapSurveyTest OK");
         } finally {
@@ -245,5 +246,56 @@ public final class MapSurveyTest {
         var coals = info.get("ore_clusters").get("coal");
         check(coals.size >= 1 && coals.get(0).getBoolean("safe_zone"),
             "expected middle coal island marked safe_zone=true: " + coals);
+    }
+
+    private static void verifyForwardAirPerimeter() {
+        if (!player.dead()) player.unit().remove();
+        player.team().cores().clear();
+        state.rules.dropZoneRadius = 6f * tilesize;
+        world.loadGenerator(160, 120, tiles -> {
+            tiles.fill();
+            for (var t : tiles) t.setFloor(Blocks.stone.asFloor());
+        });
+        // 宽安全区：出生点在西侧 (10,60)，前线山脊在 x=38 留主口 (y=50..70)；边缘矿区分散在北 (85,100)、南 (85,20)、东 (135,60)
+        for (int y = 0; y < 120; y++) {
+            if (y >= 50 && y <= 70) continue;
+            world.tile(38, y).setBlock(Blocks.stoneWall);
+        }
+        for (int dy = -2; dy <= 2; dy++) {
+            for (int dx = -2; dx <= 2; dx++) {
+                world.tile(85 + dx, 100 + dy).setOverlay(Blocks.oreCopper);
+                world.tile(85 + dx, 20 + dy).setOverlay(Blocks.oreCoal);
+                world.tile(65 + dx, 60 + dy).setOverlay(Blocks.oreLead);
+                world.tile(135 + dx, 60 + dy).setOverlay(Blocks.oreCopper);
+            }
+        }
+        world.tile(10, 60).setOverlay(Blocks.spawn);
+        world.tile(125, 60).setBlock(Blocks.coreShard, player.team(), 0);
+        spawner.reset();
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().add();
+
+        var info = parse(MapSurvey.survey(parse("{include_ascii:false}")));
+        check(info.getBoolean("ok"), "air perimeter survey failed: " + info);
+        var air = info.get("recommended_air_fronts");
+        check(air != null && air.size >= 1, "expected forward air fronts: " + info);
+        check(info.getFloat("air_perimeter_coverage_pct", 0f) >= 99.9f,
+            "expected full perimeter ray coverage: " + info.getFloat("air_perimeter_coverage_pct", 0f) + " air=" + air);
+        int coreX = 125, coreY = 60, spX = 10, spY = 60;
+        for (var af : air) {
+            check(af.getInt("wall_layers", -1) == 0, "expected wall_layers=0 on perimeter air front: " + af);
+            double dSpawn = Math.hypot(af.getInt("x") - spX, af.getInt("y") - spY);
+            double dCore = Math.hypot(af.getInt("x") - coreX, af.getInt("y") - coreY);
+            check(dSpawn < dCore, "expected air front pushed forward toward spawn rather than hugging core: " + af);
+        }
+        int[][] edgeAssets = {{85, 100}, {85, 20}, {65, 60}, {135, 60}, {125, 60}};
+        for (int[] a : edgeAssets) {
+            boolean hit = false;
+            for (var af : air) {
+                double d = MapSurvey.pointToSegDistPublic(af.getInt("x"), af.getInt("y"), spX, spY, a[0], a[1]);
+                if (d <= 27.5) { hit = true; break; }
+            }
+            check(hit, "edge asset (" + a[0] + "," + a[1] + ") not intercepted by recommended_air_fronts: " + air);
+        }
     }
 }

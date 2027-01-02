@@ -202,11 +202,13 @@ def verify(port, token):
     check(not offline["ok"] and offline["dry_run"] and offline["queued"] == 0 and not offline["plans"], offline)
     air = schemas["plan_air_defense"]
     endpoints = {"from_x": 1, "from_y": 2, "to_x": 18, "to_y": 4}
-    check(set(air["required"]) == endpoints.keys(), air)
+    check(not air.get("required") and endpoints.keys() <= air["properties"].keys(), air)
     props = air["properties"]
     check(props["action"]["enum"] == ["plan", "audit"] and props["inner_radius"]["default"] == 40, air)
     points = props["inner_points"]
     check(points["maxItems"] == 32 and points["items"]["minItems"] == points["items"]["maxItems"] == 2, air)
+    offline = call("plan_air_defense", {"action": "audit"})
+    check(not offline["ok"] and offline["error"] == "not in game" and offline["dry_run"] and offline["queued"] == 0, offline)
     offline = call("plan_air_defense", dict(endpoints, dry_run=False, inner_points=[[2, 4]]))
     check(not offline["ok"] and offline["dry_run"] and not offline["batch_ready"]
           and offline["queued"] == 0 and not offline["plans"] and not offline["supply_items"], offline)
