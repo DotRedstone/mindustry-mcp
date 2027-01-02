@@ -3,6 +3,7 @@ package mcp.production;
 import mindustry.entities.units.BuildPlan;
 import mindustry.type.Item;
 import mindustry.world.Tile;
+import mindustry.world.blocks.distribution.Conveyor;
 
 import java.util.*;
 
@@ -60,10 +61,10 @@ final class PlannerLanes {
 
     void attach(List<BuildPlan> plans, int mark, BuildPlan receiver, Cargo cargo) {
         Segment join = belts.get(receiver);
-        // 路径按从收料端到料源的顺序回填。直接交付时没有带格。
+        // 路径按从收料端到料源的顺序回填。直接交付时没有带格，交叉器仅计深度不作合流锚点。
         Lane lane;
         if (join == null) {
-            BuildPlan end = plans.size() > mark + 1 ? plans.get(mark + 1) : plans.get(mark);
+            BuildPlan end = firstBelt(plans, mark + 1, plans.get(mark));
             lane = new Lane(lines.size() + 1, end, cargo);
             lines.add(lane);
         } else {
@@ -73,15 +74,18 @@ final class PlannerLanes {
         lane.rate += cargo.rate;
         lane.sources++;
         int depth = join == null ? 0 : join.depth;
-        for (int i = mark + 1; i < plans.size(); i++) belts.put(plans.get(i), new Segment(lane, ++depth));
+        for (int i = mark + 1; i < plans.size(); i++) {
+            depth++;
+            if (plans.get(i).block instanceof Conveyor) belts.put(plans.get(i), new Segment(lane, depth));
+        }
     }
 
-    // 既有钻头直接接入规划干线或自带新传送带（plans[mark..end] 全为传送带）。
+    // 既有钻头直接接入规划干线或自带新传送带（plans[mark..end] 为传送带或交叉器）。
     void attachExisting(List<BuildPlan> plans, int mark, BuildPlan receiver, Tile sourceTile, Cargo cargo) {
         Segment join = belts.get(receiver);
         Lane lane;
         if (join == null) {
-            BuildPlan end = plans.size() > mark ? plans.get(mark) : receiver;
+            BuildPlan end = firstBelt(plans, mark, receiver);
             lane = new Lane(lines.size() + 1, end, cargo);
             lines.add(lane);
         } else {
@@ -91,7 +95,17 @@ final class PlannerLanes {
         lane.rate += cargo.rate;
         lane.sources++;
         int depth = join == null ? 0 : join.depth;
-        for (int i = mark; i < plans.size(); i++) belts.put(plans.get(i), new Segment(lane, ++depth));
+        for (int i = mark; i < plans.size(); i++) {
+            depth++;
+            if (plans.get(i).block instanceof Conveyor) belts.put(plans.get(i), new Segment(lane, depth));
+        }
+    }
+
+    private static BuildPlan firstBelt(List<BuildPlan> plans, int from, BuildPlan fallback) {
+        for (int i = from; i < plans.size(); i++) {
+            if (plans.get(i).block instanceof Conveyor) return plans.get(i);
+        }
+        return fallback;
     }
 
     // 与虚拟占地逆序回滚。失败试放可能曾接入之前已选中的干线。

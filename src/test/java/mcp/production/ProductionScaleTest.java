@@ -212,7 +212,7 @@ public final class ProductionScaleTest {
         var belt = layout.plans.get(1);
         check(!layout.lanes.accepts(belt, new PlannerLanes.Cargo(Items.coal, layout.destination, 1), 1), "different item");
         check(!layout.lanes.accepts(belt, new PlannerLanes.Cargo(Items.graphite, layout.plans.get(0), 1), 1), "different sink");
-        check(!layout.lanes.accepts(belt, cargo, 160), "shared length limit");
+        check(!layout.lanes.accepts(belt, cargo, PlannerLayout.MAX_LENGTH), "shared length limit");
         check(layout.connect(new BuildPlan(16, 11, 0, Blocks.graphitePress), cargo), "branch");
         check(layout.lanes.requiresMerge() && !layout.lanes.accepts(belt, cargo, 1), "branch rate missing");
         layout.undo(mark);

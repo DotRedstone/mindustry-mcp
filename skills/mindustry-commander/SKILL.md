@@ -51,12 +51,12 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 5. **验收门禁**：`audit_production` 核对 0 战损/0 堵钻，`plan_ground_defense({"action": "audit", "x": <fx>, "y": <fy>, "blackout": true})` 核对断电下仍有覆盖。
 
 ## Phase 3：工业闭环 + 自动维修单位 + 二层防空（Wave 6–18）
-1. **Wave 6–10 前必须落地加工厂**：用 `blueprint`（按 `has_titanium` 传 `no_titanium: true`、`execute: true`）依次找位落成 `graphite_4`（防 `hail` 耗干）、`silicon_2`/`silicon_4` 与钢化玻璃厂，按 `next_steps` 接原料与正交电源。前压封锁拿下大资源岛（如南岛安全煤/沙区）后，优先按 `survey_map.ore_clusters`（`safe_zone: true`）与 `sand_flats` 的坐标传 `x, y` 在资源岛就地铺开大规模 `silicon_4`、`graphite_4`、`metaglass_4`。
+1. **Wave 6–10 前必须落地加工厂**：优先直接调 `plan_production`（**省略 `x, y`**，自动挑选安全煤+沙/铅+沙矿簇并全自动连好钻头→工厂→回核传送带，支持 `junction` 跨带正交穿行），如 `{"product":"silicon","target_per_sec":3.0,"execute":true}`（可连调 2 组）、`{"product":"graphite","target_per_sec":2.67,"execute":true}`、`{"product":"metaglass","target_per_sec":3.0,"execute":true}`，再补 `plan_power_link` 通电。若需固定紧凑蓝图，也可用 `blueprint`（按 `has_titanium` 传 `no_titanium: true`、`execute: true`）落成 `graphite_4`、`silicon_2`/`silicon_4` 与钢化玻璃厂，按 `next_steps` 接原料与正交电源。
 2. **造 `mono` + `poly` 实现全自动挖矿与修带**：
    - 硅、铅稳定后用 `blueprint`（`category: "unit"`, `execute: true`）建 `unit_mono_1` 和 `unit_poly_1`；
    - 出厂后调 `list_units` + `command_units`：`mono` 设 `command: "mine"`，**`poly` 设 `command: "rebuild"`**（自动修复战损断带与墙体）。
-3. **持续扩采家周未饱和矿脉、扩电与二层防空**：
-   - 按 `audit_production.ore_patches` 用 `plan_production({"product": ..., "execute": true})` 继续铺满安全区铜/铅/煤大矿脉；
+3. **持续扩采全图安全矿脉（南北岛自动递进）、扩电与二层防空**：
+   - 连续多次调 `plan_production({"product": "copper"|"lead"|"coal", "execute": true})`（省略 `x, y, target_per_sec` 会自动跳过已饱和矿簇，递进铺满南北岛全部可达安全矿脉，并在石墨 `>= 120` 时自动改用 `pneumatic-drill`）；
    - 扩建第 2 座 `steam_coal_2`（同样省略 `x, y`）；
    - 再调 `plan_belted_defense({"mode": "belt_aa", "count": 3, "execute": true})` 保护电厂与工厂区，并用 `plan_air_defense({"action": "audit", ...})` 复查连续防空覆盖。
 

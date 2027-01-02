@@ -314,6 +314,37 @@ public final class OreFieldTest {
         } finally {
             state.rules.dropZoneRadius = oldDrop;
         }
+
+        // 场景 D：省略 x,y 连续调用应自动递进至第二块未饱和矿簇，且石墨>=120时默认选用气动钻。
+        if (!player.dead()) player.unit().remove();
+        player.team().cores().clear();
+        world.loadGenerator(56, 40, tiles -> {
+            tiles.fill();
+            for (var t : tiles) {
+                t.setFloor(Blocks.stone.asFloor());
+                if (t.x >= 34 && t.x <= 39 && t.y >= 17 && t.y <= 22) t.setOverlay(Blocks.oreLead);
+                if (t.x >= 16 && t.x <= 21 && t.y >= 17 && t.y <= 22) t.setOverlay(Blocks.oreLead);
+            }
+        });
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().add();
+        world.tile(48, 20).setBlock(Blocks.coreShard, player.team(), 0);
+        var dCore = player.bestCore();
+        dCore.storageCapacity = 4000;
+        for (var item : content.items()) dCore.items.set(item, 1000);
+        var first = reader.parse(ProductionPlanner.plan(reader.parse("{product:lead}")));
+        check(first.getBoolean("ok") && first.getBoolean("auto_selected_patch")
+            && first.getInt("x") >= 30 && first.get("drills").size >= 4
+            && first.get("drills").get(0).getString("block").equals("pneumatic-drill"),
+            "first auto patch should pick nearest with pneumatic drill: " + first);
+        for (var p : first.get("plans")) {
+            world.tile(p.getInt("x"), p.getInt("y")).setBlock(content.block(p.getString("block")), player.team(), BuildSafety.rotation(p));
+        }
+        var second = reader.parse(ProductionPlanner.plan(reader.parse("{product:lead}")));
+        check(second.getBoolean("ok") && second.getBoolean("auto_selected_patch")
+            && second.getInt("x") <= 24 && second.get("drills").size >= 4
+            && second.get("drills").get(0).getString("block").equals("pneumatic-drill"),
+            "second auto patch should advance to next patch: " + second);
         player.team().cores().clear();
         System.out.println("OreFieldTest OK");
     }

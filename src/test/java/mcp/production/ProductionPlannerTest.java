@@ -301,6 +301,103 @@ public final class ProductionPlannerTest {
         check(unreachable.get("plans").size == 0, unreachable.toString());
         check(!plan("product:copper,target_per_sec:0").getBoolean("ok"), "invalid target");
         check(!plan("product:titanium,target_per_sec:1").getBoolean("ok"), "unsupported product");
+
+        // 交叉器正交跨带：铜线穿过南北向铅主干，两种矿物在仿真中互不串料。
+        reset();
+        patch(7, 14, 2, Blocks.oreCopper);
+        world.tile(16, 1).setOverlay(Blocks.oreLead);
+        world.tile(15, 1).setOverlay(Blocks.oreLead);
+        world.tile(16, 2).setOverlay(Blocks.oreLead);
+        world.tile(15, 2).setOverlay(Blocks.oreLead);
+        world.tile(15, 1).setBlock(Blocks.mechanicalDrill, player.team(), 0);
+        world.tile(16, 29).setBlock(Blocks.container, player.team(), 0);
+        for (int y = 3; y <= 28; y++) world.tile(16, y).setBlock(Blocks.conveyor, player.team(), 1);
+        var crossing = plan("product:copper,target_per_sec:0.3");
+        check(crossing.getBoolean("ok"), "junction crossing failed: " + crossing);
+        boolean hasJunction = false;
+        var simBuildings = new java.util.LinkedHashSet<Building>();
+        for (var p : crossing.get("plans")) {
+            var block = content.blocks().find(b -> b.name.equals(p.getString("block")));
+            if (block == Blocks.junction) {
+                hasJunction = true;
+                check(p.getInt("x") == 16, "unexpected junction x: " + p);
+            }
+            var tile = world.tile(p.getInt("x"), p.getInt("y"));
+            tile.setBlock(block, player.team(), p.getInt("rotation"));
+            simBuildings.add(tile.build);
+        }
+        check(hasJunction, "expected junction crossing in plans: " + crossing);
+        simBuildings.add(world.build(15, 1));
+        for (int y = 3; y <= 28; y++) simBuildings.add(world.build(16, y));
+        var leadBox = world.build(16, 29);
+        var cCore = player.bestCore();
+        int cStart = cCore.items.get(Items.copper), lStart = cCore.items.get(Items.lead);
+        float oldTime = Time.time, oldDelta = Time.delta;
+        double oldTick = state.tick;
+        try {
+            Time.delta = 1f;
+            for (int tick = 0; tick < 3600; tick++) {
+                Time.time++;
+                state.tick++;
+                for (var b : simBuildings) {
+                    if (b == null || b.dead()) continue;
+                    b.updateConsumption();
+                    b.updateTile();
+                }
+            }
+            check(cCore.items.get(Items.copper) > cStart && cCore.items.get(Items.lead) == lStart,
+                "core copper/lead leak after junction crossing");
+            check(leadBox.items.get(Items.lead) > 0 && leadBox.items.get(Items.copper) == 0,
+                "container lead/copper leak after junction crossing");
+        } finally {
+            state.tick = oldTick;
+            Time.time = oldTime;
+            Time.delta = oldDelta;
+        }
+
+        // 自动选址工厂：省略 x,y 规划硅与石墨产线并仿真交货。
+        if (!player.dead()) player.unit().remove();
+        player.team().cores().clear();
+        world.loadGenerator(48, 48, tiles -> {
+            tiles.fill();
+            for (var t : tiles) t.setFloor(Blocks.stone.asFloor());
+        });
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().add();
+        world.tile(40, 24).setBlock(Blocks.coreShard, player.team(), 0);
+        var sCore = player.bestCore();
+        sCore.storageCapacity = 4000;
+        for (var item : content.items()) sCore.items.set(item, 1000);
+        patch(10, 10, 6, Blocks.oreCoal);
+        patch(10, 22, 6, Blocks.sand);
+        var reader = new JsonReader();
+        var autoSi = reader.parse(ProductionPlanner.plan(reader.parse("{product:silicon,target_per_sec:1.5}")));
+        check(autoSi.getBoolean("ok") && autoSi.getBoolean("auto_selected_site") && autoSi.get("factories").size == 1,
+            "auto silicon failed: " + autoSi);
+        apply(autoSi);
+        deliverSilicon(autoSi);
+        var autoGr = reader.parse(ProductionPlanner.plan(reader.parse("{product:graphite,target_per_sec:0.5}")));
+        check(autoGr.getBoolean("ok") && autoGr.getBoolean("auto_selected_site") && autoGr.get("factories").size == 1,
+            "auto graphite failed: " + autoGr);
+
+        // 平行夹缝直入核心：两侧已有同向旧带时，新线应可从中间空口直入核心且不串料。
+        reset();
+        patch(7, 15, 2, Blocks.oreCopper);
+        for (int x = 18; x <= 24; x++) {
+            world.tile(x, 15).setBlock(Blocks.conveyor, player.team(), 0);
+            world.tile(x, 17).setBlock(Blocks.conveyor, player.team(), 0);
+        }
+        var squeezed = plan("product:copper,target_per_sec:0.3");
+        check(squeezed.getBoolean("ok"), "parallel core gap failed: " + squeezed);
+        boolean usedMiddleGap = false;
+        for (var p : squeezed.get("plans")) {
+            if (p.getInt("x") == 24 && p.getInt("y") == 16 && p.getString("block").equals("conveyor")) {
+                usedMiddleGap = true;
+            }
+        }
+        check(usedMiddleGap, "expected belt entering core via parallel gap (24,16): " + squeezed);
+        apply(squeezed);
+
         player.team().cores().clear();
         System.out.println("ProductionPlannerTest OK");
     }

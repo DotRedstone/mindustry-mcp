@@ -24,8 +24,9 @@ import static mindustry.Vars.*;
 
 /** 一次请求内的虚拟占地与料线。只在游戏主线程使用。 */
 final class PlannerLayout {
-    private static final int MAX_PLANS = 512;
-    static final int MAX_LENGTH = 160;
+    private static final int MAX_PLANS = 768;
+    static final int MAX_LENGTH = 260;
+    private static final int JUNCTION_PENALTY = 24;
     record ExistingLink(int planMark, Drill.DrillBuild drill, Item item, double rate) {}
 
     final PlannerLanes lanes = new PlannerLanes(((Conveyor) Blocks.conveyor).displayedSpeed);
@@ -33,7 +34,7 @@ final class PlannerLayout {
     private final Map<Tile, BuildPlan> queued = Plans.reservations(player.unit());
     private final Map<Tile, BuildPlan> occupied = new HashMap<>();
     private final Map<Tile, Boolean> conveyorValid = new HashMap<>();
-    private int remaining = 64000, routes = 96;
+    private int remaining = 250000, routes = 160;
     final List<BuildPlan> plans = new ArrayList<>();
     final Set<Drill.DrillBuild> connectedExisting = new LinkedHashSet<>();
     final List<ExistingLink> existingLinks = new ArrayList<>();
@@ -52,7 +53,7 @@ final class PlannerLayout {
     }
 
     void checkTime() {
-        if (System.nanoTime() - started > 450_000_000L) throw new NoPlan("planner time limit");
+        if (System.nanoTime() - started > 1_200_000_000L) throw new NoPlan("planner time limit");
     }
 
     private void add(BuildPlan p) {
@@ -242,29 +243,107 @@ final class PlannerLayout {
         }
     }
 
-    private record Step(Tile tile, Step prev, int length, int distance, int turns) {}
+    private record Step(Tile tile, Step prev, int length, int distance, int turns,
+                        int junctions, int crossings, int inDir, int cost) {}
+
+    private boolean isCrossableConveyor(Tile c, int crossDir) {
+        if (c == null || queued.containsKey(c) || occupied.containsKey(c)) return false;
+        if (c.build == null || c.team() != player.team()) return false;
+        if (c.block() != Blocks.conveyor && c.block() != Blocks.titaniumConveyor) return false;
+        if (c.build.rotation % 2 == crossDir % 2) return false;
+        return Build.validPlace(Blocks.junction, player.team(), c.x, c.y, 0);
+    }
+
+    private RouteResult finishRoute(int mark, Step s, int endDir, int endCrossings, BuildPlan receiver,
+                                    BuildPlan sink, Building existingSource, Cargo cargo) {
+        List<Drill.DrillBuild> absorbed = List.of();
+        if (sink.block instanceof StorageBlock) {
+            Set<Drill.DrillBuild> extra = new LinkedHashSet<>();
+            double extraRate = 0;
+            for (Step p = s; p != null; p = p.prev) {
+                for (int d = 0; d < 4; d++) {
+                    Tile n = p.tile.nearby(d);
+                    if (n != null && n.build instanceof Drill.DrillBuild db
+                        && db != existingSource
+                        && db.team == player.team()
+                        && db.dominantItem == cargo.item()
+                        && isUnconnectedDrill(db)
+                        && !connectedExisting.contains(db)
+                        && extra.add(db)) {
+                        extraRate += drillRate(db);
+                    }
+                }
+            }
+            if (extraRate > 0) {
+                double totalRate = cargo.rate() + extraRate;
+                boolean fits = receiver == sink
+                    ? totalRate <= lanes.budget
+                    : lanes.accepts(receiver, new Cargo(cargo.item(), cargo.sink(), totalRate), s.length + endCrossings);
+                if (!fits) return null;
+                absorbed = new ArrayList<>(extra);
+            }
+        }
+        int rollbackMark = plans.size();
+        try {
+            Tile endJt = s.tile;
+            for (int k = 0; k < endCrossings; k++) {
+                endJt = endJt.nearby(endDir);
+                if (occupied.containsKey(endJt)) {
+                    undo(rollbackMark);
+                    return null;
+                }
+                add(new BuildPlan(endJt.x, endJt.y, 0, Blocks.junction));
+            }
+            BuildPlan lastBelt = null;
+            int rot = endDir;
+            for (Step p = s; p != null; p = p.prev) {
+                BuildPlan bp = new BuildPlan(p.tile.x, p.tile.y, rot, Blocks.conveyor);
+                add(bp);
+                if (lastBelt == null) lastBelt = bp;
+                if (p.prev != null) {
+                    Tile jt = p.prev.tile;
+                    for (int k = 0; k < p.crossings; k++) {
+                        jt = jt.nearby(p.inDir);
+                        if (occupied.containsKey(jt)) {
+                            undo(rollbackMark);
+                            return null;
+                        }
+                        add(new BuildPlan(jt.x, jt.y, 0, Blocks.junction));
+                    }
+                    rot = p.inDir;
+                }
+            }
+            return new RouteResult(receiver, receiver == sink ? lastBelt : receiver, absorbed);
+        } catch (NoPlan full) {
+            if (mark >= 0) undo(rollbackMark);
+            throw full;
+        }
+    }
 
     private RouteResult route(BuildPlan source, Building existingSource, Cargo cargo, Seq<Tile> footprint, Run run) {
         BuildPlan sink = cargo.sink();
         var targets = lanes.targets(cargo);
         if (--routes < 0) throw new NoPlan("route attempt limit");
-        var open = new PriorityQueue<>(Comparator.comparingInt((Step s) -> s.length + s.distance)
-            .thenComparingInt(Step::turns).thenComparingInt(Step::distance).thenComparingInt(s -> s.tile.pos()));
-        Set<Tile> seen = new HashSet<>();
+        var open = new PriorityQueue<>(Comparator.comparingInt(Step::cost)
+            .thenComparingInt(Step::junctions).thenComparingInt(Step::turns)
+            .thenComparingInt(Step::distance).thenComparingInt(s -> s.tile.pos()));
+        Map<Tile, Integer> bestCost = new HashMap<>();
         if (run != null) {
-            offer(run.start, null, sink, targets, seen, open);
+            offer(run.start, null, sink, targets, bestCost, open, 0, -1);
         } else {
             for (Tile t : footprint) {
-                for (int d = 0; d < 4; d++) offer(t.nearby(d), null, sink, targets, seen, open);
+                for (int d = 0; d < 4; d++) offer(t.nearby(d), null, sink, targets, bestCost, open, 0, -1);
             }
         }
         int visits = 0;
-        while (!open.isEmpty() && visits++ < 4800) {
+        while (!open.isEmpty() && visits++ < 24000) {
             if (--remaining < 0) throw new NoPlan("route search limit");
             checkTime();
             Step s = open.remove();
+            if (s.cost > bestCost.getOrDefault(s.tile, Integer.MAX_VALUE)) continue;
             if (run != null && run.corridor != null && !run.corridor.test(s.tile)) continue;
             int end = -1;
+            int parallelMask = 0;
             boolean safe = true;
             BuildPlan adjacent = null;
             for (int d = 0; d < 4; d++) {
@@ -277,64 +356,79 @@ final class PlannerLayout {
                 else if (other != null && other != source && !(other.block instanceof Conveyor) && adjacent == null) {
                     adjacent = other;
                 } else if (other != null ? !(other.block instanceof Conveyor) : externalForBelt(n, cargo, existingSource)) {
-                    safe = false;
-                    break;
+                    if (other == null && s.prev != null && s.crossings > 0 && d == (s.inDir + 2) % 4) {
+                        continue;
+                    }
+                    if (other == null && isCrossableConveyor(n, d)) {
+                        parallelMask |= (1 << d);
+                    } else {
+                        safe = false;
+                        break;
+                    }
                 }
             }
             if (!safe) continue;
-            // 末格可以贴上一台料源延伸同侧干线，但只能汇入它原本的出口，不能新增分流或串线。
-            if (adjacent != null && (end < 0 || !lanes.feeds(adjacent, occupied.get(s.tile.nearby(end))))) continue;
-            // 仅末格接触收料机，且带头必须指入机器，使其不能把产物反送至原料带。
-            if (end >= 0) {
-                BuildPlan receiver = occupied.get(s.tile.nearby(end));
-                List<Drill.DrillBuild> absorbed = List.of();
-                if (sink.block instanceof StorageBlock) {
-                    Set<Drill.DrillBuild> extra = new LinkedHashSet<>();
-                    double extraRate = 0;
-                    for (Step p = s; p != null; p = p.prev) {
-                        for (int d = 0; d < 4; d++) {
-                            Tile n = p.tile.nearby(d);
-                            if (n != null && n.build instanceof Drill.DrillBuild db
-                                && db != existingSource
-                                && db.team == player.team()
-                                && db.dominantItem == cargo.item()
-                                && isUnconnectedDrill(db)
-                                && !connectedExisting.contains(db)
-                                && extra.add(db)) {
-                                extraRate += drillRate(db);
-                            }
-                        }
-                    }
-                    if (extraRate > 0) {
-                        double totalRate = cargo.rate() + extraRate;
-                        boolean fits = receiver == sink
-                            ? totalRate <= lanes.budget
-                            : lanes.accepts(receiver, new Cargo(cargo.item(), cargo.sink(), totalRate), s.length);
-                        if (!fits) continue;
-                        absorbed = new ArrayList<>(extra);
-                    }
-                }
-                BuildPlan lastBelt = null;
-                for (Step p = s; p != null; p = p.prev) {
-                    BuildPlan bp = new BuildPlan(p.tile.x, p.tile.y, end, Blocks.conveyor);
-                    add(bp);
-                    if (lastBelt == null) lastBelt = bp;
-                    if (p.prev != null) end = p.prev.tile.relativeTo(p.tile);
-                }
-                return new RouteResult(receiver, receiver == sink ? lastBelt : receiver, absorbed);
-            }
             if (run != null && s.length < run.length) {
-                offer(s.tile.nearby(run.direction), s, sink, targets, seen, open);
-            } else if (s.length < MAX_LENGTH) {
-                for (int d = 0; d < 4; d++) offer(s.tile.nearby(d), s, sink, targets, seen, open);
+                if ((parallelMask & (1 << run.direction)) == 0 && adjacent == null) {
+                    offer(s.tile.nearby(run.direction), s, sink, targets, bestCost, open, 0, run.direction, parallelMask != 0 ? 2 : 0);
+                }
+                continue;
+            }
+            // 允许从平行旧带夹缝直入收料端或合流点，只要带头不指入平行旧带即可。
+            if (end >= 0 && (parallelMask & (1 << end)) == 0) {
+                if (adjacent == null || lanes.feeds(adjacent, occupied.get(s.tile.nearby(end)))) {
+                    BuildPlan receiver = occupied.get(s.tile.nearby(end));
+                    RouteResult finished = finishRoute(plans.size(), s, end, 0, receiver, sink, existingSource, cargo);
+                    if (finished != null) return finished;
+                }
+            }
+            if (parallelMask != 0) {
+                for (int crossDir = 0; crossDir < 4; crossDir++) {
+                    if ((parallelMask & (1 << crossDir)) == 0) continue;
+                    Tile c = s.tile.nearby(crossDir);
+                    for (int k = 1; k <= 2 && s.length + k <= MAX_LENGTH && isCrossableConveyor(c, crossDir); k++) {
+                        Tile land = c.nearby(crossDir);
+                        if (land == null) break;
+                        BuildPlan landOcc = occupied.get(land);
+                        if (landOcc == sink || (landOcc != null && landOcc.block instanceof Conveyor
+                            && landOcc.rotation != (crossDir + 2) % 4 && lanes.accepts(landOcc, cargo, s.length + k))) {
+                            if (adjacent == null || lanes.feeds(adjacent, landOcc)) {
+                                RouteResult finished = finishRoute(plans.size(), s, crossDir, k, landOcc, sink, existingSource, cargo);
+                                if (finished != null) return finished;
+                            }
+                            break;
+                        }
+                        if (free(land)) {
+                            if (adjacent == null) {
+                                offer(land, s, sink, targets, bestCost, open, k, crossDir, 0);
+                            }
+                            break;
+                        }
+                        c = land;
+                    }
+                }
+            }
+            if (adjacent != null) continue;
+            if (s.length < MAX_LENGTH) {
+                int back = s.prev != null && s.crossings > 0 ? (s.inDir + 2) % 4 : -1;
+                for (int d = 0; d < 4; d++) {
+                    if (d == back || (parallelMask & (1 << d)) != 0) continue;
+                    offer(s.tile.nearby(d), s, sink, targets, bestCost, open, 0, d, parallelMask != 0 ? 2 : 0);
+                }
             }
         }
         return null;
     }
 
-    private void offer(Tile t, Step prev, BuildPlan sink, List<BuildPlan> targets, Set<Tile> seen, Queue<Step> open) {
-        if (!free(t) || !seen.add(t)) return;
-        int length = prev == null ? 1 : prev.length + 1;
+    private void offer(Tile t, Step prev, BuildPlan sink, List<BuildPlan> targets,
+                       Map<Tile, Integer> bestCost, Queue<Step> open, int crossings, int inDir) {
+        offer(t, prev, sink, targets, bestCost, open, crossings, inDir, 0);
+    }
+
+    private void offer(Tile t, Step prev, BuildPlan sink, List<BuildPlan> targets,
+                       Map<Tile, Integer> bestCost, Queue<Step> open, int crossings, int inDir, int hugPenalty) {
+        if (!free(t)) return;
+        int length = prev == null ? 1 : prev.length + crossings + 1;
         int dx = t.x - sink.x - sink.block.sizeOffset, dy = t.y - sink.y - sink.block.sizeOffset;
         int edge = sink.block.size - 1;
         int distance = Math.max(0, Math.max(-dx, dx - edge)) + Math.max(0, Math.max(-dy, dy - edge));
@@ -342,8 +436,12 @@ final class PlannerLayout {
         for (BuildPlan b : targets) distance = Math.min(distance, Math.abs(t.x - b.x) + Math.abs(t.y - b.y));
         if (length + distance - 1 > MAX_LENGTH || !conveyorValid.computeIfAbsent(
             t, tile -> Build.validPlace(Blocks.conveyor, player.team(), tile.x, tile.y, 0))) return;
+        int junctions = prev == null ? 0 : prev.junctions + crossings;
+        int cost = length + distance + junctions * JUNCTION_PENALTY + hugPenalty;
+        if (cost >= bestCost.getOrDefault(t, Integer.MAX_VALUE)) return;
+        bestCost.put(t, cost);
         int turns = prev == null ? 0 : prev.turns;
-        if (prev != null && prev.prev != null && prev.prev.tile.relativeTo(prev.tile) != prev.tile.relativeTo(t)) turns++;
-        open.add(new Step(t, prev, length, distance, turns));
+        if (prev != null && prev.prev != null && prev.inDir != inDir) turns++;
+        open.add(new Step(t, prev, length, distance, turns, junctions, crossings, inDir, cost));
     }
 }

@@ -5,6 +5,7 @@ import mcp.core.DrillOre;
 
 import arc.util.serialization.JsonValue;
 import mindustry.content.Blocks;
+import mindustry.content.Items;
 import mindustry.entities.units.BuildPlan;
 import mindustry.type.Item;
 import mindustry.world.Tile;
@@ -26,7 +27,7 @@ final class OreField {
     private final List<PlannerSites.Mine> chosen = new ArrayList<>();
     private String stop = "candidates_exhausted";
 
-    OreField(PlannerLayout layout, Item product, JsonValue args, int x, int y, int radius) {
+    OreField(PlannerLayout layout, Item product, JsonValue args, int x, int y, int radius, boolean autoSelected) {
         this.x = x;
         this.y = y;
         this.radius = radius;
@@ -38,11 +39,17 @@ final class OreField {
         limit = args.getInt("max_drills", 24);
         if (limit < 1 || limit > 24) throw new PlannerLayout.NoPlan("max_drills must be 1..24");
         if (args.has("drill") && !args.get("drill").isString()) throw new PlannerLayout.NoPlan("invalid drill");
-        String name = args.getString("drill", switch (product.name) {
+        String defaultDrill = switch (product.name) {
             case "titanium" -> "pneumatic-drill";
             case "thorium" -> "laser-drill";
+            case "copper", "lead", "coal" -> autoSelected
+                && !state.rules.bannedBlocks.contains(Blocks.pneumaticDrill)
+                && (state.rules.infiniteResources
+                    || (player.bestCore() != null && player.bestCore().items.get(Items.graphite) >= 120))
+                ? "pneumatic-drill" : "mechanical-drill";
             default -> "mechanical-drill";
-        });
+        };
+        String name = args.getString("drill", defaultDrill);
         drill = (Drill)switch (name) {
             case "mechanical-drill" -> Blocks.mechanicalDrill;
             case "pneumatic-drill" -> Blocks.pneumaticDrill;
