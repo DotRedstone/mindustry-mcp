@@ -105,17 +105,18 @@ final class ToolCatalog {
              "load_limit":{"type":"integer","minimum":1,"maximum":8,"default":4}}
             """);
         tools.add("plan_power_link", PowerLink::plan,
-            "Read-only. Plan neat orthogonal straight power spines (with minimal L-bends) and multi-target trunk reuse from a friendly online generator, battery or power node (omit from_x,from_y to auto-pick the nearest online source) to consumer (x,y) or multiple targets. Set redundant=true to plan disjoint backup relays or detect/bypass single points of failure. Check connected and target.delivery.",
+            "Read-only by default. Plan neat orthogonal straight power spines (with minimal L-bends) and multi-target trunk reuse from a friendly online generator, battery or power node (omit from_x,from_y to auto-pick the nearest online source) to consumer (x,y) or multiple targets. Set redundant=true to plan disjoint backup relays or detect/bypass single points of failure. Pass execute=true to start or FIFO-queue construction directly without copying plans. Check connected and target.delivery.",
             """
             {"from_x":{"type":"integer"},"from_y":{"type":"integer"},"x":{"type":"integer"},"y":{"type":"integer"},
              "redundant":{"type":"boolean","default":false},
-             "targets":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","required":["x","y"],"properties":{"x":{"type":"integer"},"y":{"type":"integer"}}}}}
+             "targets":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","required":["x","y"],"properties":{"x":{"type":"integer"},"y":{"type":"integer"}}}},
+             "execute":{"type":"boolean","default":false,"description":"Directly start or FIFO-queue the validated construction task (no need to copy plans into execute_plan)."}}
             """, "x", "y");
     }
 
     private static void blueprint(ToolRegistry.Builder tools) {
         tools.add("blueprint", BlueprintTools::handle,
-            "Read-only Serpulo schematic library (21 simulation-verified production, power, unit-factory and blackout-proof defense blueprints), custom Base64 import, and controlled mlog logic processor templates (air_supply, retreat_repair; free-form mlog code is forbidden). For category=defense, find_site requires explicit front-line x,y and rotation (never place next to core); immediately connect all returned input ports. Always returns dry_run=true; pass plans and allow_merge to validate_plan/execute_plan.",
+            "Read-only by default Serpulo schematic library (21 simulation-verified production, power, unit-factory and blackout-proof defense blueprints), custom Base64 import, and controlled mlog logic processor templates (air_supply, retreat_repair; free-form mlog code is forbidden). For category=defense, find_site requires explicit front-line x,y and rotation (never place next to core); immediately connect all returned input ports. Pass execute=true on preview/find_site to start or FIFO-queue construction directly without copying plans into execute_plan.",
             """
             {"action":{"type":"string","enum":["list","preview","find_site","logic_template"],"default":"list"},
              "id":{"type":"string","description":"Built-in blueprint id (mutually exclusive with schematic)."},
@@ -135,7 +136,8 @@ final class ToolCatalog {
              "resume_pct":{"type":"integer","minimum":20,"maximum":100,"default":90},
              "repair_x":{"type":"integer"},"repair_y":{"type":"integer"},
              "flag":{"type":"integer","minimum":1,"maximum":99999999},
-             "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
+             "dry_run":{"type":"boolean","default":true,"description":"Always previews unless execute=true."},
+             "execute":{"type":"boolean","default":false,"description":"Directly start or FIFO-queue the validated construction task (no need to copy plans into execute_plan)."}}
             """);
     }
 
@@ -164,7 +166,7 @@ final class ToolCatalog {
                "x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}}}}}
             """);
         tools.add("plan_belted_defense", BeltedDefense::plan,
-            "Read-only algorithmic defense planner (always previews). Use mode=front_line with x,y,facing (from survey_map.recommended_fronts) to generate walls + menders + zero-backflow underflow-gate zipper turrets; auto_supply_ammo defaults to true and bundles local copper/lead drills (or coal drill + graphite-press for hail) and isolated ammo belts into one execute_plan batch (skips menders cleanly when core lead < 25). Use mode=belt_aa (x,y optional: auto-scans all friendly lead/metaglass/scrap belts) to tap scatter AA guns onto a lead bus with overflow back to core. Use mode=seal_wall with segments (1..12 {x1,y1,x2,y2}, e.g. survey_map.recommended_seals directly) to snap and rasterize side-passage and wing sealing walls.",
+            "Algorithmic defense planner (preview by default; pass execute=true to start or FIFO-queue construction directly without copying plans). Use mode=front_line with x,y,facing (from survey_map.recommended_fronts) to generate walls + menders + zero-backflow underflow-gate zipper turrets; auto_supply_ammo defaults to true and bundles local copper/lead drills (or coal drill + graphite-press for hail) and isolated ammo belts into one task (skips menders cleanly when core lead < 25). Use mode=belt_aa (x,y optional: auto-scans all friendly lead/metaglass/scrap belts) to tap scatter AA guns onto a lead bus with overflow back to core. Use mode=seal_wall with segments (1..12 {x1,y1,x2,y2}, e.g. survey_map.recommended_seals directly) to snap and rasterize side-passage and wing sealing walls.",
             """
             {"mode":{"type":"string","enum":["front_line","belt_aa","seal_wall"]},
              "x":{"type":"integer"},"y":{"type":"integer"},
@@ -180,7 +182,8 @@ final class ToolCatalog {
                "x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}}}},
              "snap_to_barrier":{"type":"boolean","default":true},
              "block":{"type":"string","enum":["copper-wall","copper-wall-large"],"default":"copper-wall"},
-             "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
+             "dry_run":{"type":"boolean","default":true,"description":"Always previews unless execute=true."},
+             "execute":{"type":"boolean","default":false,"description":"Directly start or FIFO-queue the validated construction task (no need to copy plans into execute_plan)."}}
             """, "mode");
         tools.add("predict_enemy_routes", EnemyRoutes::predict,
             "Trace static wave-team ground or naval flow from visible units and hypothetical spawn offsets. Optional coordinate pairs override start or destination. No aircraft, crowd avoidance or live damage simulation.",
@@ -280,7 +283,7 @@ final class ToolCatalog {
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """, "x", "y", "product", "count");
         tools.add("plan_production", ProductionPlanner::plan,
-            "Ores never deplete and drills are cheap — start by saturating entire base copper/lead/coal patches (omit target_per_sec) instead of placing 1-2 drills, and keep expanding safe patches. In ore field mode x,y may be omitted to auto-pick the nearest safe unconnected-drill or ore patch and automatically wire up existing unconnected drills of the same ore to core/storage. Inspect coverage, lanes, allow_merge and stop_reason, then verify after build with audit_production/analyze_logistics. For rate targets (x,y required) use copper, lead or a crafted product. Prefer parallel factories between ore and destination with room for input belts. At 6 silicon/s first try four smelters together between opposing coal and sand deposits with dedicated input belts. Only matching items bound for the same destination may share new belts. Preserve allow_merge when validating plans. Preview only.",
+            "Ores never deplete and drills are cheap — start by saturating entire base copper/lead/coal patches (omit target_per_sec) instead of placing 1-2 drills, and keep expanding safe patches. In ore field mode x,y may be omitted to auto-pick the nearest safe unconnected-drill or ore patch and automatically wire up existing unconnected drills of the same ore to core/storage. Pass execute=true to directly start or FIFO-queue construction without copying plans into execute_plan. Inspect coverage, lanes, allow_merge and stop_reason, then verify after build with audit_production/analyze_logistics. For rate targets (x,y required) use copper, lead or a crafted product. Prefer parallel factories between ore and destination with room for input belts. At 6 silicon/s first try four smelters together between opposing coal and sand deposits with dedicated input belts. Only matching items bound for the same destination may share new belts. Preserve allow_merge when validating plans. Preview by default.",
             """
             {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead","coal","titanium","thorium","scrap","sand"]},
              "target_per_sec":{"type":"number","exclusiveMinimum":0,"maximum":24,"description":"Required for crafted products. Omit to expand ore production."},
@@ -288,7 +291,8 @@ final class ToolCatalog {
              "max_drills":{"type":"integer","minimum":1,"maximum":24,"default":24,"description":"Ore field only."},
              "x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":1,"maximum":40,"default":18},
-             "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
+             "to_x":{"type":"integer"},"to_y":{"type":"integer"},
+             "execute":{"type":"boolean","default":false,"description":"Directly start or FIFO-queue the validated construction task (no need to copy plans into execute_plan)."}}
             """, "product");
     }
 
@@ -305,13 +309,14 @@ final class ToolCatalog {
 
     private static void construction(ToolRegistry.Builder tools) {
         tools.add("plan_repairs", RepairPlanner::plan,
-            "Reclaim useful Team.derelict drills/turrets/power nodes at ZERO resource cost first (include_derelict defaults to true) before salvaging junk ruins. Pass include_team=false to reclaim ONLY free 0-cost derelict ruins without touching old team rebuild ghosts. Also previews missing friendly defenses and broken supply lines from visible team rebuild records or supplied plans. Defaults to the unit position. Check skipped[].detail and power_nodes for historical links. Validate plans and verify power under load after construction. Preview only.",
+            "Reclaim useful Team.derelict drills/turrets/power nodes at ZERO resource cost first (include_derelict defaults to true) before salvaging junk ruins. Pass include_team=false to reclaim ONLY free 0-cost derelict ruins without touching old team rebuild ghosts. Also previews missing friendly defenses and broken supply lines from visible team rebuild records or supplied plans. Defaults to the unit position. Check skipped[].detail and power_nodes for historical links. Pass execute=true to start or FIFO-queue construction directly without copying plans. Preview by default.",
             """
             {"x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":0,"maximum":128,"default":32},
              "limit":{"type":"integer","minimum":1,"maximum":64,"default":20},
              "include_derelict":{"type":"boolean","default":true},
              "include_team":{"type":"boolean","default":true},
+             "execute":{"type":"boolean","default":false,"description":"Directly start or FIFO-queue the validated construction task (no need to copy plans into execute_plan)."},
              "plans":{"type":"array","maxItems":1024,"items":
             """ + PLAN_ITEM + "}," + BUILD_FLAGS + "}");
         tools.add("queue_build", BuildTools::queueBuild,

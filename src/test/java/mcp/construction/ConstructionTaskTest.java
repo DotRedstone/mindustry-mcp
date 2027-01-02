@@ -328,6 +328,29 @@ public final class ConstructionTaskTest {
         check(status("blocked").getString("reason").contains("config_item") && sorter.build.config() == Items.lead
             && unit.plans.isEmpty(), "recheck previously verified configuration");
         for (int x : new int[]{21, 22, 25, 28}) world.tile(x, 10).setAir();
+
+        // FIFO 队列续排与 cancel 清空验证
+        world.tile(15, 10).setAir();
+        world.tile(16, 10).setAir();
+        var q1 = ConstructionTask.executeOrQueue(java.util.List.of(new BuildPlan(15, 10, 1, Blocks.conveyor)), false);
+        var q2 = ConstructionTask.executeOrQueue(java.util.List.of(new BuildPlan(16, 10, 1, Blocks.conveyor)), false);
+        check(q1.getBool("ok", false) && "running".equals(q1.getString("state")), "q1 start: " + q1);
+        check(q2.getBool("ok", false) && "queued".equals(q2.getString("state"))
+            && q2.getInt("queue_position", 0) == 1 && q2.getInt("pending_tasks", 0) == 1, "q2 queue: " + q2);
+        for (int i = 0; i < 400; i++) buildFrame();
+        check(status("completed").getInt("pending_tasks") == 0
+            && world.build(15, 10) != null && world.build(15, 10).block == Blocks.conveyor
+            && world.build(16, 10) != null && world.build(16, 10).block == Blocks.conveyor,
+            "FIFO queued build did not finish");
+        world.tile(15, 10).setAir();
+        world.tile(16, 10).setAir();
+        ConstructionTask.executeOrQueue(java.util.List.of(new BuildPlan(15, 10, 1, Blocks.conveyor)), false);
+        ConstructionTask.executeOrQueue(java.util.List.of(new BuildPlan(16, 10, 1, Blocks.conveyor)), false);
+        var cancelled = parse(ConstructionTask.cancel(null));
+        check(cancelled.getBoolean("ok") && cancelled.getInt("pending_tasks") == 0, "cancel clears pending queue: " + cancelled);
+        world.tile(15, 10).setAir();
+        world.tile(16, 10).setAir();
+        ConstructionTask.reset();
     }
 
     private static void check(boolean ok, String reason) {

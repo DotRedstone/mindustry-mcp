@@ -1,6 +1,7 @@
 package mcp.production;
 
 import mcp.construction.BuildTools;
+import mcp.construction.ConstructionTask;
 import mcp.core.Args;
 import mcp.core.Plans;
 
@@ -36,7 +37,7 @@ public final class ProductionPlanner {
     private final double target;
     private final int count;
     private final int centerX, centerY, searchRadius;
-    private final boolean autoSelectedPatch;
+    private final boolean autoSelectedPatch, execute;
     private final Map<Item, Double> needs = new LinkedHashMap<>();
     private final List<Feed> feeds = new ArrayList<>();
     private final List<Machine> machines = new ArrayList<>();
@@ -75,6 +76,10 @@ public final class ProductionPlanner {
         if (args.has("x") != args.has("y")) {
             throw new PlannerLayout.NoPlan("expected both x and y");
         }
+        if (args.has("execute") && !args.get("execute").isBoolean()) {
+            throw new PlannerLayout.NoPlan("expected boolean execute");
+        }
+        execute = args.getBoolean("execute", false);
         if (!whole && !args.has("x")) {
             throw new PlannerLayout.NoPlan("invalid x");
         }
@@ -345,7 +350,32 @@ public final class ProductionPlanner {
         Map<Item, Double> full = new LinkedHashMap<>();
         if (field == null) recipe.inputsPerSec().forEach((item, rate) -> full.put(content.item(item), rate * count));
         boolean externalSink = layout.destination.block instanceof GenericCrafter;
-        return "{\"ok\":" + ready + ",\"dry_run\":true,\"queued\":0,\"batch_ready\":" + ready
+        boolean execOk = false;
+        long taskId = 0;
+        String taskState = null;
+        int execQueued = 0, pendingTasks = 0, queuePos = -1;
+        String execError = null;
+        if (execute && ready) {
+            Jval exec = ConstructionTask.executeOrQueue(layout.plans, merge);
+            execOk = exec.getBool("ok", false);
+            if (execOk) {
+                taskId = exec.getLong("task_id", 0);
+                taskState = exec.getString("state", "running");
+                execQueued = exec.getInt("queued", 0);
+                pendingTasks = exec.getInt("pending_tasks", 0);
+                if (exec.has("queue_position")) queuePos = exec.getInt("queue_position", 0);
+            } else {
+                execError = exec.getString("error", "execution failed");
+            }
+        }
+        boolean finalOk = execute ? (ready && execOk) : ready;
+        String finalErr = !ready ? (stocked ? "no active builder" : "insufficient core resources")
+            : (execute && !execOk ? execError : null);
+        return "{\"ok\":" + finalOk + ",\"dry_run\":" + !(execute && execOk) + ",\"queued\":" + execQueued
+            + (execute ? ",\"executed\":" + (ready && execOk) + ",\"plans_count\":" + layout.plans.size() : "")
+            + (execute && execOk ? ",\"task_id\":" + taskId + ",\"task_state\":" + quote(taskState)
+                + ",\"pending_tasks\":" + pendingTasks + (queuePos >= 0 ? ",\"queue_position\":" + queuePos : "") : "")
+            + ",\"batch_ready\":" + ready
             + ",\"model\":\"steady_state_upper_bound\",\"requires_downstream_check\":" + externalSink
             + ",\"executable\":" + (ready && power == 0 && !externalSink) + ",\"product\":" + quote(product.name)
             + ",\"allow_merge\":" + merge
@@ -360,8 +390,8 @@ public final class ProductionPlanner {
             + ",\"core_available\":" + (player.bestCore() != null)
             + ",\"total_cost\":" + Plans.toJson(preview.get("total_cost"))
             + ",\"missing_cost\":" + Plans.toJson(missing)
-            + (ready ? "" : ",\"error\":" + quote(stocked ? "no active builder" : "insufficient core resources"))
-            + ",\"plans\":" + plans + "}";
+            + (finalErr == null ? "" : ",\"error\":" + quote(finalErr))
+            + ",\"plans\":" + (execute && execOk ? "[]" : plans) + "}";
     }
 
     private static String rates(Map<Item, Double> rates) {

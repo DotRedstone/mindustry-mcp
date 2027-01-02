@@ -15,8 +15,10 @@ import static mindustry.Vars.*;
 
 /** 仅在游戏主线程使用。每次原版 Logic 消费队列前核对本批目标。 */
 public final class ConstructionTask {
-    private static final int MAX_RETRIES = 2;
+    private static final int MAX_RETRIES = 2, MAX_PENDING_TASKS = 16;
     private static final long RETRY_MS = 1_000, CONFIG_SYNC_MS = 2_000, TIMEOUT_MS = 60_000;
+    private record QueuedOrder(long id, List<BuildPlan> goals, boolean allowMerge) {}
+    private static final ArrayDeque<QueuedOrder> pendingQueue = new ArrayDeque<>();
     private static ConstructionTask current;
     private static long sequence;
 
@@ -78,6 +80,15 @@ public final class ConstructionTask {
         }
     }
 
+    private ConstructionTask(long id, boolean allowMerge, String reason, Jval failure) {
+        this.id = id;
+        this.batchSize = 8;
+        this.allowMerge = allowMerge;
+        this.status = "blocked";
+        this.reason = reason;
+        this.failure = failure;
+    }
+
     private void validateBridges() {
         if (plans.stream().noneMatch(p -> p.receiver != null)) return;
         var config = new BuildConfig(plans.stream().map(p -> p.goal).toList());
@@ -125,6 +136,56 @@ public final class ConstructionTask {
 
     public static String execute(JsonValue args) {
         return Plans.toJson(prepare(args, false));
+    }
+
+    public static Jval executeOrQueue(List<BuildPlan> goals, boolean allowMerge) {
+        if (!BuildTools.activeBuilder()) return errorJval("requires an active builder");
+        if (current != null && current.resumable()) {
+            return errorJval("construction interrupted; resume or cancel task " + current.id + " first");
+        }
+        if (goals == null || goals.isEmpty() || goals.size() > 1024) {
+            return errorJval("expected 1..1024 plans");
+        }
+        if (current != null && current.running()) {
+            if (pendingQueue.size() >= MAX_PENDING_TASKS) {
+                return errorJval("construction queue full (max " + MAX_PENDING_TASKS + " pending tasks)");
+            }
+            long qid = ++sequence;
+            pendingQueue.addLast(new QueuedOrder(qid, List.copyOf(goals), allowMerge));
+            return Jval.newObject()
+                .put("ok", true)
+                .put("task_id", qid)
+                .put("state", "queued")
+                .put("queue_position", pendingQueue.size())
+                .put("pending_tasks", pendingQueue.size())
+                .put("active_task_id", current.id)
+                .put("total", goals.size())
+                .put("queued", 0);
+        }
+        ConstructionTask task;
+        try {
+            task = new ConstructionTask(goals, allowMerge);
+        } catch (IllegalArgumentException e) {
+            return errorJval(e.getMessage());
+        }
+        return start(task, false);
+    }
+
+    public static Jval attachExecution(Jval target, List<BuildPlan> goals, boolean allowMerge) {
+        Jval exec = executeOrQueue(goals, allowMerge);
+        boolean ok = exec.getBool("ok", false);
+        target.put("dry_run", false).put("executed", ok).put("plans_count", goals.size());
+        if (ok) {
+            target.put("task_id", exec.getLong("task_id", 0))
+                .put("task_state", exec.getString("state", "running"))
+                .put("queued", exec.getInt("queued", 0))
+                .put("pending_tasks", pendingQueue.size())
+                .put("plans", Jval.newArray());
+            if (exec.has("queue_position")) target.put("queue_position", exec.getInt("queue_position", 0));
+        } else {
+            target.put("ok", false).put("error", exec.getString("error", "execution failed"));
+        }
+        return target;
     }
 
     public static String resume(JsonValue args) {
@@ -248,7 +309,26 @@ public final class ConstructionTask {
                 if (current.paused) current.pausedMillis += time - current.pausedAt;
                 current.paused = false;
                 current.update(time - current.pausedMillis);
+                while (current != null && "completed".equals(current.status) && !pendingQueue.isEmpty()) {
+                    startQueued(pendingQueue.pollFirst());
+                }
             }
+        }
+    }
+
+    private static void startQueued(QueuedOrder next) {
+        ConstructionTask nextTask;
+        try {
+            nextTask = new ConstructionTask(next.goals, next.allowMerge);
+        } catch (IllegalArgumentException e) {
+            current = new ConstructionTask(next.id, next.allowMerge, e.getMessage(), errorJval(e.getMessage()));
+            return;
+        }
+        nextTask.id = next.id;
+        Jval res = start(nextTask, false);
+        if (!res.getBool("ok", false)) {
+            current = new ConstructionTask(next.id, next.allowMerge,
+                res.getString("error", "queued task failed"), res);
         }
     }
 
@@ -358,6 +438,7 @@ public final class ConstructionTask {
     }
 
     public static void reset() {
+        pendingQueue.clear();
         if (current != null) current.stop("cancelled", "reset");
         current = null;
     }
@@ -370,7 +451,7 @@ public final class ConstructionTask {
 
     public static String statusSummary() {
         if (current == null || !current.sameGame()) {
-            return "{\"state\":\"idle\",\"task_id\":null,\"completed\":0,\"total\":0,\"remaining\":0,\"queued\":0,\"resumable\":false,\"paused\":false}";
+            return "{\"state\":\"idle\",\"task_id\":null,\"completed\":0,\"total\":0,\"remaining\":0,\"queued\":0,\"pending_tasks\":0,\"resumable\":false,\"paused\":false}";
         }
         int completed = 0, queued = 0;
         for (var p : current.plans) {
@@ -384,6 +465,7 @@ public final class ConstructionTask {
             .put("total", current.plans.size())
             .put("remaining", current.plans.size() - completed)
             .put("queued", queued)
+            .put("pending_tasks", pendingQueue.size())
             .put("resumable", current.resumable())
             .put("paused", current.running() && !current.owner.updateBuilding);
         return Plans.toJson(Plans.putNullable(out, "reason", current.reason));
@@ -399,6 +481,7 @@ public final class ConstructionTask {
             return error("no active construction");
         }
         if (!current.matches(args)) return error("task_id mismatch");
+        pendingQueue.clear();
         current.stop("cancelled", "cancelled by caller");
         return current.report();
     }
@@ -426,7 +509,7 @@ public final class ConstructionTask {
             .put("failure", failure == null ? Jval.NULL : failure)
             .put("total", plans.size()).put("completed", completed)
             .put("remaining", plans.size() - completed).put("batch_size", batchSize)
-            .put("queued", queued).put("retries", retries).put("plans", details);
+            .put("queued", queued).put("pending_tasks", pendingQueue.size()).put("retries", retries).put("plans", details);
         return out;
     }
 

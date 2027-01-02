@@ -151,6 +151,19 @@ public final class OreFieldTest {
         check(field.getInt("covered_ore_tiles") >= 48 && field.getFloat("coverage_pct") >= 75, "belt corridors");
         check(deliver(field, Items.lead) >= 5 * limited, "field delivery should scale beyond two drills");
 
+        // execute=true 直连入队并精简 plans 数组；省略 execute 保持只读预览
+        reset(Blocks.oreLead);
+        var prev = plan("product:lead");
+        check(prev.getBoolean("dry_run") && prev.get("plans").size > 0 && player.unit().plans.isEmpty(), prev.toString());
+        var execReader = new JsonReader();
+        var exec = execReader.parse(ProductionPlanner.plan(execReader.parse(
+            "{x:9,y:16,radius:7,drill:pneumatic-drill,product:lead,execute:true}")));
+        check(exec.getBoolean("ok") && !exec.getBoolean("dry_run") && exec.getBoolean("executed")
+            && exec.getLong("task_id") > 0 && exec.get("plans").size == 0 && exec.getInt("plans_count") > 0,
+            "execute=true failed: " + exec);
+        mcp.construction.ConstructionTask.reset();
+        player.unit().plans.clear();
+
         reset(Blocks.oreCoal);
         world.tile(8, 16).setOverlay(Blocks.oreLead);
         var reserved = new BuildPlan(10, 16, 0, Blocks.mechanicalDrill);

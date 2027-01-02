@@ -226,7 +226,7 @@ public final class PowerLinkTest {
         world.tile(10, 2).setBlock(Blocks.powerNode, Team.crux, 0);
         place(Blocks.duo, 14, 2);
         for (String arg : new String[]{"{}", "{from_x:2,from_y:2,x:6}", "{from_x:2,from_y:2,x:6.5,y:2}",
-            "{from_x:2,from_y:2,x:6,y:2,execute:true}", "{from_x:6,from_y:2,x:2,y:2}",
+            "{from_x:2,from_y:2,x:6,y:2,bogus:true}", "{from_x:6,from_y:2,x:2,y:2}",
             "{from_x:2,from_y:2,x:10,y:2}", "{from_x:2,from_y:2,x:14,y:2}",
             "{from_x:-1,from_y:2,x:6,y:2}", "{from_x:2,from_y:2,x:20,y:2}"}) {
             var q = preview(arg);

@@ -563,7 +563,7 @@ public final class MapSurvey {
                                               boolean[] cutBlocked, List<Cluster> copperClusters,
                                               List<Cluster> coalClusters, int w, int h, double minCoreDist) {
         List<Cut> cuts = new ArrayList<>();
-        for (int iter = 0; iter < 4; iter++) {
+        for (int iter = 0; iter < 6; iter++) {
             List<Tile> path = bfsPath(sp.x, sp.y, core.tileX(), core.tileY(), cutBlocked, w, h);
             if (path == null) break;
             Cut cut = findBestCut(sp, core, spawns, dropR, path, cutBlocked, copperClusters, coalClusters, w, h, minCoreDist);

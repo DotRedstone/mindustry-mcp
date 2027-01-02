@@ -31,7 +31,7 @@ public final class BlueprintTools {
 
     private static final Set<String> FIELDS = Set.of(
         "action", "id", "schematic", "category", "product", "no_titanium",
-        "x", "y", "rotation", "radius", "allow_merge", "dry_run",
+        "x", "y", "rotation", "radius", "allow_merge", "dry_run", "execute",
         "template", "processor", "unit", "item", "target_x", "target_y",
         "retreat_pct", "resume_pct", "repair_x", "repair_y", "flag"
     );
@@ -173,11 +173,12 @@ public final class BlueprintTools {
         int oy = Args.reqInt(args, "y");
         int rotation = Args.optInt(args, "rotation", 0, 0, 3);
         boolean allowMerge = Args.optBool(args, "allow_merge", false);
+        boolean execute = Args.optBool(args, "execute", false);
 
         BlueprintCodec.Decoded decoded = BlueprintCodec.prepare(
             input.id, input.name, input.schematic, input.ports, rotation
         );
-        return Plans.toJson(evaluatePlacement(decoded, ox, oy, rotation, allowMerge, "preview", null, 0));
+        return Plans.toJson(evaluatePlacement(decoded, ox, oy, rotation, allowMerge, "preview", null, 0, execute));
     }
 
     private static String findSite(JsonValue args) {
@@ -214,6 +215,7 @@ public final class BlueprintTools {
         }
         int radius = Args.optInt(args, "radius", 24, 1, 40);
         boolean allowMerge = Args.optBool(args, "allow_merge", false);
+        boolean execute = Args.optBool(args, "execute", false);
         int[] rotations = args.has("rotation")
             ? new int[]{Args.optInt(args, "rotation", 0, 0, 3)}
             : new int[]{0, 1, 2, 3};
@@ -266,14 +268,14 @@ public final class BlueprintTools {
                 }
                 SiteCandidate hit = new SiteCandidate(d, ox, oy, v.rotation, preview);
                 if (tier == 0) {
-                    return Plans.toJson(evaluateCandidate(hit, allowMerge, checked, false));
+                    return Plans.toJson(evaluateCandidate(hit, allowMerge, checked, false, execute));
                 }
                 if (fallback == null) fallback = hit;
             }
         }
 
         if (fallback != null) {
-            return Plans.toJson(evaluateCandidate(fallback, allowMerge, checked, true));
+            return Plans.toJson(evaluateCandidate(fallback, allowMerge, checked, true, execute));
         }
         return Plans.toJson(Jval.newObject()
             .put("ok", false)
@@ -295,7 +297,8 @@ public final class BlueprintTools {
         boolean allowMerge,
         String action,
         BuildTools.BatchResult cachedPreview,
-        int candidatesChecked
+        int candidatesChecked,
+        boolean execute
     ) {
         List<String> warnings = new ArrayList<>(d.warnings());
         List<String> errors = new ArrayList<>();
@@ -430,12 +433,13 @@ public final class BlueprintTools {
                 out.put("next_steps", nextSteps);
             }
         }
+        if (execute && ok && batchReady) ConstructionTask.attachExecution(out, worldPlans, allowMerge);
         return out;
     }
 
-    private static Jval evaluateCandidate(SiteCandidate hit, boolean allowMerge, int checked, boolean partialPorts) {
+    private static Jval evaluateCandidate(SiteCandidate hit, boolean allowMerge, int checked, boolean partialPorts, boolean execute) {
         Jval out = evaluatePlacement(
-            hit.decoded, hit.ox, hit.oy, hit.rotation, allowMerge, "find_site", hit.preview, checked
+            hit.decoded, hit.ox, hit.oy, hit.rotation, allowMerge, "find_site", hit.preview, checked, execute
         );
         if (partialPorts) {
             out.get("warnings").asArray().add(Jval.valueOf("only a subset of output ports are unobstructed"));

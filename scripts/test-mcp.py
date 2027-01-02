@@ -165,7 +165,7 @@ def verify(port, token):
     power = schemas["plan_power_link"]
     coords = {"from_x": 2, "from_y": 5, "x": 20, "y": 28}
     check(set(power["required"]) == {"x", "y"}, power)
-    check(set(power["properties"]) == coords.keys() | {"redundant", "targets"}, power)
+    check(set(power["properties"]) == coords.keys() | {"redundant", "targets", "execute"}, power)
     check(all(power["properties"][k]["type"] == "integer" for k in coords), power)
     check(power["properties"]["redundant"]["type"] == "boolean"
           and power["properties"]["targets"]["type"] == "array", power)

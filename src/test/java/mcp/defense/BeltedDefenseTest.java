@@ -309,6 +309,17 @@ public final class BeltedDefenseTest {
             "seal_wall 10 segments failed: " + seal);
     }
 
+    private static void verifyExecuteFlag() {
+        setup();
+        var res = parse(BeltedDefense.plan(parse(
+            "{mode:front_line,x:24,y:24,facing:2,width:6,turret:duo,wall_layers:1,menders:true,execute:true}")));
+        check(res.getBoolean("ok") && !res.getBoolean("dry_run") && res.getBoolean("executed")
+            && res.getLong("task_id") > 0 && res.get("plans").size == 0 && res.getInt("plans_count") > 0,
+            "front_line execute=true failed: " + res);
+        mcp.construction.ConstructionTask.reset();
+        player.unit().plans.clear();
+    }
+
     public static void run() {
         float delta = Time.delta, time = Time.time;
         double tick = state.tick;
@@ -324,6 +335,7 @@ public final class BeltedDefenseTest {
             verifySealWall();
             verifyZeroLeadLongRangeDuo();
             verifySealWallTenSegments();
+            verifyExecuteFlag();
             System.out.println("BeltedDefenseTest OK");
         } finally {
             player.team().cores().clear();

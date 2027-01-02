@@ -5,6 +5,7 @@ import arc.struct.Seq;
 import arc.util.serialization.JsonValue;
 import arc.util.serialization.Jval;
 import mcp.construction.BuildTools;
+import mcp.construction.ConstructionTask;
 import mcp.core.Args;
 import mcp.core.GameGuards;
 import mcp.core.Plans;
@@ -21,7 +22,7 @@ import static mindustry.Vars.*;
 
 /** 主线程只读诊断。电网身份、实际通路和末端供电分开取证，支持冗余双链路与多目标补接。 */
 public final class PowerLink {
-    private static final Set<String> FIELDS = Set.of("from_x", "from_y", "x", "y", "redundant", "targets");
+    private static final Set<String> FIELDS = Set.of("from_x", "from_y", "x", "y", "redundant", "targets", "execute");
     private static final int MAX_BUILDINGS = 4096, MAX_DETAILS = 64, MAX_TARGETS = 8, MAX_SPOFS = 16;
 
     private PowerLink() {}
@@ -51,6 +52,7 @@ public final class PowerLink {
                 throw new IllegalArgumentException("requires integer from_x and from_y");
             }
             boolean redundant = Args.optBool(args, "redundant", false);
+            boolean execute = Args.optBool(args, "execute", false);
             Building primaryTarget = endpoint(args.getInt("x"), args.getInt("y"), "x,y");
             Building source;
             if (hasFrom) {
@@ -63,13 +65,17 @@ public final class PowerLink {
                 result.put("auto_selected_source", true);
             }
 
+            List<BuildPlan> planned;
             if (args.has("targets")) {
                 List<Building> targets = parseTargets(args.get("targets"), primaryTarget);
-                diagnoseMulti(source, targets, redundant, result);
+                planned = diagnoseMulti(source, targets, redundant, result);
             } else {
-                diagnose(source, primaryTarget, redundant, result);
+                planned = diagnose(source, primaryTarget, redundant, result);
             }
             result.put("ok", true);
+            if (execute && result.getBool("batch_ready", false) && !planned.isEmpty()) {
+                ConstructionTask.attachExecution(result, planned, false);
+            }
         } catch (IllegalArgumentException e) {
             result.put("error", e.getMessage());
         }
@@ -171,7 +177,7 @@ public final class PowerLink {
             .put("produced", graph.getPowerProduced()).put("needed", graph.getPowerNeeded()));
     }
 
-    private static void diagnose(Building source, Building target, boolean redundant, Jval result) {
+    private static List<BuildPlan> diagnose(Building source, Building target, boolean redundant, Jval result) {
         boolean same = source.power.graph == target.power.graph;
         var reading = read(source);
         var from = report(source, reading);
@@ -196,8 +202,9 @@ public final class PowerLink {
                     result.put("validation", check).put("batch_ready", check.getBool("ok", false)
                         && !player.dead() && player.unit().canBuild() && (state.rules.infiniteResources || player.bestCore() != null));
                 }
+                return bypass;
             }
-            return;
+            return List.of();
         }
         result.put("diagnosis", right.size() == 1 ? "isolated_target" : "disconnected");
         var reserved = Plans.reservations(player.unit());
@@ -206,7 +213,7 @@ public final class PowerLink {
             result.put("repair", audit.inconsistent || audit.limited ? "verify_network" : "reserved_network");
             if (redundant) result.put("redundant", true).put("backup_found", false).put("redundant_ok", false)
                 .put("single_points_of_failure", newArray());
-            return;
+            return List.of();
         }
         var relay = new RelayRoute(reserved, result);
         relay.plan(left, right, source, target);
@@ -247,6 +254,7 @@ public final class PowerLink {
             result.put("validation", check).put("batch_ready", check.getBool("ok", false)
                 && !player.dead() && player.unit().canBuild() && (state.rules.infiniteResources || player.bestCore() != null));
         }
+        return combined;
     }
 
     private static List<BuildPlan> checkConnectedRedundancy(
@@ -286,7 +294,7 @@ public final class PowerLink {
         return List.of();
     }
 
-    private static void diagnoseMulti(Building source, List<Building> targets, boolean redundant, Jval result) {
+    private static List<BuildPlan> diagnoseMulti(Building source, List<Building> targets, boolean redundant, Jval result) {
         targets.sort(Comparator.comparingDouble(source::dst2));
         Map<Tile, BuildPlan> reserved = new HashMap<>(Plans.reservations(player.unit()));
         List<BuildPlan> allPlans = new ArrayList<>();
@@ -377,6 +385,7 @@ public final class PowerLink {
             result.put("validation", check).put("batch_ready", check.getBool("ok", false)
                 && !player.dead() && player.unit().canBuild() && (state.rules.infiniteResources || player.bestCore() != null));
         }
+        return allPlans;
     }
 
     private static Set<Tile> expandExcluded(Set<Tile> core) {

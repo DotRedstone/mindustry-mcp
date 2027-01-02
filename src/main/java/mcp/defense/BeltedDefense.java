@@ -36,7 +36,7 @@ import static mindustry.Vars.*;
 public final class BeltedDefense {
     private static final Set<String> FIELDS = Set.of(
         "mode", "x", "y", "facing", "width", "turret", "wall_layers", "menders", "count", "side",
-        "auto_supply_ammo", "segments", "snap_to_barrier", "block", "dry_run"
+        "auto_supply_ammo", "segments", "snap_to_barrier", "block", "dry_run", "execute"
     );
     private static final Set<String> SEAL_FIELDS = Set.of("x1", "y1", "x2", "y2");
 
@@ -332,7 +332,7 @@ public final class BeltedDefense {
             .put("ammo_drills", ammoDrills)
             .put("ammo_crafters", ammoCrafters)
             .put("allow_merge", allowMerge)
-            .put("requires_external_power", requiresPower), goals, allowMerge);
+            .put("requires_external_power", requiresPower), goals, allowMerge, Args.optBool(args, "execute", false));
         Plans.putNullable(out, "ammo_supply_reason", ammoReason);
         Plans.putNullable(out, "ammo_item", turret == Blocks.duo ? "copper"
             : turret == Blocks.hail ? "graphite" : turret == Blocks.scatter ? "lead" : null);
@@ -344,6 +344,7 @@ public final class BeltedDefense {
     }
 
     private static Jval beltAa(JsonValue args) {
+        boolean execute = Args.optBool(args, "execute", false);
         int count = Args.optInt(args, "count", 3, 1, 6);
         String side = Args.optString(args, "side", "auto").trim().toLowerCase(Locale.ROOT);
         if (!side.equals("auto") && !side.equals("left") && !side.equals("right")) {
@@ -402,7 +403,7 @@ public final class BeltedDefense {
                 .put("belt_anchor", EnemyRoutes.xy(anchor))
                 .put("belt_rotation", rot)
                 .put("chosen_side", chosen.side)
-                .put("scatter_count", chosen.count), chosen.goals, false);
+                .put("scatter_count", chosen.count), chosen.goals, false, execute);
             if (validAmmo != null) {
                 out.put("belt_item", validAmmo.name);
             } else {
@@ -412,7 +413,7 @@ public final class BeltedDefense {
         }
 
         // 未传坐标或附近 12 格无带时，自动扫描全图己方铅/玻璃/废料传送带主干。
-        return autoSelectLeadBelt(refX, refY, count, side, reserved, ammoTypes);
+        return autoSelectLeadBelt(refX, refY, count, side, reserved, ammoTypes, execute);
     }
 
     private record AaChoice(String side, List<BuildPlan> goals, int count) {}
@@ -470,7 +471,7 @@ public final class BeltedDefense {
 
     private static Jval autoSelectLeadBelt(
         int refX, int refY, int count, String side, Map<Tile, BuildPlan> reserved,
-        arc.struct.ObjectMap<Item, ?> ammoTypes
+        arc.struct.ObjectMap<Item, ?> ammoTypes, boolean execute
     ) {
         Set<Long> seenLines = new HashSet<>();
         AaChoice bestChoice = null;
@@ -518,7 +519,7 @@ public final class BeltedDefense {
             .put("belt_rotation", bestRot)
             .put("belt_item", bestItem.name)
             .put("chosen_side", bestChoice.side)
-            .put("scatter_count", bestChoice.count), bestChoice.goals, false);
+            .put("scatter_count", bestChoice.count), bestChoice.goals, false, execute);
     }
 
     private static Jval sealWall(JsonValue args) {
@@ -589,7 +590,7 @@ public final class BeltedDefense {
             .put("wall_layers", wallLayers)
             .put("wall_count", goals.size())
             .put("skipped_drop_zone", skippedDrop)
-            .put("snapped_segments", snappedArr), goals, false);
+            .put("snapped_segments", snappedArr), goals, false, Args.optBool(args, "execute", false));
     }
 
     private static boolean hitsBarrier(int x, int y) {
@@ -747,7 +748,7 @@ public final class BeltedDefense {
         return line;
     }
 
-    private static Jval finalizePreview(Jval out, List<BuildPlan> goals, boolean allowMerge) {
+    private static Jval finalizePreview(Jval out, List<BuildPlan> goals, boolean allowMerge, boolean execute) {
         BuildTools.BatchResult preview = BuildTools.previewPlans(goals, allowMerge);
         Jval totalCost = newObject(), missingCost = newObject(), warnings = newArray(), errors = newArray();
         preview.totalCost().forEach(totalCost::put);
@@ -775,6 +776,7 @@ public final class BeltedDefense {
             .put("errors", errors)
             .put("plans", arr);
         if (!ok && errors.asArray().size > 0) out.put("error", errors.asArray().get(0).asString());
+        if (execute && ok && batchReady) ConstructionTask.attachExecution(out, goals, allowMerge);
         return out;
     }
 }

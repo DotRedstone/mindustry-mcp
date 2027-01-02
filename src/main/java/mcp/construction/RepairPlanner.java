@@ -40,7 +40,7 @@ public final class RepairPlanner {
         "x", "y", "rotation", "rot", "block", "bridge_to", "config_item", "config_unit", "config_logic"
     );
     private final int x, y, radius, limit;
-    private final boolean allowMerge, includeDerelict, includeTeam;
+    private final boolean allowMerge, includeDerelict, includeTeam, execute;
     private final Set<Tile> reserved = Plans.reservations(player.unit()).keySet();
     private final Set<Tile> ghosts = new HashSet<>();
     private final Set<Tile> derelictTiles = new HashSet<>();
@@ -79,7 +79,7 @@ public final class RepairPlanner {
             if (!fields.add(field.name)) throw new IllegalArgumentException("duplicate argument");
             switch (field.name) {
                 case "x", "y", "radius", "limit" -> ConstructionPlan.integer(field);
-                case "allow_merge", "dry_run", "include_derelict", "include_team" -> {
+                case "allow_merge", "dry_run", "include_derelict", "include_team", "execute" -> {
                     if (!field.isBoolean()) throw new IllegalArgumentException("expected boolean " + field.name);
                 }
                 case "plans" -> {
@@ -98,6 +98,7 @@ public final class RepairPlanner {
         allowMerge = args.getBoolean("allow_merge", false);
         includeDerelict = args.getBoolean("include_derelict", true);
         includeTeam = args.getBoolean("include_team", true);
+        execute = args.getBoolean("execute", false);
         result.put("x", x).put("y", y).put("radius", radius).put("limit", limit)
             .put("allow_merge", allowMerge).put("include_derelict", includeDerelict)
             .put("include_team", includeTeam);
@@ -520,7 +521,8 @@ public final class RepairPlanner {
         var validation = ConstructionTask.validatePlans(goals, allowMerge);
         result.put("validation", validation);
         if (!validation.getBool("ok", false)) return result.put("error", "validation_failed");
-        return result.put("ok", true).put("batch_ready", true).put("plans", planArray)
+        result.put("ok", true).put("batch_ready", true).put("plans", planArray)
             .put("plan_sources", sources).put("power_nodes", nodes).put("logic_processors", logicProcessors);
+        return execute ? ConstructionTask.attachExecution(result, goals, allowMerge) : result;
     }
 }
