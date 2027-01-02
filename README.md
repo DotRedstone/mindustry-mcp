@@ -81,7 +81,7 @@ ln -s "$PWD/skills/mindustry-commander" "$skill_dir/"
 
 ## 模块与工具
 
-[模块导航](docs/architecture.md)按职责列出 44 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，十个业务包分别处理地图、采矿、物流、生产、施工、电力、蓝图、防御、战斗和机体调度。
+[模块导航](docs/architecture.md)按职责列出 45 个工具、源码目录及使用指南。根包 `mcp` 负责运行接入，十个业务包分别处理地图、采矿、物流、生产、施工、电力、蓝图、防御、战斗和机体调度。
 
 `get_status` 单独返回 `game_over`、`result`、`winner_team` 和己方有效 `core_count`。未进入对局时核心数为 `null`，结果为 `unknown`。局中未结算为 `ongoing`，暂停或零核心不能单独判负。收到终局标志但尚无胜方包时结果仍为 `unknown`，有胜方后按当前队伍显示 `victory` 或 `defeat`。
 
@@ -142,7 +142,8 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 - `route_conveyor` 的起点是空取料格或已有己方传送带。已有起点保留原朝向。向核心或工厂供料时，终点应指定建筑占地内的坐标。空终点沿到达方向出料，不自动向核心转向。
 - `dry_run: true` 只预览，返回的 `plans` 按起点至终点排列。默认允许在一至两条直线上放交叉器，`allow_junctions: false` 禁止替换旧带。无法避开侧向来料时可能无解。
 - `route_conveyor` 可用 `allow_bridges: true` 启用[自动架桥](docs/bridge-routing.md)，限一对新桥。要保留所有旧带，同时关闭 `allow_junctions`。
-- 单格与批量计划每项可选 `bridge_to` 或 `config_item` 之一。无效配置会被拒绝，接收端须存在或有有效计划。参见[施工配置校验](docs/build-config.md)。
+- `get_status` 额外返回精简 `construction_task`（在建任务状态、进度与阻塞原因）和 `power_alert`（欠电网数、失电负载与关键受影响数），减少重复查询。
+- 单格与批量计划每项可选 `bridge_to`、`config_item` 或 `config_unit` 之一。无效配置会被拒绝，接收端须存在或有有效计划。已建成的友方建筑可用 `configure_block` 手动配置物品/液体筛选、兵厂产线、电杆连线与开关。参见[施工配置校验](docs/build-config.md)。
 - `queue_build` 和 `batch_build` 接受 `rotation` 或 `rot`，0、1、2、3 分别表示东、北、西、南。两字段同时出现时必须一致。多条带向同一条带输入默认拒绝，有意合流时在工具参数顶层传 `allow_merge: true`。对顶和当前单位队列占地冲突始终拒绝。批量建造在核心库存不足时返回 `missing_cost`，整批不入队。
 - 校验使用调用时的地图与当前单位队列。铺带检查相邻输入、钻头分料和工厂回灌，不能锁定其他玩家的计划。`batch_build` 只向当前机体追加，核对 `unit_id`、`queue_before`、`queue_after` 和 `queued`。换机后该批次不能用 `resume_task` 恢复，要比对现场再补缺口。
 

@@ -15,13 +15,13 @@
 
 **目标**：打通“建完能配置、断电可手连、撤退不卡死、减少无效查询轮次”。
 
-- [ ] 新增统一配置工具 `configure_block`（封装 `Call.tileConfig`）
+- [x] 新增统一配置工具 `configure_block`（封装 `Call.tileConfig`）
   - 支持 `power-node` / `power-node-large` 按坐标连接或断开（直接落地 `plan_power_link` 的 `manual_link` 步骤）。
   - 支持兵厂选择生产兵种（`mono` / `poly` / `flare` / `dagger` / `mace` / `nova` 等），并同步在 `BuildConfig` 补充 `config_unit`。
   - 支持 `sorter` / `inverted-sorter` / `unloader` / `liquid-source` 等修改筛选物品，以及建筑启停开关（`enabled`）。
-- [ ] 修复 `AutoRetreat` 无修理点时滞留 `core_shelter` 永久卡死问题（无可用 `RepairTurret`/`RepairTower` 且脱离威胁一段时间后自动恢复或放行非战斗施工）。
-- [ ] 在 `get_status` 附带精简 `construction_task` 简报（`task_id` / `state` / `completed/total`）与严重欠电网摘要，减少每波 `get_status + inspect_task + audit_power` 三连查开销。
-- [ ] 补齐 `ConfigureBlockTest`、`AutoRetreatTest` 无修理点用例与 `scripts/test-mcp.py` 校验。
+- [x] 修复 `AutoRetreat` 无修理点时滞留 `core_shelter` 永久卡死问题（无可用 `RepairTurret`/`RepairTower` 且脱离威胁一段时间后自动恢复或放行非战斗施工）。
+- [x] 在 `get_status` 附带精简 `construction_task` 简报（`task_id` / `state` / `completed/total`）与严重欠电网摘要，减少每波 `get_status + inspect_task + audit_power` 三连查开销。
+- [x] 补齐 `ConfigureBlockTest`、`AutoRetreatTest` 无修理点用例与 `scripts/test-mcp.py` 校验。
 
 **验收标准**：
 - `./scripts/test.sh` 全量通过（含 `ArchitectureTest`、`ConfigureBlockTest`、`AutoRetreatTest`）。
