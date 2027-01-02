@@ -151,6 +151,8 @@ public final class ProductionTools {
         boolean fd = true, fc = true, fg = true;
         CoreBuild core = GameGuards.activeCore();
         int drillCount = 0, crafterCount = 0, genCount = 0, freeDerelictUseful = 0;
+        int firstDeadEndX = -1, firstDeadEndY = -1;
+        Map<String, List<int[]>> blockedDrills = new LinkedHashMap<>();
 
         for (Building b : Groups.build) {
             if (b.team == Team.derelict) {
@@ -170,6 +172,10 @@ public final class ProductionTools {
             if (b.block instanceof Conveyor && b.front() == null) {
                 Tile end = b.tile.nearby(b.rotation);
                 String destination = end == null ? "outside map" : "(" + end.x + "," + end.y + ")";
+                if (firstDeadEndX < 0) {
+                    firstDeadEndX = b.tileX();
+                    firstDeadEndY = b.tileY();
+                }
                 warnings.add("belt(" + b.tileX() + "," + b.tileY() + ") has no receiver at " + destination);
             }
             if (b instanceof DrillBuild db) {
@@ -194,6 +200,10 @@ public final class ProductionTools {
 
                 if (blocked) {
                     warnings.add("drill(" + db.tileX() + "," + db.tileY() + ") " + oreName + " output is FULL/BLOCKED");
+                    if (!"none".equals(oreName)) {
+                        blockedDrills.computeIfAbsent(oreName, k -> new ArrayList<>())
+                            .add(new int[]{db.tileX(), db.tileY()});
+                    }
                 }
                 if (touchingCore && ("coal".equals(oreName) || "sand".equals(oreName))) {
                     warnings.add("drill(" + db.tileX() + "," + db.tileY() + ") is leaking intermediate ore (" + oreName + ") directly into Core");
@@ -258,6 +268,32 @@ public final class ProductionTools {
         gens.append("]");
 
         if (core != null) {
+            int leadStock = core.items.get(Items.lead);
+            if (leadStock < 50) {
+                warnings.add("CRITICAL: core lead stock is " + leadStock
+                    + " (<50) — power, scatter AA, underflow-gates and crafters need lead; belt lead drills to core first (or briefly use set_auto_mine for lead)");
+            }
+            if (firstDeadEndX >= 0) {
+                warnings.add("dead-end belt detected — connect with route_conveyor(from_x=" + firstDeadEndX
+                    + ",from_y=" + firstDeadEndY + ",to_x=" + core.tileX() + ",to_y=" + core.tileY()
+                    + ",allow_bridges=true,dry_run=true)");
+            }
+            for (var entry : blockedDrills.entrySet()) {
+                List<int[]> pts = entry.getValue();
+                int sumX = 0, sumY = 0;
+                for (int[] p : pts) {
+                    sumX += p[0];
+                    sumY += p[1];
+                }
+                int avgX = Math.round((float) sumX / pts.size());
+                int avgY = Math.round((float) sumY / pts.size());
+                int[] first = pts.get(0);
+                warnings.add(pts.size() + " blocked " + entry.getKey()
+                    + " drill(s) — connect via plan_production(product=" + entry.getKey()
+                    + ",x=" + avgX + ",y=" + avgY + ",radius=14) or route_conveyor(from_x="
+                    + first[0] + ",from_y=" + first[1] + ",to_x=" + core.tileX() + ",to_y=" + core.tileY()
+                    + ",allow_bridges=true,dry_run=true)");
+            }
             if (freeDerelictUseful > 0) {
                 warnings.add(freeDerelictUseful + " useful Team.derelict ruin(s) (drills/turrets/power) near core can be reclaimed for 0 resources via plan_repairs(x="
                     + core.tileX() + ",y=" + core.tileY() + ",radius=40,include_team=false)");

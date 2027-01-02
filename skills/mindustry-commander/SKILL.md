@@ -9,7 +9,7 @@ description: 通过 Mindustry MCP 指挥已授权的游戏角色整局游玩。�
 
 ## 开局先查三路威胁，安全时先清废墟
 
-**第一波前先用 `survey_map` 看全图，按「废墟接管 → 家周满采 → 铅带顺挂防空 → 封侧路 + 前线带弹防线」推进。** 确认身份和任务后立即调用 `survey_map` 一次性获取整张地图的地形/矿脉/沙地/浅水/废墟、波次节奏（含 `has_naval_waves`）、原版流场与天然狭口；先用 `plan_repairs(..., include_team=false)` 零成本接管有用废墟，再把核心周边铜、铅、煤矿整片满采并拉传送带回核，并立即用 `plan_belted_defense(mode="belt_aa")` 在铅带主干顺手挂 `scatter` 防空（溢流回核）。不要用手动搬弹代替传送带供弹，`supply_items` / `rearm_turrets` 仅作应急兜底。
+**第一波前先用 `survey_map` 看全图，按「废墟接管 → 家周满采 → 铅带顺挂防空 → 封侧路 + 前线带弹防线」推进。** 确认身份和任务后立即调用 `survey_map` 一次性获取整张地图的地形/矿脉/沙地/浅水/废墟、波次节奏（含 `has_naval_waves`）、原版流场与天然狭口；先用 `plan_repairs(..., include_team=false)` 零成本接管有用废墟，再把核心周边铜、铅、煤矿整片满采并拉传送带回核，并立即用 `plan_belted_defense(mode="belt_aa")` 在铅带主干顺手挂 `scatter` 防空（溢流回核）。若核心开局缺铅（`< 100`），接管废墟后第一优先用 `plan_production(product="lead", ...)`（一并接通已接管废墟钻头与新钻）或直接用 `route_conveyor` 从铅钻/断头带连回核心，待铅入库后再铺 `belt_aa` 防空和电厂；遇到单个工具报错时按提示换坐标或先清瓶颈，不要在第 1 波提前断开放弃。不要用手动搬弹代替传送带供弹，`supply_items` / `rearm_turrets` 仅作应急兜底。
 
 首波前和波间读 `get_enemies.next_wave`。按 `origins`、`totals` 和兵种的 `movement` 安排首批火力。入口明细被截断时补查其他标记。`totals` 为空、无此字段或规则未同步时继续查三路。`air_entry_world` 是世界坐标，按 `tile_size` 换算并限制在图内。
 

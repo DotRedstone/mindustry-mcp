@@ -6,14 +6,23 @@ import arc.util.serialization.Jval;
 import mcp.construction.BuildTools;
 import mcp.construction.ConstructionTask;
 import mcp.core.Args;
+import mcp.core.DrillOre;
 import mcp.core.GameGuards;
 import mcp.core.Plans;
 import mindustry.content.Blocks;
 import mindustry.entities.units.BuildPlan;
+import mindustry.gen.Building;
+import mindustry.type.Item;
 import mindustry.world.Block;
 import mindustry.world.Build;
 import mindustry.world.Tile;
+import mindustry.world.blocks.defense.turrets.ItemTurret;
 import mindustry.world.blocks.distribution.Conveyor;
+import mindustry.world.blocks.distribution.Junction;
+import mindustry.world.blocks.production.Drill;
+import mindustry.world.blocks.production.GenericCrafter;
+import mindustry.world.blocks.sandbox.ItemSource;
+import mindustry.world.blocks.storage.Unloader;
 
 import java.util.*;
 
@@ -307,6 +316,24 @@ public final class BeltedDefense {
         }
         int rot = anchor.build.rotation;
         List<Tile> line = collectBeltLine(anchor, rot);
+        Set<Item> detectedItems = detectBeltItems(line);
+        var ammoTypes = ((ItemTurret) Blocks.scatter).ammoTypes;
+        Item validAmmo = null;
+        if (!detectedItems.isEmpty()) {
+            for (Item it : detectedItems) {
+                if (ammoTypes.containsKey(it)) {
+                    validAmmo = it;
+                    break;
+                }
+            }
+            if (validAmmo == null) {
+                String bad = detectedItems.iterator().next().name;
+                return base().put("mode", "belt_aa").put("belt_anchor", EnemyRoutes.xy(anchor))
+                    .put("belt_rotation", rot)
+                    .put("error", "belt_carries_non_aa_ammo:" + bad
+                        + " (scatter needs lead, metaglass or scrap; target a lead conveyor bus)");
+            }
+        }
         Map<Tile, BuildPlan> reserved = Plans.reservations(player.unit());
 
         List<String> candidates = side.equals("auto") ? List.of("left", "right") : List.of(side);
@@ -353,11 +380,96 @@ public final class BeltedDefense {
                 .put("belt_rotation", rot).put("error", "no_valid_scatter_site_along_belt");
         }
 
-        return finalizePreview(base().put("mode", "belt_aa")
+        Jval out = finalizePreview(base().put("mode", "belt_aa")
             .put("belt_anchor", EnemyRoutes.xy(anchor))
             .put("belt_rotation", rot)
             .put("chosen_side", bestSide)
             .put("scatter_count", bestCount), bestGoals);
+        if (validAmmo != null) {
+            out.put("belt_item", validAmmo.name);
+        } else {
+            out.get("warnings").add("target belt has no detected lead/metaglass/scrap source yet — ensure a lead drill feeds this belt");
+        }
+        return out;
+    }
+
+    private static Set<Item> detectBeltItems(List<Tile> line) {
+        record Node(Tile tile, int dir) {}
+        Set<Item> items = new LinkedHashSet<>();
+        Set<Integer> seen = new HashSet<>();
+        ArrayDeque<Node> q = new ArrayDeque<>();
+        for (Tile t : line) {
+            if (t.build != null && t.build.items != null) {
+                t.build.items.each((item, count) -> {
+                    if (count > 0) items.add(item);
+                });
+            }
+        }
+        if (!line.isEmpty()) {
+            Tile head = line.get(0);
+            seen.add(head.pos());
+            q.add(new Node(head, -1));
+        }
+        int visited = 0;
+        while (!q.isEmpty() && visited < 64) {
+            Node cur = q.remove();
+            Tile t = cur.tile;
+            if (t.build == null) continue;
+            visited++;
+            if (t.block() instanceof Junction) {
+                Tile next = t.nearby(cur.dir);
+                if (next == null || next.build == null || next.team() != player.team()) continue;
+                int inward = (cur.dir + 2) % 4;
+                if (next.block() instanceof Conveyor && next.build.rotation == inward && seen.add(next.pos())) {
+                    q.add(new Node(next, cur.dir));
+                } else if (next.block() instanceof Junction && seen.add(next.pos())) {
+                    q.add(new Node(next, cur.dir));
+                } else if (next.block().outputsItems()) {
+                    addProducerItem(next.build, items);
+                }
+                continue;
+            }
+            if (t.build.items != null) {
+                t.build.items.each((item, count) -> {
+                    if (count > 0) items.add(item);
+                });
+            }
+            for (int d = 0; d < 4; d++) {
+                if (d == t.build.rotation) continue;
+                Tile adj = t.nearby(d);
+                if (adj == null || adj.build == null || adj.team() != player.team()) continue;
+                int inward = (d + 2) % 4;
+                if (adj.block() instanceof Conveyor) {
+                    if (adj.build.rotation == inward && seen.add(adj.pos())) q.add(new Node(adj, d));
+                } else if (adj.block() instanceof Junction) {
+                    if (seen.add(adj.pos())) q.add(new Node(adj, d));
+                } else if (adj.block().outputsItems()) {
+                    addProducerItem(adj.build, items);
+                }
+            }
+        }
+        return items;
+    }
+
+    private static void addProducerItem(Building b, Set<Item> items) {
+        if (b instanceof Drill.DrillBuild db) {
+            if (db.dominantItem != null) items.add(db.dominantItem);
+            else {
+                var ore = DrillOre.scan((Drill) db.block, db.tile);
+                if (ore != null) items.add(ore.item());
+            }
+        } else if (b instanceof GenericCrafter.GenericCrafterBuild cb) {
+            GenericCrafter c = (GenericCrafter) cb.block;
+            if (c.outputItems != null) {
+                for (var s : c.outputItems) items.add(s.item);
+            } else if (c.outputItem != null) {
+                items.add(c.outputItem.item);
+            }
+        } else if (b instanceof Unloader.UnloaderBuild ub && ub.sortItem != null) {
+            items.add(ub.sortItem);
+        } else if (b instanceof ItemSource.ItemSourceBuild sb && sb.outputItem != null) {
+            items.add(sb.outputItem);
+        }
     }
 
     private static Tile findNearestBelt(int ox, int oy, int radius) {

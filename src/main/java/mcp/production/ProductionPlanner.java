@@ -226,11 +226,16 @@ public final class ProductionPlanner {
                 + (field == null ? "" : ",\"lane\":" + layout.lanes.lane(m.tile()))
                 + ",\"to_x\":" + f.sink.x + ",\"to_y\":" + f.sink.y + "}");
         }
+        if (field != null) {
+            for (var link : layout.existingLinks) {
+                supply.merge(link.item(), Math.min(link.rate(), beltRate), Double::sum);
+            }
+        }
         for (Machine m : machines) {
             factories.add("{\"block\":" + quote(m.plan.block.name) + ",\"x\":" + m.plan.x + ",\"y\":" + m.plan.y
                 + ",\"target_per_sec\":" + m.target + ",\"estimated_per_sec\":" + m.capacity + "}");
         }
-        double estimate = factory == null ? supply.get(product) : machines.stream().mapToDouble(Machine::capacity).sum();
+        double estimate = factory == null ? supply.getOrDefault(product, 0.0) : machines.stream().mapToDouble(Machine::capacity).sum();
         Map<Item, Double> full = new LinkedHashMap<>();
         if (field == null) recipe.inputsPerSec().forEach((item, rate) -> full.put(content.item(item), rate * count));
         boolean externalSink = layout.destination.block instanceof GenericCrafter;

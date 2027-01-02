@@ -56,11 +56,16 @@ final class OreField {
         int left = Math.max(0, x - radius), right = Math.min(world.width() - 1, x + radius);
         int bottom = Math.max(0, y - radius), top = Math.min(world.height() - 1, y + radius);
         List<PlannerSites.Mine> candidates = new ArrayList<>();
+        Set<Drill.DrillBuild> existingSet = new LinkedHashSet<>();
         double rate = DrillOre.drillPerTile(drill, product);
         for (int i = left; i <= right; i++) {
             layout.checkTime();
             for (int j = bottom; j <= top; j++) {
                 Tile tile = world.tile(i, j);
+                if (tile != null && tile.build instanceof Drill.DrillBuild db
+                    && db.dominantItem == product && PlannerLayout.isUnconnectedDrill(db)) {
+                    existingSet.add(db);
+                }
                 if (!layout.free(tile)) continue;
                 if (tile.drop() == product) available++;
                 if (i + drill.size - 1 > right || j + drill.size - 1 > top) continue;
@@ -69,15 +74,26 @@ final class OreField {
                 if (n * 2 >= drill.size * drill.size) candidates.add(new PlannerSites.Mine(drill, anchor, n, rate * n));
             }
         }
+        List<Drill.DrillBuild> existingUnconnected = new ArrayList<>(existingSet);
+        existingUnconnected.sort(Comparator.comparingInt(
+            db -> Math.abs(db.tileX() - layout.destination.x) + Math.abs(db.tileY() - layout.destination.y)));
         // 成排接入后补齐零散钻位，同排优先尝试靠近收料端的满钻。
         boolean horizontal = Math.abs(layout.destination.x - x) >= Math.abs(layout.destination.y - y);
         candidates.sort(Comparator.comparingInt(PlannerSites.Mine::count).reversed()
             .thenComparingInt(m -> horizontal ? m.tile().y : m.tile().x)
             .thenComparingInt(m -> Math.abs(m.tile().x - layout.destination.x) + Math.abs(m.tile().y - layout.destination.y)));
-        if (candidates.isEmpty()) throw new PlannerLayout.NoPlan("no drill site with at least half coverage for " + product.name);
+        if (candidates.isEmpty() && existingUnconnected.isEmpty()) {
+            throw new PlannerLayout.NoPlan("no drill site with at least half coverage for " + product.name);
+        }
         int mark = 0;
         try {
-            if (limit >= 3) {
+            for (Drill.DrillBuild db : existingUnconnected) {
+                mark = layout.plans.size();
+                double dbRate = PlannerLayout.drillRate(db);
+                if (dbRate <= 0 || dbRate > layout.lanes.budget) continue;
+                layout.connectExistingDrill(db, new PlannerLanes.Cargo(product, layout.destination, dbRate));
+            }
+            if (!candidates.isEmpty() && limit >= 3) {
                 int tries = 0;
                 for (Row row : selectRows(candidates, horizontal)) {
                     mark = layout.plans.size();
@@ -107,12 +123,13 @@ final class OreField {
             }
         } catch (PlannerLayout.NoPlan exhausted) {
             layout.undo(mark);
-            if (chosen.isEmpty()) throw exhausted;
+            if (chosen.isEmpty() && layout.existingLinks.isEmpty()) throw exhausted;
             stop = exhausted.getMessage();
         }
-        if (chosen.isEmpty()) {
+        if (chosen.isEmpty() && layout.existingLinks.isEmpty()) {
             throw new PlannerLayout.NoPlan("no isolated route for full drills or adjacent delivery for partial drills of " + product.name);
         }
+        if (chosen.isEmpty() && !layout.existingLinks.isEmpty()) stop = "connected_existing";
         covered = chosen.stream().mapToInt(PlannerSites.Mine::count).sum();
         return chosen;
     }
@@ -260,9 +277,19 @@ final class OreField {
             lines.add("{\"id\":" + lane.id + ",\"end_x\":" + lane.end.x + ",\"end_y\":" + lane.end.y
                 + ",\"drills\":" + lane.sources + ",\"estimated_per_sec\":" + lane.rate + "}");
         }
+        var existing = new StringJoiner(",", "[", "]");
+        for (var link : layout.existingLinks) {
+            var db = link.drill();
+            existing.add("{\"block\":" + quote(db.block.name) + ",\"x\":" + db.tileX() + ",\"y\":" + db.tileY()
+                + ",\"item\":" + quote(link.item().name) + ",\"ore_tiles\":" + db.dominantItems
+                + ",\"items_per_sec\":" + link.rate() + ",\"lane\":" + layout.lanes.lane(db.tile) + "}");
+        }
+        double pct = available == 0 ? 100d : (Math.round(10000d * covered / available) / 100d);
         return ",\"mode\":\"ore_field\",\"lanes\":" + lines + ",\"lane_budget_per_sec\":" + layout.lanes.budget
+            + ",\"connected_existing_drills\":" + layout.existingLinks.size()
+            + ",\"existing_drills\":" + existing
             + ",\"patch_ore_tiles\":" + available + ",\"covered_ore_tiles\":" + covered
-            + ",\"uncovered_ore_tiles\":" + (available - covered) + ",\"coverage_pct\":" + (Math.round(10000d * covered / available) / 100d)
+            + ",\"uncovered_ore_tiles\":" + (available - covered) + ",\"coverage_pct\":" + pct
             + ",\"full_drills\":" + full + ",\"partial_drills\":" + (chosen.size() - full)
             + ",\"max_drills\":" + limit + ",\"stop_reason\":" + quote(covered == available ? "covered" : stop);
     }

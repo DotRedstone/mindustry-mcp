@@ -68,6 +68,11 @@ public final class OreFieldTest {
                 for (var drill : result.get("drills")) {
                     if (drill.getInt("lane") == lane.getInt("id")) input += drill.getDouble("items_per_sec");
                 }
+                if (result.has("existing_drills")) {
+                    for (var drill : result.get("existing_drills")) {
+                        if (drill.getInt("lane") == lane.getInt("id")) input += drill.getDouble("items_per_sec");
+                    }
+                }
                 check(Math.abs(rate - input) < 1e-5, "lane does not account for all assigned drills");
                 total += rate;
             }
@@ -195,7 +200,88 @@ public final class OreFieldTest {
         for (int y = 0; y < 32; y++) world.tile(19, y).setBlock(Blocks.copperWall, player.team(), 0);
         var blocked = plan("product:lead");
         check(!blocked.getBoolean("ok") && blocked.get("plans").size == 0, blocked.toString());
+
+        // 场景 A：矿脉已有 2 台未接线气动钻且附近有己方防空炮，规划应接通旧钻并扩建新钻，仿真零堵塞。
+        reset(Blocks.oreLead);
+        world.tile(5, 12).setBlock(Blocks.pneumaticDrill, player.team(), 0);
+        world.tile(7, 12).setBlock(Blocks.pneumaticDrill, player.team(), 0);
+        world.tile(14, 15).setBlock(Blocks.scatter, player.team(), 0);
+        var partialExisting = plan("product:lead");
+        check(partialExisting.getBoolean("ok")
+            && partialExisting.getInt("connected_existing_drills") == 2
+            && partialExisting.get("existing_drills").size == 2
+            && partialExisting.get("drills").size >= 4, partialExisting.toString());
+        deliverWithExisting(partialExisting, Items.lead, Blocks.pneumaticDrill);
+
+        // 场景 B：4x4 铅矿已铺满 4 台未接线机械钻（模拟 pack_drills 后），仍应自动连线回核。
+        if (!player.dead()) player.unit().remove();
+        player.team().cores().clear();
+        world.loadGenerator(32, 32, tiles -> {
+            tiles.fill();
+            for (var t : tiles) {
+                t.setFloor(Blocks.stone.asFloor());
+                if (t.x >= 6 && t.x <= 9 && t.y >= 14 && t.y <= 17) t.setOverlay(Blocks.oreLead);
+            }
+        });
+        player.unit(UnitTypes.alpha.create(player.team()));
+        player.unit().add();
+        world.tile(26, 16).setBlock(Blocks.coreShard, player.team(), 0);
+        var fullCore = player.bestCore();
+        fullCore.storageCapacity = 4000;
+        for (var item : content.items()) fullCore.items.set(item, 1000);
+        world.tile(6, 14).setBlock(Blocks.mechanicalDrill, player.team(), 0);
+        world.tile(8, 14).setBlock(Blocks.mechanicalDrill, player.team(), 0);
+        world.tile(6, 16).setBlock(Blocks.mechanicalDrill, player.team(), 0);
+        world.tile(8, 16).setBlock(Blocks.mechanicalDrill, player.team(), 0);
+        var allExisting = reader.parse(ProductionPlanner.plan(reader.parse(
+            "{x:8,y:16,radius:6,drill:mechanical-drill,product:lead}")));
+        check(allExisting.getBoolean("ok")
+            && allExisting.get("drills").size == 0
+            && allExisting.getInt("connected_existing_drills") == 4
+            && allExisting.get("existing_drills").size == 4
+            && allExisting.get("plans").size > 0, allExisting.toString());
+        deliverWithExisting(allExisting, Items.lead, Blocks.mechanicalDrill);
         player.team().cores().clear();
         System.out.println("OreFieldTest OK");
+    }
+
+    private static void deliverWithExisting(JsonValue result, Item item, Block expectedDrill) {
+        var line = new ArrayList<Building>();
+        for (var d : result.get("existing_drills")) {
+            var b = world.build(d.getInt("x"), d.getInt("y"));
+            check(b instanceof DrillBuild db && db.block == expectedDrill && db.dominantItem == item, d.toString());
+            line.add(b);
+        }
+        for (var p : result.get("plans")) {
+            var tile = world.tile(p.getInt("x"), p.getInt("y"));
+            tile.setBlock(content.block(p.getString("block")), player.team(), BuildSafety.rotation(p));
+            line.add(tile.build);
+        }
+        var core = player.bestCore();
+        int baseline = core.items.get(item);
+        double clock = state.tick;
+        float time = Time.time, delta = Time.delta;
+        try {
+            Time.delta = 1;
+            for (int tick = 0; tick < 1800 + 7200; tick++) {
+                if (tick == 1800) baseline = core.items.get(item);
+                Time.time++;
+                state.tick++;
+                for (var b : line) {
+                    b.updateConsumption();
+                    b.updateTile();
+                    if (b instanceof DrillBuild && b.items.total() >= b.block.itemCapacity) {
+                        throw new AssertionError("blocked drill " + b.tile);
+                    }
+                }
+            }
+            int delivered = core.items.get(item) - baseline;
+            check(delivered >= result.getDouble("estimated_per_sec") * 120 * 0.9,
+                "insufficient delivery with existing drills: " + delivered + " vs " + result.getDouble("estimated_per_sec"));
+        } finally {
+            state.tick = clock;
+            Time.time = time;
+            Time.delta = delta;
+        }
     }
 }

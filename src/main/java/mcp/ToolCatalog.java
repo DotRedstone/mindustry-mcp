@@ -275,7 +275,7 @@ final class ToolCatalog {
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """, "x", "y", "product", "count");
         tools.add("plan_production", ProductionPlanner::plan,
-            "Ores never deplete and drills are cheap — start by saturating entire base copper/lead/coal patches (omit target_per_sec) instead of placing 1-2 drills, and keep expanding safe patches. Mine/craft front-line ammo locally near defenses. Omit target_per_sec to plan rows of full drills with shared output lines to core/storage and up to two adjacent partial drills. Inspect coverage, lanes and stop_reason, then verify after build with audit_production/analyze_logistics. For rate targets use copper, lead or a crafted product. Prefer parallel factories between ore and destination with room for input belts. At 6 silicon/s first try four smelters together between opposing coal and sand deposits with dedicated input belts. Only matching items bound for the same destination may share new belts. Preserve allow_merge when validating plans. Preview only.",
+            "Ores never deplete and drills are cheap — start by saturating entire base copper/lead/coal patches (omit target_per_sec) instead of placing 1-2 drills, and keep expanding safe patches. Mine/craft front-line ammo locally near defenses. Omit target_per_sec to plan rows of full drills with shared output lines to core/storage and up to two adjacent partial drills; ore field mode automatically wires up existing unconnected drills of the same ore in the area. Inspect coverage, lanes and stop_reason, then verify after build with audit_production/analyze_logistics. For rate targets use copper, lead or a crafted product. Prefer parallel factories between ore and destination with room for input belts. At 6 silicon/s first try four smelters together between opposing coal and sand deposits with dedicated input belts. Only matching items bound for the same destination may share new belts. Preserve allow_merge when validating plans. Preview only.",
             """
             {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead","coal","titanium","thorium","scrap","sand"]},
              "target_per_sec":{"type":"number","exclusiveMinimum":0,"maximum":24,"description":"Required for crafted products. Omit to expand ore production."},
@@ -289,7 +289,7 @@ final class ToolCatalog {
 
     private static void mining(ToolRegistry.Builder tools) {
         tools.add("pack_drills", DrillPacking::pack,
-            "Drills are cheap and ores never deplete — saturate entire patches. Prefer paired rows of fully productive drills with open exits. Add at most two partial drills, each at least half productive and near an outlet. Check full_drills, partial_drills, efficiency_pct, coverage_pct and stop_reason. Does NOT build belts; prefer plan_production without target_per_sec for routed extraction + belts.",
+            "Drills are cheap and ores never deplete — saturate entire patches. Prefer paired rows of fully productive drills with open exits. Add at most two partial drills, each at least half productive and near an outlet. Check full_drills, partial_drills, efficiency_pct, coverage_pct and stop_reason. Does NOT build belts; prefer plan_production (omit target_per_sec) first for routed extraction + belts back to core.",
             """
             {"item":{"type":"string"},"drill":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":0,"maximum":35,"default":18},
@@ -339,8 +339,8 @@ final class ToolCatalog {
             "Queue deconstruction of a tile",
             "{\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}");
         tools.add("route_conveyor", ConveyorRouter::route,
-            "Route from a free pickup tile or an existing belt (keeps direction). Target a building to feed it, or an empty tile to end there. Avoid side inputs and queued plans. dry_run previews plans. allow_junctions defaults to true for straight crossings. Enable allow_bridges for at most one new pair of item bridges.",
-            "{\"from_x\":{\"type\":\"integer\"},\"from_y\":{\"type\":\"integer\"},\"to_x\":{\"type\":\"integer\"},\"to_y\":{\"type\":\"integer\"},\"dry_run\":{\"type\":\"boolean\"},\"allow_junctions\":{\"type\":\"boolean\"},\"allow_bridges\":{\"type\":\"boolean\",\"default\":false}}");
+            "Route from a free pickup tile, an allied drill/single-output producer, or an existing belt (keeps direction), and pass safely alongside same-ore drills. Target a building to feed it, or an empty tile to end there. Avoid mixed side inputs and queued plans. dry_run previews plans. allow_junctions defaults to true for straight crossings. Enable allow_bridges for at most one new pair of item bridges. Set allow_merge=true to intentionally merge onto an existing matching belt.",
+            "{\"from_x\":{\"type\":\"integer\"},\"from_y\":{\"type\":\"integer\"},\"to_x\":{\"type\":\"integer\"},\"to_y\":{\"type\":\"integer\"},\"dry_run\":{\"type\":\"boolean\"},\"allow_junctions\":{\"type\":\"boolean\"},\"allow_bridges\":{\"type\":\"boolean\",\"default\":false},\"allow_merge\":{\"type\":\"boolean\",\"default\":false}}");
         tools.add("route_conduit", ConduitRouter::route,
             "Route isolated conduit or pulse-conduit from a pump, crafter, conduit or free tile to a liquid consumer or empty tile. Prevents mixing different liquids. Defaults to dry_run=true. Supports liquid-junction straight crossings and up to one pair of bridge-conduit.",
             """

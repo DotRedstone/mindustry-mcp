@@ -100,7 +100,9 @@ public final class BeltedDefenseTest {
 
         var r = parse(BeltedDefense.plan(parse("{mode:belt_aa,x:15,y:24,count:3,side:auto}")));
         check(r.getBoolean("ok") && r.getBoolean("dry_run") && r.getBoolean("batch_ready")
-            && r.getInt("scatter_count") == 3, "belt_aa plan failed: " + r);
+            && r.getInt("scatter_count") == 3
+            && r.getString("belt_item", "").equals("lead")
+            && r.get("warnings").size == 0, "belt_aa plan failed: " + r);
         placePlans(r.get("plans"));
         core.items.set(Items.lead, 0);
         step(1200);
@@ -113,6 +115,22 @@ public final class BeltedDefenseTest {
         }
         check(total == 3 && loaded == 3, "belt_aa scatter loaded=" + loaded + "/" + total);
         check(core.items.get(Items.lead) > 0, "core did not receive overflow lead: " + core.items.get(Items.lead));
+
+        // 铜带调用 belt_aa 应明确拒绝；空带调用 belt_aa 应给出无弹药源预警。
+        setup();
+        world.tile(9, 24).setBlock(Blocks.itemSource, player.team(), 0);
+        world.build(9, 24).configureAny(Items.copper);
+        for (int x = 10; x <= 24; x++) world.tile(x, 24).setBlock(Blocks.conveyor, player.team(), 0);
+        var bad = parse(BeltedDefense.plan(parse("{mode:belt_aa,x:15,y:24,count:3,side:auto}")));
+        check(!bad.getBoolean("ok") && bad.getString("error", "").contains("belt_carries_non_aa_ammo"),
+            "copper belt should be rejected for belt_aa: " + bad);
+
+        setup();
+        for (int x = 10; x <= 24; x++) world.tile(x, 24).setBlock(Blocks.conveyor, player.team(), 0);
+        var empty = parse(BeltedDefense.plan(parse("{mode:belt_aa,x:15,y:24,count:3,side:auto}")));
+        check(empty.getBoolean("ok") && empty.get("warnings").size > 0
+            && empty.get("warnings").get(0).asString().contains("no detected"),
+            "empty belt should warn for belt_aa: " + empty);
     }
 
     public static void run() {

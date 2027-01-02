@@ -25,7 +25,7 @@ final class PlannerLanes {
     }
 
     private record Segment(Lane lane, int depth) {}
-    private record Source(Lane lane, double previous) {}
+    private record Source(Lane lane, double added) {}
     private final Map<BuildPlan, Segment> belts = new IdentityHashMap<>();
     private final Map<Tile, Source> sources = new HashMap<>();
     final List<Lane> lines = new ArrayList<>();
@@ -69,20 +69,42 @@ final class PlannerLanes {
         } else {
             lane = join.lane;
         }
-        sources.put(plans.get(mark).tile(), new Source(lane, lane.rate));
+        sources.put(plans.get(mark).tile(), new Source(lane, cargo.rate));
         lane.rate += cargo.rate;
         lane.sources++;
         int depth = join == null ? 0 : join.depth;
         for (int i = mark + 1; i < plans.size(); i++) belts.put(plans.get(i), new Segment(lane, ++depth));
     }
 
+    // 既有钻头直接接入规划干线或自带新传送带（plans[mark..end] 全为传送带）。
+    void attachExisting(List<BuildPlan> plans, int mark, BuildPlan receiver, Tile sourceTile, Cargo cargo) {
+        Segment join = belts.get(receiver);
+        Lane lane;
+        if (join == null) {
+            BuildPlan end = plans.size() > mark ? plans.get(mark) : receiver;
+            lane = new Lane(lines.size() + 1, end, cargo);
+            lines.add(lane);
+        } else {
+            lane = join.lane;
+        }
+        sources.put(sourceTile, new Source(lane, cargo.rate));
+        lane.rate += cargo.rate;
+        lane.sources++;
+        int depth = join == null ? 0 : join.depth;
+        for (int i = mark; i < plans.size(); i++) belts.put(plans.get(i), new Segment(lane, ++depth));
+    }
+
     // 与虚拟占地逆序回滚。失败试放可能曾接入之前已选中的干线。
     void remove(BuildPlan p) {
         belts.remove(p);
-        Source source = sources.remove(p.tile());
+        removeSource(p.tile());
+    }
+
+    void removeSource(Tile tile) {
+        Source source = sources.remove(tile);
         if (source == null) return;
-        source.lane.rate = source.previous;
-        if (--source.lane.sources == 0) lines.remove(lines.size() - 1);
+        source.lane.rate = Math.max(0, source.lane.rate - source.added);
+        if (--source.lane.sources == 0) lines.remove(source.lane);
     }
 
     int lane(Tile source) {
