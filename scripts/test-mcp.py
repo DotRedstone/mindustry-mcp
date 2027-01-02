@@ -100,6 +100,17 @@ def verify(port, token):
     repair = schemas["plan_repairs"]["properties"]
     check(repair["plans"]["maxItems"] == 1024 and repair["limit"]["default"] == 20, repair)
     check(repair["include_derelict"]["type"] == "boolean" and repair["include_derelict"]["default"] is True, repair)
+    check(repair["include_team"]["type"] == "boolean" and repair["include_team"]["default"] is True, repair)
+    check(schemas["rearm_turrets"]["properties"]["radius"]["maximum"] == 128, schemas["rearm_turrets"])
+    survey = schemas["survey_map"]
+    check(not survey.get("required") and {"include_ascii", "ore_limit", "verify_seals"} <= survey["properties"].keys(), survey)
+    s_off = call("survey_map", {})
+    check(not s_off["ok"] and s_off["dry_run"] is True, s_off)
+    belted = schemas["plan_belted_defense"]
+    check(set(belted["required"]) == {"mode", "x", "y"}
+          and belted["properties"]["mode"]["enum"] == ["front_line", "belt_aa"], belted)
+    b_off = call("plan_belted_defense", {"mode": "front_line", "x": 10, "y": 10, "facing": 0})
+    check(not b_off["ok"] and b_off["dry_run"] is True and b_off["queued"] == 0, b_off)
     offline = call("plan_repairs", {"dry_run": False})
     check(not offline["ok"] and offline["dry_run"] and offline["queued"] == 0 and not offline["plans"], offline)
     check({"autonomy", "duty", "auto_retreat", "supply", "auto_mine", "auto_target", "salvage"} <= status.keys(), "modes")

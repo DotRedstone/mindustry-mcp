@@ -61,16 +61,16 @@ final class AutonomyTools {
              "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 2147483647 } } }
             """, "enabled");
         tools.add("rearm_turrets", driver.rearm::command,
-            "Preview or start recurring ammo runs. Provide x,y and exactly one item or an ordered items list. Prioritizes empty allied item turrets. Status and stop take only action. Requires a free airborne carrier.",
+            "Emergency backup only (prefer belt-fed turrets via plan_belted_defense). Preview or start recurring ammo runs. Provide x,y and exactly one item or an ordered items list. Prioritizes empty allied item turrets. Status and stop take only action. Requires a free airborne carrier.",
             """
             {"action":{"type":"string","enum":["preview","start","status","stop"],"default":"preview"},
              "x":{"type":"integer"},"y":{"type":"integer"},
-             "radius":{"type":"integer","minimum":0,"maximum":64,"default":16},
+             "radius":{"type":"integer","minimum":0,"maximum":128,"default":16},
              "item":{"type":"string"},"items":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":true,"items":{"type":"string"}},
              "reserve":{"type":"integer","minimum":0,"maximum":2147483647,"default":0}}
             """);
         tools.add("supply_items", args -> driver.rearm.supplyCommand(driver.supply, args),
-            "Preview or start a finite core delivery. Automatically caps amount to target remaining capacity and completes cleanly with reason=target_full if filled mid-run. Supply x,y,item,amount and optional reserve. For status or stop send only action.",
+            "Emergency backup only (prefer conveyor belts via plan_belted_defense / route_conveyor). Preview or start a finite core delivery. Automatically caps amount to target remaining capacity and completes cleanly with reason=target_full if filled mid-run. Supply x,y,item,amount and optional reserve. For status or stop send only action.",
             """
             { "action": { "type": "string", "enum": [ "preview", "start", "status", "stop" ] },
              "x": { "type": "integer" },

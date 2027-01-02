@@ -7,10 +7,12 @@ import mcp.construction.BuildTools;
 import mcp.construction.ConstructionTask;
 import mcp.construction.RepairPlanner;
 import mcp.defense.AirDefense;
+import mcp.defense.BeltedDefense;
 import mcp.defense.CoastalDefense;
 import mcp.defense.EnemyRoutes;
 import mcp.defense.GroundDefense;
 import mcp.defense.GroundFunnel;
+import mcp.defense.MapSurvey;
 import mcp.logistics.ConduitRouter;
 import mcp.logistics.ConveyorRouter;
 import mcp.logistics.FlowAnalysis;
@@ -153,6 +155,28 @@ final class ToolCatalog {
         """;
 
     private static void defense(ToolRegistry.Builder tools) {
+        tools.add("survey_map", MapSurvey::survey,
+            "Read-only whole-map survey and seal verification. Without verify_seals returns map_size, core, spawns, drop_zone_radius_tiles, wave schedule (has_naval_waves), enemy ground/naval routes, natural chokepoints, ore clusters, sand flats, shallow water near coal, derelict ruins and a 60x60 macro ASCII map. Pass verify_seals ([{x1,y1,x2,y2}]) to run exact BFS leak detection with suggested_snap endpoints.",
+            """
+            {"include_ascii":{"type":"boolean","default":true},
+             "ore_limit":{"type":"integer","minimum":1,"maximum":24,"default":12},
+             "verify_seals":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","required":["x1","y1","x2","y2"],"properties":{
+               "x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}}}}}
+            """);
+        tools.add("plan_belted_defense", BeltedDefense::plan,
+            "Read-only conveyor-fed defense planner (always previews). Use mode=front_line to build front-line walls + menders + turrets fed by a zero-backflow underflow-gate zipper belt (duo/hail/scatter) or power-node arc line; returns ammo_inlet to hook straight to local mines/crafters. Use mode=belt_aa to tap scatter AA guns directly onto an existing friendly lead conveyor belt with underflow-gates so overflow continues to core.",
+            """
+            {"mode":{"type":"string","enum":["front_line","belt_aa"]},
+             "x":{"type":"integer"},"y":{"type":"integer"},
+             "facing":{"type":"integer","minimum":0,"maximum":3},
+             "width":{"type":"integer","minimum":3,"maximum":16,"default":8},
+             "turret":{"type":"string","enum":["duo","hail","scatter","arc"],"default":"duo"},
+             "wall_layers":{"type":"integer","minimum":1,"maximum":2,"default":1},
+             "menders":{"type":"boolean","default":true},
+             "count":{"type":"integer","minimum":1,"maximum":6,"default":3},
+             "side":{"type":"string","enum":["auto","left","right"],"default":"auto"},
+             "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
+            """, "mode", "x", "y");
         tools.add("predict_enemy_routes", EnemyRoutes::predict,
             "Trace static wave-team ground or naval flow from visible units and hypothetical spawn offsets. Optional coordinate pairs override start or destination. No aircraft, crowd avoidance or live damage simulation.",
             """
@@ -161,7 +185,7 @@ final class ToolCatalog {
              "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
             """);
         tools.add("plan_ground_defense", GroundDefense::plan,
-            "Preview ground interception near each safe spawn exit. Always pass explicit front-line x,y (omitting defaults to core with a warning). Mine and craft ammo locally near front-line defenses when ores exist. Compare current with without_power, inspect warnings/ready_turrets/unready_turrets/outside_routes/nearest_core_gap. Use blackout=true to plan backup fire that needs no electricity. Check affordable_blocks and stop_reason, load and audit again.",
+            "Audit or preview fallback ground turrets near a safe spawn exit. Prefer survey_map + plan_belted_defense(mode=front_line) for belt-fed main defenses first. Always pass explicit front-line x,y (omitting defaults to core with a warning). Compare current with without_power, inspect warnings/ready_turrets/unready_turrets/outside_routes/nearest_core_gap. Use blackout=true to plan backup fire that needs no electricity.",
             """
             {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
              "x":{"type":"integer"},"y":{"type":"integer"},
@@ -184,7 +208,7 @@ final class ToolCatalog {
             "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """, "gate_x", "gate_y", "axis", "segments");
         tools.add("plan_air_defense", AirDefense::plan,
-            "Audit continuous anti-air coverage across land and water between two distinct tiles. Check continuous, gaps and inner_uncovered near core, generators and factories. Preview scatter sites and first loads, then build, supply lead and audit again.",
+            "Audit continuous anti-air coverage across land and water between two distinct tiles. Prefer tapping scatter AA onto lead conveyor buses via plan_belted_defense(mode=belt_aa) instead of hand-loading isolated guns. Check continuous, gaps and inner_uncovered near core, generators and factories.",
             """
             {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
              "from_x":{"type":"integer"},"from_y":{"type":"integer"},"to_x":{"type":"integer"},"to_y":{"type":"integer"},
@@ -276,12 +300,13 @@ final class ToolCatalog {
 
     private static void construction(ToolRegistry.Builder tools) {
         tools.add("plan_repairs", RepairPlanner::plan,
-            "Reclaim useful Team.derelict drills/turrets/power nodes at ZERO resource cost first (include_derelict defaults to true) before considering salvaging junk ruins. Also previews missing friendly defenses and broken supply lines from visible team rebuild records or supplied plans. Defaults to the unit position. Check skipped[].detail and power_nodes for historical links. Validate plans and verify power under load after construction. Preview only.",
+            "Reclaim useful Team.derelict drills/turrets/power nodes at ZERO resource cost first (include_derelict defaults to true) before salvaging junk ruins. Pass include_team=false to reclaim ONLY free 0-cost derelict ruins without touching old team rebuild ghosts. Also previews missing friendly defenses and broken supply lines from visible team rebuild records or supplied plans. Defaults to the unit position. Check skipped[].detail and power_nodes for historical links. Validate plans and verify power under load after construction. Preview only.",
             """
             {"x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":0,"maximum":128,"default":32},
              "limit":{"type":"integer","minimum":1,"maximum":64,"default":20},
              "include_derelict":{"type":"boolean","default":true},
+             "include_team":{"type":"boolean","default":true},
              "plans":{"type":"array","maxItems":1024,"items":
             """ + PLAN_ITEM + "}," + BUILD_FLAGS + "}");
         tools.add("queue_build", BuildTools::queueBuild,

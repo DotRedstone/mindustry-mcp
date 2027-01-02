@@ -18,12 +18,14 @@ import mcp.construction.RepairPlannerTest;
 import mcp.construction.SalvageTest;
 import mcp.core.CoreFoundationTest;
 import mcp.defense.AirDefenseTest;
+import mcp.defense.BeltedDefenseTest;
 import mcp.defense.CoastalDefenseTest;
 import mcp.defense.EnemyFlowTest;
 import mcp.defense.EnemyRoutesTest;
 import mcp.defense.GroundBlackoutTest;
 import mcp.defense.GroundDefenseTest;
 import mcp.defense.GroundFunnelTest;
+import mcp.defense.MapSurveyTest;
 import mcp.defense.PathSnapshotTest;
 import mcp.defense.TurretCoverageTest;
 import mcp.logistics.BeltIsolationTest;
@@ -163,6 +165,8 @@ public final class RegressionSuite implements ApplicationListener {
             new Entry("GroundBlackoutTest", GroundBlackoutTest::run),
             new Entry("GroundFunnelTest", GroundFunnelTest::run),
             new Entry("AirDefenseTest", AirDefenseTest::run),
+            new Entry("MapSurveyTest", MapSurveyTest::run),
+            new Entry("BeltedDefenseTest", BeltedDefenseTest::run),
             new Entry("CombatTacticsTest", CombatTacticsTest::run),
             new Entry("AutoRetreatTest", AutoRetreatTest::run),
             new Entry("MiningTest", MiningTest::run),
