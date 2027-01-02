@@ -132,6 +132,24 @@ public final class MapSurvey {
                 || b.block == Blocks.graphitePress || b.block == Blocks.mender);
     }
 
+    private static double round1(double v) {
+        return Math.round(v * 10.0) / 10.0;
+    }
+
+    private static Cluster nearestSafeCluster(int x, int y, List<Cluster> clusters, List<Tile> spawns, int dropR, double maxDist) {
+        Cluster best = null;
+        double bestD = maxDist;
+        for (Cluster c : clusters) {
+            double d = Math.hypot(c.cx - x, c.cy - y);
+            if (d > bestD) continue;
+            double dSp = nearestDist(c.cx, c.cy, spawns);
+            if (dSp >= 0 && dSp <= dropR) continue;
+            bestD = d;
+            best = c;
+        }
+        return best;
+    }
+
     private static double nearestDist(int x, int y, List<Tile> pts) {
         double best = Double.POSITIVE_INFINITY;
         for (Tile p : pts) best = Math.min(best, Math.hypot(x - p.x, y - p.y));
@@ -180,6 +198,7 @@ public final class MapSurvey {
         var tiClusters = findClusters(w, h, t -> t.overlay() == Blocks.oreTitanium && !t.solid(), 6);
         var thClusters = findClusters(w, h, t -> t.overlay() == Blocks.oreThorium && !t.solid(), 6);
         var oreObj = newObject();
+        List<Cluster> copperClusters = List.of();
         List<Cluster> coalClusters = List.of();
         for (var entry : List.of(
             Map.entry("copper", findClusters(w, h, t -> t.overlay() == Blocks.oreCopper && !t.solid(), 6)),
@@ -191,6 +210,7 @@ public final class MapSurvey {
         )) {
             var list = new ArrayList<>(entry.getValue());
             list.sort(Comparator.comparingDouble(c -> Math.hypot(c.cx - refX, c.cy - refY)));
+            if (entry.getKey().equals("copper")) copperClusters = list;
             if (entry.getKey().equals("coal")) coalClusters = list;
             Jval arr = newArray();
             for (int i = 0; i < Math.min(oreLimit, list.size()); i++) {
@@ -262,11 +282,15 @@ public final class MapSurvey {
         usefulCounts.forEach(usefulByBlock::put);
 
         // 原版流场路线与沿线天然狭口
-        Jval groundArr = newArray(), navalArr = newArray(), chokesArr = newArray();
+        Jval groundArr = newArray(), navalArr = newArray(), chokesArr = newArray(), frontsArr = newArray();
         Set<Long> routePixels = new HashSet<>();
+        record ChokeInfo(Tile spawn, int x, int y, int facing, int rawWidth, int recWidth,
+                         int[] seal, Cluster copper, double copperDist, Cluster coal, double coalDist,
+                         double distSpawn, double distCore) {}
         if (core != null) {
             for (Tile sp : spawns) {
                 var gRoutes = new EnemyRoutes(false, sp, core.tile);
+                List<ChokeInfo> routeChokes = new ArrayList<>();
                 if (!gRoutes.routes.isEmpty()) {
                     var r = gRoutes.routes.get(0);
                     groundArr.add(newObject()
@@ -284,16 +308,68 @@ public final class MapSurvey {
                         Tile nxt = r.tiles().get(Math.min(r.tiles().size() - 1, i + 2));
                         int[] cw = measureCrossWidth(cur.x, cur.y, nxt.x - cur.x, nxt.y - cur.y);
                         if (cw[0] <= 24) {
+                            Tile prev = r.tiles().get(Math.max(0, i - 3));
+                            int fx = prev.x - cur.x, fy = prev.y - cur.y;
+                            int facing = Math.abs(fx) >= Math.abs(fy) ? (fx >= 0 ? 0 : 2) : (fy >= 0 ? 1 : 3);
+                            int recW = Math.max(4, Math.min(12, cw[0]));
+                            Cluster nearCu = nearestSafeCluster(cur.x, cur.y, copperClusters, spawns, dropR, 45);
+                            Cluster nearCo = nearestSafeCluster(cur.x, cur.y, coalClusters, spawns, dropR, 45);
+                            double dCu = nearCu == null ? -1 : round1(Math.hypot(cur.x - nearCu.cx, cur.y - nearCu.cy));
+                            double dCo = nearCo == null ? -1 : round1(Math.hypot(cur.x - nearCo.cx, cur.y - nearCo.cy));
+                            double dSp = round1(distSpawn);
+                            double dCore = round1(Math.hypot(cur.x - core.tileX(), cur.y - core.tileY()));
+                            Jval sealSeg = newObject().put("x1", cw[1]).put("y1", cw[2]).put("x2", cw[3]).put("y2", cw[4]);
+                            Jval cuJval = nearCu == null ? NULL : newObject().put("x", nearCu.cx).put("y", nearCu.cy).put("dist", dCu);
+                            Jval coJval = nearCo == null ? NULL : newObject().put("x", nearCo.cx).put("y", nearCo.cy).put("dist", dCo);
                             chokesArr.add(newObject()
                                 .put("x", cur.x).put("y", cur.y)
                                 .put("width", cw[0])
+                                .put("recommended_width", recW)
+                                .put("facing", facing)
+                                .put("seal_segment", sealSeg)
+                                .put("nearest_copper", cuJval)
+                                .put("nearest_coal", coJval)
                                 .put("end_a", newArray().add(cw[1]).add(cw[2]))
                                 .put("end_b", newArray().add(cw[3]).add(cw[4]))
-                                .put("dist_spawn", Math.round(distSpawn * 10.0) / 10.0)
-                                .put("dist_core", Math.round(Math.hypot(cur.x - core.tileX(), cur.y - core.tileY()) * 10.0) / 10.0));
+                                .put("dist_spawn", dSp)
+                                .put("dist_core", dCore));
+                            routeChokes.add(new ChokeInfo(sp, cur.x, cur.y, facing, cw[0], recW,
+                                new int[]{cw[1], cw[2], cw[3], cw[4]}, nearCu, dCu, nearCo, dCo, dSp, dCore));
                             lastX = cur.x;
                             lastY = cur.y;
                         }
+                    }
+                }
+                if (!routeChokes.isEmpty()) {
+                    List<ChokeInfo> safe = new ArrayList<>();
+                    for (ChokeInfo ci : routeChokes) if (ci.distSpawn > dropR + 6) safe.add(ci);
+                    if (safe.isEmpty()) safe.addAll(routeChokes);
+                    safe.sort(Comparator.comparingDouble(ci -> (ci.rawWidth <= 12 ? 0.0 : 1000.0) + ci.rawWidth * 3.0 + ci.distCore * 0.25));
+                    List<ChokeInfo> chosen = new ArrayList<>();
+                    ChokeInfo best = safe.get(0);
+                    chosen.add(best);
+                    ChokeInfo forward = null;
+                    for (ChokeInfo ci : safe) {
+                        if (ci.rawWidth <= 12 && (forward == null || ci.distSpawn < forward.distSpawn)) {
+                            forward = ci;
+                        }
+                    }
+                    if (forward != null && Math.hypot(forward.x - best.x, forward.y - best.y) >= 25.0) {
+                        chosen.add(forward);
+                    }
+                    for (ChokeInfo ci : chosen) {
+                        String turret = ci.copper != null ? "duo" : (ci.coal != null ? "hail" : "duo");
+                        frontsArr.add(newObject()
+                            .put("spawn", EnemyRoutes.xy(ci.spawn))
+                            .put("x", ci.x).put("y", ci.y)
+                            .put("facing", ci.facing)
+                            .put("width", ci.recWidth)
+                            .put("recommended_turret", turret)
+                            .put("seal_segment", newObject().put("x1", ci.seal[0]).put("y1", ci.seal[1]).put("x2", ci.seal[2]).put("y2", ci.seal[3]))
+                            .put("nearest_copper", ci.copper == null ? NULL : newObject().put("x", ci.copper.cx).put("y", ci.copper.cy).put("dist", ci.copperDist))
+                            .put("nearest_coal", ci.coal == null ? NULL : newObject().put("x", ci.coal.cx).put("y", ci.coal.cy).put("dist", ci.coalDist))
+                            .put("dist_spawn", ci.distSpawn)
+                            .put("dist_core", ci.distCore));
                     }
                 }
                 var nRoutes = new EnemyRoutes(true, sp, core.tile);
@@ -364,6 +440,7 @@ public final class MapSurvey {
             .put("ground_routes", groundArr)
             .put("naval_routes", navalArr)
             .put("chokepoints", chokesArr)
+            .put("recommended_fronts", frontsArr)
             .put("ore_clusters", oreObj)
             .put("sand_flats", sandArr)
             .put("shallow_water", waterArr)

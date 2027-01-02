@@ -38,17 +38,30 @@ public final class PowerLink {
                     throw new IllegalArgumentException("unexpected, duplicate or non-integer argument " + arg.name);
                 }
             }
-            for (String key : List.of("from_x", "from_y", "x", "y")) {
+            if (args.has("from_x") != args.has("from_y")) {
+                throw new IllegalArgumentException("from_x and from_y must be provided together");
+            }
+            for (String key : List.of("x", "y")) {
                 if (!args.has(key) || !Args.isInt(args.get(key))) {
-                    throw new IllegalArgumentException("requires integer from_x, from_y, x and y");
+                    throw new IllegalArgumentException("requires integer x and y");
                 }
             }
-            boolean redundant = Args.optBool(args, "redundant", false);
-            Building source = endpoint(args.getInt("from_x"), args.getInt("from_y"), "from_x,from_y");
-            if (!source.block.outputsPower && !(source.block instanceof PowerNode)) {
-                throw new IllegalArgumentException("expected a generator, battery or power node at source");
+            boolean hasFrom = args.has("from_x");
+            if (hasFrom && (!Args.isInt(args.get("from_x")) || !Args.isInt(args.get("from_y")))) {
+                throw new IllegalArgumentException("requires integer from_x and from_y");
             }
+            boolean redundant = Args.optBool(args, "redundant", false);
             Building primaryTarget = endpoint(args.getInt("x"), args.getInt("y"), "x,y");
+            Building source;
+            if (hasFrom) {
+                source = endpoint(args.getInt("from_x"), args.getInt("from_y"), "from_x,from_y");
+                if (!source.block.outputsPower && !(source.block instanceof PowerNode)) {
+                    throw new IllegalArgumentException("expected a generator, battery or power node at source");
+                }
+            } else {
+                source = autoSelectSource(primaryTarget);
+                result.put("auto_selected_source", true);
+            }
 
             if (args.has("targets")) {
                 List<Building> targets = parseTargets(args.get("targets"), primaryTarget);
@@ -88,6 +101,38 @@ public final class PowerLink {
 
     static boolean visible(Tile t) {
         return GameGuards.visible(t);
+    }
+
+    private static Building autoSelectSource(Building target) {
+        var data = state.teams.getOrNull(player.team());
+        if (data == null) {
+            throw new IllegalArgumentException("no_online_power_source_found (build a generator first, e.g. blueprint steam_coal_2)");
+        }
+        Map<Integer, Double> graphProd = new HashMap<>();
+        Building best = null;
+        double bestDist2 = Double.POSITIVE_INFINITY;
+        for (Building b : data.buildings) {
+            if (b == target || b.team != player.team() || !visible(b.tile) || b instanceof ConstructBuild) continue;
+            if (!b.isValid() || world.build(b.pos()) != b) continue;
+            if (b.power == null || b.power.graph == null || !b.block.connectedPower) continue;
+            if (!b.block.outputsPower && !(b.block instanceof PowerNode)) continue;
+            int gid = b.power.graph.getID();
+            double produced = graphProd.computeIfAbsent(gid, ignored -> {
+                var reading = new PowerReading();
+                for (var member : b.power.graph.all) reading.add(member);
+                return reading.produced;
+            });
+            if (produced <= 0d) continue;
+            double d2 = b.dst2(target);
+            if (d2 < bestDist2) {
+                bestDist2 = d2;
+                best = b;
+            }
+        }
+        if (best == null) {
+            throw new IllegalArgumentException("no_online_power_source_found (build a generator first, e.g. blueprint steam_coal_2)");
+        }
+        return best;
     }
 
     private static Building endpoint(int x, int y, String label) {

@@ -334,6 +334,24 @@ public final class PowerLinkTest {
         }
     }
 
+    private static void autoSource() {
+        RegressionSuite.reset();
+        place(Blocks.coreShard, 2, 26);
+        for (var req : Blocks.powerNode.requirements) player.bestCore().items.set(req.item, 100);
+        // 放置一个更近但无发电的孤立节点，以及一个更远但在线的发电厂。
+        var online = place(Blocks.powerSource, 4, 12);
+        place(Blocks.powerNode, 18, 12);
+        var target = place(Blocks.lancer, 22, 12);
+        online.power.graph.update();
+        var q = preview("{x:22,y:12}");
+        check(q.getBoolean("ok") && q.getBoolean("auto_selected_source")
+            && q.get("source").getInt("x") == 4 && q.get("source").getInt("y") == 12
+            && q.get("plans").size >= 2, q);
+        construct(q);
+        online.power.graph.update();
+        check(plan(online, target).getBoolean("connected") && target.power.status == 1, q);
+    }
+
     public static void run() {
         float old = Time.delta;
         try {
@@ -341,6 +359,7 @@ public final class PowerLinkTest {
             corner();
             longSpan();
             straightAlignment();
+            autoSource();
             supply();
             obstacles();
             reservations();

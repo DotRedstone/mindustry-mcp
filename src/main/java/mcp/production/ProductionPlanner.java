@@ -35,6 +35,8 @@ public final class ProductionPlanner {
     private final Item product;
     private final double target;
     private final int count;
+    private final int centerX, centerY, searchRadius;
+    private final boolean autoSelectedPatch;
     private final Map<Item, Double> needs = new LinkedHashMap<>();
     private final List<Feed> feeds = new ArrayList<>();
     private final List<Machine> machines = new ArrayList<>();
@@ -60,9 +62,6 @@ public final class ProductionPlanner {
     }
 
     private ProductionPlanner(JsonValue args) {
-        int x = integer(args, "x"), y = integer(args, "y");
-        int radius = args.has("radius") ? integer(args, "radius") : 18;
-        if (world.tile(x, y) == null || radius < 1 || radius > 40) throw new PlannerLayout.NoPlan("invalid center or radius (1-40)");
         String name = args.get("product") != null && args.get("product").isString() ? args.getString("product") : "";
         product = content.item(name);
         boolean whole = !args.has("target_per_sec") && Set.of("copper", "lead", "coal", "titanium", "thorium", "scrap", "sand").contains(name);
@@ -72,6 +71,12 @@ public final class ProductionPlanner {
         JsonValue rate = args.get("target_per_sec");
         if (!whole && (rate == null || !rate.isNumber() || !Double.isFinite(rate.asDouble()) || rate.asDouble() <= 0 || rate.asDouble() > 24)) {
             throw new PlannerLayout.NoPlan("target_per_sec must be in (0,24]");
+        }
+        if (args.has("x") != args.has("y")) {
+            throw new PlannerLayout.NoPlan("expected both x and y");
+        }
+        if (!whole && !args.has("x")) {
+            throw new PlannerLayout.NoPlan("invalid x");
         }
         target = whole ? 0 : rate.asDouble();
         recipe = whole ? null : CapacityAnalysis.recipe(name);
@@ -101,12 +106,113 @@ public final class ProductionPlanner {
             throw new PlannerLayout.NoPlan("expected allied core, storage or compatible factory destination");
         }
         if (receiver.items.get(product) >= receiver.getMaximumAccepted(product)) throw new PlannerLayout.NoPlan("destination full");
+
+        int x, y, radius;
+        if (whole && !args.has("x")) {
+            int[] picked = autoSelectPatch(product, receiver);
+            x = picked[0];
+            y = picked[1];
+            radius = args.has("radius") ? integer(args, "radius") : picked[2];
+            autoSelectedPatch = true;
+        } else {
+            x = integer(args, "x");
+            y = integer(args, "y");
+            radius = args.has("radius") ? integer(args, "radius") : 18;
+            autoSelectedPatch = false;
+        }
+        if (world.tile(x, y) == null || radius < 1 || radius > 40) throw new PlannerLayout.NoPlan("invalid center or radius (1-40)");
+        this.centerX = x;
+        this.centerY = y;
+        this.searchRadius = radius;
+
         layout = new PlannerLayout(receiver);
         if (whole && !(receiver.block instanceof StorageBlock)) throw new PlannerLayout.NoPlan("ore field requires core or storage");
         field = whole ? new OreField(layout, product, args, x, y, radius) : null;
         sites = whole ? null : new PlannerSites(layout, x, y, radius, needs.keySet(), factory);
         group = factory == Blocks.siliconSmelter && count == 4 && target == count * recipe.outputPerSec()
             ? new SiliconGroup(layout, recipe, x, y, radius) : null;
+    }
+
+    private static boolean inSafeZone(Tile t) {
+        if (t == null) return false;
+        if (spawner == null) return true;
+        float limit = state.rules.dropZoneRadius + 6f * tilesize;
+        for (Tile sp : spawner.getSpawns()) {
+            if (sp != null && t.within(sp, limit)) return false;
+        }
+        return true;
+    }
+
+    private static int[] autoSelectPatch(Item item, Building receiver) {
+        int rx = receiver.tileX(), ry = receiver.tileY();
+        // 1. 优先选距收料端最近且安全的未接线同矿己方钻头。
+        Tile bestExisting = null;
+        double bestExistingDist = Double.POSITIVE_INFINITY;
+        for (var b : mindustry.gen.Groups.build) {
+            if (!(b instanceof mindustry.world.blocks.production.Drill.DrillBuild db)) continue;
+            if (db.dominantItem != item || !PlannerLayout.isUnconnectedDrill(db) || !inSafeZone(db.tile)) continue;
+            double d = Math.hypot(db.tileX() - rx, db.tileY() - ry);
+            if (d < bestExistingDist) {
+                bestExistingDist = d;
+                bestExisting = db.tile;
+            }
+        }
+        if (bestExisting != null) {
+            return new int[]{bestExisting.x, bestExisting.y, 14};
+        }
+
+        // 2. 否则按 4 邻域扫描全图安全空矿簇，选距收料端最近的簇（至少 4 格）。
+        int w = world.width(), h = world.height();
+        boolean[] seen = new boolean[w * h];
+        int[] dx = {1, -1, 0, 0}, dy = {0, 0, 1, -1};
+        int[] best = null;
+        double bestDist = Double.POSITIVE_INFINITY;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int idx = y * w + x;
+                if (seen[idx]) continue;
+                Tile start = world.tile(x, y);
+                if (start == null || start.block() != Blocks.air || start.drop() != item || !inSafeZone(start)) continue;
+                seen[idx] = true;
+                ArrayDeque<Tile> q = new ArrayDeque<>();
+                q.add(start);
+                long sx = 0, sy = 0;
+                int cnt = 0, minX = x, maxX = x, minY = y, maxY = y;
+                while (!q.isEmpty()) {
+                    Tile cur = q.remove();
+                    cnt++;
+                    sx += cur.x;
+                    sy += cur.y;
+                    minX = Math.min(minX, cur.x);
+                    maxX = Math.max(maxX, cur.x);
+                    minY = Math.min(minY, cur.y);
+                    maxY = Math.max(maxY, cur.y);
+                    for (int d = 0; d < 4; d++) {
+                        int nx = cur.x + dx[d], ny = cur.y + dy[d];
+                        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                        int nidx = ny * w + nx;
+                        if (seen[nidx]) continue;
+                        Tile nt = world.tile(nx, ny);
+                        if (nt != null && nt.block() == Blocks.air && nt.drop() == item && inSafeZone(nt)) {
+                            seen[nidx] = true;
+                            q.add(nt);
+                        }
+                    }
+                }
+                if (cnt < 4) continue;
+                int cx = (int) Math.round((double) sx / cnt);
+                int cy = (int) Math.round((double) sy / cnt);
+                double dist = Math.hypot(cx - rx, cy - ry);
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    int half = Math.max((maxX - minX + 1) / 2, (maxY - minY + 1) / 2);
+                    int rad = Math.max(8, Math.min(28, half + 4));
+                    best = new int[]{cx, cy, rad};
+                }
+            }
+        }
+        if (best == null) throw new PlannerLayout.NoPlan("no safe mineable patch found for " + item.name);
+        return best;
     }
 
     private String solve() {
@@ -243,6 +349,7 @@ public final class ProductionPlanner {
             + ",\"model\":\"steady_state_upper_bound\",\"requires_downstream_check\":" + externalSink
             + ",\"executable\":" + (ready && power == 0 && !externalSink) + ",\"product\":" + quote(product.name)
             + ",\"allow_merge\":" + merge
+            + (autoSelectedPatch ? ",\"auto_selected_patch\":true,\"x\":" + centerX + ",\"y\":" + centerY + ",\"radius\":" + searchRadius : "")
             + (field == null ? ",\"target_per_sec\":" + target : field.report())
             + ",\"estimated_per_sec\":" + estimate
             + ",\"to_x\":" + layout.destination.x + ",\"to_y\":" + layout.destination.y

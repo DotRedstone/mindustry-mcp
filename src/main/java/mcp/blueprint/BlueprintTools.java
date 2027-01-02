@@ -410,6 +410,25 @@ public final class BlueprintTools {
             .put("plans", plansArr);
         if ("find_site".equals(action)) {
             out.put("site_found", true).put("candidates_checked", candidatesChecked);
+            if (ok) {
+                Jval nextSteps = Jval.newArray();
+                for (BlueprintCatalog.Port p : d.ports()) {
+                    if (!"input".equals(p.role())) continue;
+                    int px = ox + p.x(), py = oy + p.y();
+                    int tx = px + Geometry.d4x(p.dir()), ty = py + Geometry.d4y(p.dir());
+                    if ("liquid".equals(p.kind())) {
+                        nextSteps.add("route_conduit(from_x=<pump_x>,from_y=<pump_y>,to_x=" + tx + ",to_y=" + ty + ",allow_bridges=true)");
+                    } else if ("item".equals(p.kind())) {
+                        nextSteps.add("route_conveyor(from_x=<" + p.resource() + "_source_x>,from_y=<" + p.resource() + "_source_y>,to_x=" + tx + ",to_y=" + ty + ",allow_bridges=true)");
+                    } else if ("power".equals(p.kind())) {
+                        nextSteps.add("plan_power_link(x=" + tx + ",y=" + ty + ")");
+                    }
+                }
+                if (d.id() != null && d.id().startsWith("unit_")) {
+                    nextSteps.add("after unit spawns, call command_units(action=set_command,command=mine for mono or rebuild for poly)");
+                }
+                out.put("next_steps", nextSteps);
+            }
         }
         return out;
     }

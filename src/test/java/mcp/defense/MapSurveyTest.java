@@ -54,6 +54,12 @@ public final class MapSurveyTest {
             check(!info.getBoolean("has_titanium") && !info.getBoolean("has_thorium"), info.toString());
             check(info.get("ascii_map").size > 10, info.toString());
             check(info.get("chokepoints").size >= 1, "expected chokepoint: " + info);
+            var cp0 = info.get("chokepoints").get(0);
+            check(cp0.has("facing") && cp0.has("seal_segment") && cp0.get("seal_segment").has("x1"), cp0.toString());
+            check(info.get("recommended_fronts").size >= 1, "expected recommended_fronts: " + info);
+            var rf0 = info.get("recommended_fronts").get(0);
+            check(rf0.has("facing") && rf0.has("width") && rf0.has("recommended_turret") && rf0.has("seal_segment"),
+                "incomplete recommended_front: " + rf0);
             check(info.get("ore_clusters").get("copper").size >= 1
                 && info.get("ore_clusters").get("coal").size >= 1, info.toString());
             check(info.get("shallow_water").size >= 1, info.toString());

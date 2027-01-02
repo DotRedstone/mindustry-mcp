@@ -241,6 +241,66 @@ public final class OreFieldTest {
             && allExisting.get("existing_drills").size == 4
             && allExisting.get("plans").size > 0, allExisting.toString());
         deliverWithExisting(allExisting, Items.lead, Blocks.mechanicalDrill);
+
+        // 场景 C：省略 x,y 自动挑选安全矿脉（跳过位于出生点禁建区内的矿脉）。
+        float oldDrop = state.rules.dropZoneRadius;
+        try {
+            state.rules.dropZoneRadius = 4f * tilesize;
+            if (!player.dead()) player.unit().remove();
+            player.team().cores().clear();
+            world.loadGenerator(40, 40, tiles -> {
+                tiles.fill();
+                for (var t : tiles) {
+                    t.setFloor(Blocks.stone.asFloor());
+                    if (t.x >= 20 && t.x <= 23 && t.y >= 20 && t.y <= 23) t.setOverlay(Blocks.oreLead);
+                    if (t.x >= 6 && t.x <= 10 && t.y >= 18 && t.y <= 22) t.setOverlay(Blocks.oreLead);
+                }
+            });
+            world.tile(22, 22).setOverlay(Blocks.spawn);
+            spawner.reset();
+            player.unit(UnitTypes.alpha.create(player.team()));
+            player.unit().add();
+            world.tile(34, 20).setBlock(Blocks.coreShard, player.team(), 0);
+            var cCore = player.bestCore();
+            cCore.storageCapacity = 4000;
+            for (var item : content.items()) cCore.items.set(item, 1000);
+            var autoPatch = reader.parse(ProductionPlanner.plan(reader.parse("{product:lead}")));
+            check(autoPatch.getBoolean("ok") && autoPatch.getBoolean("auto_selected_patch")
+                && autoPatch.getInt("x") < 14 && autoPatch.get("drills").size >= 1,
+                "auto patch should avoid spawn drop zone: " + autoPatch);
+            var built = new ArrayList<Building>();
+            for (var p : autoPatch.get("plans")) {
+                var tile = world.tile(p.getInt("x"), p.getInt("y"));
+                tile.setBlock(content.block(p.getString("block")), player.team(), BuildSafety.rotation(p));
+                built.add(tile.build);
+            }
+            int baseline = cCore.items.get(Items.lead);
+            double clock = state.tick;
+            float time = Time.time, delta = Time.delta;
+            try {
+                Time.delta = 1;
+                for (int tick = 0; tick < 1800 + 7200; tick++) {
+                    if (tick == 1800) baseline = cCore.items.get(Items.lead);
+                    Time.time++;
+                    state.tick++;
+                    for (var b : built) {
+                        b.updateConsumption();
+                        b.updateTile();
+                        if (b instanceof DrillBuild && b.items.total() >= b.block.itemCapacity) {
+                            throw new AssertionError("blocked auto drill " + b.tile);
+                        }
+                    }
+                }
+                check(cCore.items.get(Items.lead) - baseline >= autoPatch.getDouble("estimated_per_sec") * 120 * 0.9,
+                    "insufficient auto patch delivery");
+            } finally {
+                state.tick = clock;
+                Time.time = time;
+                Time.delta = delta;
+            }
+        } finally {
+            state.rules.dropZoneRadius = oldDrop;
+        }
         player.team().cores().clear();
         System.out.println("OreFieldTest OK");
     }

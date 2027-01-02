@@ -105,12 +105,12 @@ final class ToolCatalog {
              "load_limit":{"type":"integer","minimum":1,"maximum":8,"default":4}}
             """);
         tools.add("plan_power_link", PowerLink::plan,
-            "Read-only. Plan neat orthogonal straight power spines (with minimal L-bends) and multi-target trunk reuse from a friendly generator, battery or power node (from_x,from_y) to consumer (x,y) or multiple targets. Set redundant=true to plan disjoint backup relays or detect/bypass single points of failure. Check connected and target.delivery.",
+            "Read-only. Plan neat orthogonal straight power spines (with minimal L-bends) and multi-target trunk reuse from a friendly online generator, battery or power node (omit from_x,from_y to auto-pick the nearest online source) to consumer (x,y) or multiple targets. Set redundant=true to plan disjoint backup relays or detect/bypass single points of failure. Check connected and target.delivery.",
             """
             {"from_x":{"type":"integer"},"from_y":{"type":"integer"},"x":{"type":"integer"},"y":{"type":"integer"},
              "redundant":{"type":"boolean","default":false},
              "targets":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","required":["x","y"],"properties":{"x":{"type":"integer"},"y":{"type":"integer"}}}}}
-            """, "from_x", "from_y", "x", "y");
+            """, "x", "y");
     }
 
     private static void blueprint(ToolRegistry.Builder tools) {
@@ -156,7 +156,7 @@ final class ToolCatalog {
 
     private static void defense(ToolRegistry.Builder tools) {
         tools.add("survey_map", MapSurvey::survey,
-            "Read-only whole-map survey and seal verification. Without verify_seals returns map_size, core, spawns, drop_zone_radius_tiles, wave schedule (has_naval_waves), enemy ground/naval routes, natural chokepoints, ore clusters, sand flats, shallow water near coal, derelict ruins and a 60x60 macro ASCII map. Pass verify_seals ([{x1,y1,x2,y2}]) to run exact BFS leak detection with suggested_snap endpoints.",
+            "Read-only whole-map survey and seal verification. Without verify_seals returns map_size, core, spawns, drop_zone_radius_tiles, wave schedule (has_naval_waves), enemy ground/naval routes, natural chokepoints (with facing, seal_segment, nearest_copper/coal), ready-to-call recommended_fronts, ore clusters, sand flats, shallow water near coal, derelict ruins and a 60x60 macro ASCII map. Pass verify_seals ([{x1,y1,x2,y2}]) to run exact BFS leak detection with suggested_snap endpoints.",
             """
             {"include_ascii":{"type":"boolean","default":true},
              "ore_limit":{"type":"integer","minimum":1,"maximum":24,"default":12},
@@ -164,19 +164,24 @@ final class ToolCatalog {
                "x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}}}}}
             """);
         tools.add("plan_belted_defense", BeltedDefense::plan,
-            "Read-only conveyor-fed defense planner (always previews). Use mode=front_line to build front-line walls + menders + turrets fed by a zero-backflow underflow-gate zipper belt (duo/hail/scatter) or power-node arc line; returns ammo_inlet to hook straight to local mines/crafters. Use mode=belt_aa to tap scatter AA guns directly onto an existing friendly lead conveyor belt with underflow-gates so overflow continues to core.",
+            "Read-only algorithmic defense planner (always previews). Use mode=front_line with x,y,facing (from survey_map.recommended_fronts) to generate walls + menders + zero-backflow underflow-gate zipper turrets; auto_supply_ammo defaults to true and bundles local copper/lead drills (or coal drill + graphite-press for hail) and isolated ammo belts into one execute_plan batch. Use mode=belt_aa (x,y optional: auto-scans all friendly lead/metaglass/scrap belts) to tap scatter AA guns onto a lead bus with overflow back to core. Use mode=seal_wall with segments ([{x1,y1,x2,y2}]) to snap and rasterize side-passage sealing walls.",
             """
-            {"mode":{"type":"string","enum":["front_line","belt_aa"]},
+            {"mode":{"type":"string","enum":["front_line","belt_aa","seal_wall"]},
              "x":{"type":"integer"},"y":{"type":"integer"},
              "facing":{"type":"integer","minimum":0,"maximum":3},
              "width":{"type":"integer","minimum":3,"maximum":16,"default":8},
              "turret":{"type":"string","enum":["duo","hail","scatter","arc"],"default":"duo"},
              "wall_layers":{"type":"integer","minimum":1,"maximum":2,"default":1},
              "menders":{"type":"boolean","default":true},
+             "auto_supply_ammo":{"type":"boolean","default":true},
              "count":{"type":"integer","minimum":1,"maximum":6,"default":3},
              "side":{"type":"string","enum":["auto","left","right"],"default":"auto"},
+             "segments":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","required":["x1","y1","x2","y2"],"properties":{
+               "x1":{"type":"integer"},"y1":{"type":"integer"},"x2":{"type":"integer"},"y2":{"type":"integer"}}}},
+             "snap_to_barrier":{"type":"boolean","default":true},
+             "block":{"type":"string","enum":["copper-wall","copper-wall-large"],"default":"copper-wall"},
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
-            """, "mode", "x", "y");
+            """, "mode");
         tools.add("predict_enemy_routes", EnemyRoutes::predict,
             "Trace static wave-team ground or naval flow from visible units and hypothetical spawn offsets. Optional coordinate pairs override start or destination. No aircraft, crowd avoidance or live damage simulation.",
             """
@@ -185,7 +190,7 @@ final class ToolCatalog {
              "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
             """);
         tools.add("plan_ground_defense", GroundDefense::plan,
-            "Audit or preview fallback ground turrets near a safe spawn exit. Prefer survey_map + plan_belted_defense(mode=front_line) for belt-fed main defenses first. Always pass explicit front-line x,y (omitting defaults to core with a warning). Compare current with without_power, inspect warnings/ready_turrets/unready_turrets/outside_routes/nearest_core_gap. Use blackout=true to plan backup fire that needs no electricity.",
+            "Audit and emergency fallback tool only — produces bare un-belted turrets requiring manual ammo. For main front-line defenses always use survey_map.recommended_fronts + plan_belted_defense(mode=front_line) first. Always pass explicit front-line x,y (omitting defaults to core with a warning). Compare current with without_power, inspect warnings/ready_turrets/unready_turrets/outside_routes/nearest_core_gap. Use blackout=true to audit/plan backup fire that needs no electricity.",
             """
             {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
              "x":{"type":"integer"},"y":{"type":"integer"},
@@ -208,7 +213,7 @@ final class ToolCatalog {
             "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """, "gate_x", "gate_y", "axis", "segments");
         tools.add("plan_air_defense", AirDefense::plan,
-            "Audit continuous anti-air coverage across land and water between two distinct tiles. Prefer tapping scatter AA onto lead conveyor buses via plan_belted_defense(mode=belt_aa) instead of hand-loading isolated guns. Check continuous, gaps and inner_uncovered near core, generators and factories.",
+            "Audit and emergency fallback tool only — produces bare un-belted guns requiring manual lead. For automated anti-air always use plan_belted_defense(mode=belt_aa) first. Check continuous, gaps and inner_uncovered near core, generators and factories.",
             """
             {"action":{"type":"string","enum":["plan","audit"],"default":"plan"},
              "from_x":{"type":"integer"},"from_y":{"type":"integer"},"to_x":{"type":"integer"},"to_y":{"type":"integer"},
@@ -275,7 +280,7 @@ final class ToolCatalog {
              "dry_run":{"type":"boolean","default":true,"description":"Always previews, even if false."}}
             """, "x", "y", "product", "count");
         tools.add("plan_production", ProductionPlanner::plan,
-            "Ores never deplete and drills are cheap — start by saturating entire base copper/lead/coal patches (omit target_per_sec) instead of placing 1-2 drills, and keep expanding safe patches. Mine/craft front-line ammo locally near defenses. Omit target_per_sec to plan rows of full drills with shared output lines to core/storage and up to two adjacent partial drills; ore field mode automatically wires up existing unconnected drills of the same ore in the area. Inspect coverage, lanes and stop_reason, then verify after build with audit_production/analyze_logistics. For rate targets use copper, lead or a crafted product. Prefer parallel factories between ore and destination with room for input belts. At 6 silicon/s first try four smelters together between opposing coal and sand deposits with dedicated input belts. Only matching items bound for the same destination may share new belts. Preserve allow_merge when validating plans. Preview only.",
+            "Ores never deplete and drills are cheap — start by saturating entire base copper/lead/coal patches (omit target_per_sec) instead of placing 1-2 drills, and keep expanding safe patches. In ore field mode x,y may be omitted to auto-pick the nearest safe unconnected-drill or ore patch and automatically wire up existing unconnected drills of the same ore to core/storage. Inspect coverage, lanes, allow_merge and stop_reason, then verify after build with audit_production/analyze_logistics. For rate targets (x,y required) use copper, lead or a crafted product. Prefer parallel factories between ore and destination with room for input belts. At 6 silicon/s first try four smelters together between opposing coal and sand deposits with dedicated input belts. Only matching items bound for the same destination may share new belts. Preserve allow_merge when validating plans. Preview only.",
             """
             {"product":{"type":"string","enum":["silicon","graphite","metaglass","copper","lead","coal","titanium","thorium","scrap","sand"]},
              "target_per_sec":{"type":"number","exclusiveMinimum":0,"maximum":24,"description":"Required for crafted products. Omit to expand ore production."},
@@ -284,7 +289,7 @@ final class ToolCatalog {
              "x":{"type":"integer"},"y":{"type":"integer"},
              "radius":{"type":"integer","minimum":1,"maximum":40,"default":18},
              "to_x":{"type":"integer"},"to_y":{"type":"integer"}}
-            """, "x", "y", "product");
+            """, "product");
     }
 
     private static void mining(ToolRegistry.Builder tools) {

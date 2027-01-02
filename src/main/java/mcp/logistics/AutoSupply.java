@@ -120,7 +120,17 @@ public final class AutoSupply {
     }
 
     private String error(String code) {
-        return Jval.newObject().put("ok", false).put("error", code).put("active", active()).toString(Jval.Jformat.plain);
+        Jval out = Jval.newObject().put("ok", false).put("error", code).put("active", active());
+        if ("cargo_not_empty".equals(code) && player != null && player.unit() != null && player.unit().stack.amount > 0) {
+            var u = player.unit();
+            out.put("cargo_item", u.stack.item == null ? "" : u.stack.item.name)
+                .put("cargo_amount", u.stack.amount);
+            var core = u.closestCore();
+            if (core != null) {
+                out.put("hint", "deposit cargo at core first via move_to(x=" + core.tileX() + ",y=" + core.tileY() + ")");
+            }
+        }
+        return out.toString(Jval.Jformat.plain);
     }
 
     public boolean active() {

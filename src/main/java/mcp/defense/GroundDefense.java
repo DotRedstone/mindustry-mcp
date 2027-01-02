@@ -105,6 +105,7 @@ public final class GroundDefense {
         var preview = ConstructionTask.validatePlans(goals, false);
         boolean ready = preview.getBool("ok", false);
         if (!ready) result.put("error", "construction_validation_failed");
+        else warnings.add("bare un-belted turrets require manual ammo — prefer plan_belted_defense(mode=front_line/belt_aa) for belt-fed automated defense");
         return result.put("ok", ready).put("batch_ready", ready).put("requires_ammo", true).put("construction", preview);
     }
 }

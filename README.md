@@ -120,7 +120,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 | --- | --- | --- |
 | 从采矿到交货 | [`plan_production`](docs/factory-layout.md) 指定选区、产品和每秒产量，优先把加工区放在矿区与交付点之间 | 接电，核实原料与成品的实际吞吐 |
 | 只排工厂 | [`plan_factory_array`](docs/factory-array.md) 指定首排外侧原料入口、产品、台数和带型 | 逐排接通原料、成品和所需电力，保留门背面的空格 |
-| 整片矿区出货 | [`plan_production`](docs/planner.md#整片直采) 指定原矿并省略每秒产量 | 复核分线和剩余矿格 |
+| 整片矿区出货 | [`plan_production`](docs/planner.md#整片直采) 指定原矿并省略每秒产量（`x,y` 可省略，自动选最近安全矿脉并接通未接线旧钻） | 复核分线和剩余矿格 |
 | 精选蓝图与自定义 Base64 | [`blueprint`](docs/blueprint.md) 先 `list` 再 `find_site` 或 `preview` | 交 `validate_plan`/`execute_plan` 施工，按 `ports` 接线与供电 |
 | 军团与兵厂指挥 | [`list_units` / `command_units`](docs/squad.md) | 排兵移动/集火、`mono` 自动采矿、`poly` 自动修重建与兵厂集结点 |
 
@@ -155,7 +155,7 @@ DEV_BOT_NAME=DevBot ./scripts/dev.py run
 
 用 [`audit_power`](docs/power-link.md#按分网查失电) 按电网核对发电、当前需求、储能和失电负载。与 `get_status.power` 一样，每秒速率按 60 个游戏刻换算，保留建筑加速和减速。分网之间不能抵扣缺口。
 
-用 [`plan_power_link`](docs/power-link.md) 从己方电源或电力节点 `from_x,from_y` 查到前线电炮 `x,y`。先分清同网欠电和异网断线，再预览中继。完工后复查 `connected` 和 `target.delivery`，逐段核对需手连的节点。
+用 [`plan_power_link`](docs/power-link.md) 从己方电源或电力节点 `from_x,from_y`（可省略，自动选最近在线电源）查到前线电炮 `x,y`。先分清同网欠电和异网断线，再预览中继。完工后复查 `connected` 和 `target.delivery`，逐段核对需手连的节点。
 
 ## 陆路防线与战损抢修
 

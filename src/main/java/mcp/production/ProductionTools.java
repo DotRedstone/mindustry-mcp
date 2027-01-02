@@ -268,6 +268,31 @@ public final class ProductionTools {
         gens.append("]");
 
         if (core != null) {
+            int ghostCount = 0, ghostX = core.tileX(), ghostY = core.tileY();
+            double bestGhostD2 = Double.POSITIVE_INFINITY;
+            var teamPlans = player.team().data().plans;
+            if (teamPlans != null) {
+                for (var bp : teamPlans) {
+                    if (bp == null || bp.block == null) continue;
+                    Tile gt = world.tile(bp.x, bp.y);
+                    if (gt == null || !GameGuards.visible(gt)) continue;
+                    double dx = bp.x - core.tileX(), dy = bp.y - core.tileY();
+                    double d2 = dx * dx + dy * dy;
+                    if (d2 > 80.0 * 80.0) continue;
+                    ghostCount++;
+                    if (d2 < bestGhostD2) {
+                        bestGhostD2 = d2;
+                        ghostX = bp.x;
+                        ghostY = bp.y;
+                    }
+                }
+            }
+            if (ghostCount > 0) {
+                warnings.add(0, "BATTLE DAMAGE: " + ghostCount
+                    + " destroyed friendly building(s) have rebuild ghosts near (" + ghostX + "," + ghostY
+                    + ") — restore immediately via plan_repairs(x=" + ghostX + ",y=" + ghostY
+                    + ",radius=40,include_derelict=false)");
+            }
             int leadStock = core.items.get(Items.lead);
             if (leadStock < 50) {
                 warnings.add("CRITICAL: core lead stock is " + leadStock

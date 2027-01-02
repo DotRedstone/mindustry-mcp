@@ -12,6 +12,7 @@ import mcp.core.Plans;
 import mindustry.content.Blocks;
 import mindustry.entities.units.BuildPlan;
 import mindustry.gen.Building;
+import mindustry.gen.Groups;
 import mindustry.type.Item;
 import mindustry.world.Block;
 import mindustry.world.Build;
@@ -32,8 +33,10 @@ import static mindustry.Vars.*;
 /** 只读传送带驱动防线生成器：前线零回流拉链供弹炮阵与铅带顺挂防空。 */
 public final class BeltedDefense {
     private static final Set<String> FIELDS = Set.of(
-        "mode", "x", "y", "facing", "width", "turret", "wall_layers", "menders", "count", "side", "dry_run"
+        "mode", "x", "y", "facing", "width", "turret", "wall_layers", "menders", "count", "side",
+        "auto_supply_ammo", "segments", "snap_to_barrier", "block", "dry_run"
     );
+    private static final Set<String> SEAL_FIELDS = Set.of("x1", "y1", "x2", "y2");
 
     private BeltedDefense() {}
 
@@ -44,13 +47,15 @@ public final class BeltedDefense {
             Args.checkFields(args, FIELDS);
             Args.optBool(args, "dry_run", true);
             String mode = Args.reqString(args, "mode").trim().toLowerCase(Locale.ROOT);
-            int x = Args.reqInt(args, "x");
-            int y = Args.reqInt(args, "y");
-            if (world.tile(x, y) == null) throw new IllegalArgumentException("coordinates out of bounds");
             return switch (mode) {
-                case "front_line" -> frontLine(args, x, y).toString(Jformat.plain);
-                case "belt_aa" -> beltAa(args, x, y).toString(Jformat.plain);
-                default -> throw new IllegalArgumentException("mode must be front_line or belt_aa");
+                case "front_line" -> {
+                    int x = Args.reqInt(args, "x"), y = Args.reqInt(args, "y");
+                    if (world.tile(x, y) == null) throw new IllegalArgumentException("coordinates out of bounds");
+                    yield frontLine(args, x, y).toString(Jformat.plain);
+                }
+                case "belt_aa" -> beltAa(args).toString(Jformat.plain);
+                case "seal_wall" -> sealWall(args).toString(Jformat.plain);
+                default -> throw new IllegalArgumentException("mode must be front_line, belt_aa or seal_wall");
             };
         } catch (IllegalArgumentException e) {
             return base().put("error", e.getMessage()).toString(Jformat.plain);
@@ -290,52 +295,125 @@ public final class BeltedDefense {
             return base().put("mode", "front_line").put("error", "no_valid_turret_site");
         }
 
+        boolean autoSupply = Args.optBool(args, "auto_supply_ammo", true);
+        boolean allowMerge = false;
+        boolean ammoSupplied = false;
+        String ammoReason = autoSupply ? null : "disabled";
+        int ammoDrills = 0, ammoCrafters = 0;
+        if (autoSupply && !requiresPower && inlet != null) {
+            var ammo = BeltedAmmoSupply.attach(turret, inlet, facing, beltRot, goals, used, reserved);
+            ammoSupplied = ammo.supplied();
+            ammoReason = ammo.reason();
+            ammoDrills = ammo.drills();
+            ammoCrafters = ammo.crafters();
+            if (ammo.supplied()) {
+                goals.addAll(ammo.extraPlans());
+                allowMerge = ammo.allowMerge();
+            }
+        }
+
         Jval out = finalizePreview(base().put("mode", "front_line")
             .put("turret", turret.name)
             .put("facing", facing)
             .put("turret_count", turretCount)
             .put("wall_count", wallCount)
             .put("mender_count", menderCount)
-            .put("requires_external_power", requiresPower), goals);
+            .put("ammo_supplied", ammoSupplied)
+            .put("ammo_drills", ammoDrills)
+            .put("ammo_crafters", ammoCrafters)
+            .put("allow_merge", allowMerge)
+            .put("requires_external_power", requiresPower), goals, allowMerge);
+        Plans.putNullable(out, "ammo_supply_reason", ammoReason);
         Plans.putNullable(out, "ammo_item", turret == Blocks.duo ? "copper"
             : turret == Blocks.hail ? "graphite" : turret == Blocks.scatter ? "lead" : null);
         out.put("ammo_inlet", inlet == null ? NULL : newArray().add(inlet[0]).add(inlet[1]));
         return out;
     }
 
-    private static Jval beltAa(JsonValue args, int ox, int oy) {
+    private static Jval beltAa(JsonValue args) {
         int count = Args.optInt(args, "count", 3, 1, 6);
         String side = Args.optString(args, "side", "auto").trim().toLowerCase(Locale.ROOT);
         if (!side.equals("auto") && !side.equals("left") && !side.equals("right")) {
             throw new IllegalArgumentException("side must be auto, left or right");
         }
-
-        Tile anchor = findNearestBelt(ox, oy, 12);
-        if (anchor == null) {
-            return base().put("mode", "belt_aa").put("error", "no_friendly_conveyor_nearby");
+        if (args.has("x") != args.has("y")) {
+            throw new IllegalArgumentException("expected both x and y");
         }
-        int rot = anchor.build.rotation;
-        List<Tile> line = collectBeltLine(anchor, rot);
-        Set<Item> detectedItems = detectBeltItems(line);
         var ammoTypes = ((ItemTurret) Blocks.scatter).ammoTypes;
-        Item validAmmo = null;
-        if (!detectedItems.isEmpty()) {
-            for (Item it : detectedItems) {
-                if (ammoTypes.containsKey(it)) {
-                    validAmmo = it;
-                    break;
+        Map<Tile, BuildPlan> reserved = Plans.reservations(player.unit());
+        boolean hasCoords = args.has("x");
+        int refX = 0, refY = 0;
+        if (hasCoords) {
+            refX = Args.reqInt(args, "x");
+            refY = Args.reqInt(args, "y");
+            if (world.tile(refX, refY) == null) throw new IllegalArgumentException("coordinates out of bounds");
+            // 若指定坐标 4 格内命中非防空弹药带（如铜/煤），保持严格报错。
+            Tile strictAnchor = findNearestBelt(refX, refY, 4);
+            if (strictAnchor != null) {
+                int sRot = strictAnchor.build.rotation;
+                Set<Item> sItems = detectBeltItems(collectBeltLine(strictAnchor, sRot));
+                if (!sItems.isEmpty() && sItems.stream().noneMatch(ammoTypes::containsKey)) {
+                    String bad = sItems.iterator().next().name;
+                    return base().put("mode", "belt_aa").put("belt_anchor", EnemyRoutes.xy(strictAnchor))
+                        .put("belt_rotation", sRot)
+                        .put("error", "belt_carries_non_aa_ammo:" + bad
+                            + " (scatter needs lead, metaglass or scrap; target a lead conveyor bus)");
                 }
             }
-            if (validAmmo == null) {
+        } else {
+            var core = GameGuards.activeCore();
+            refX = core != null ? core.tileX() : world.width() / 2;
+            refY = core != null ? core.tileY() : world.height() / 2;
+        }
+
+        Tile anchor = hasCoords ? findNearestBelt(refX, refY, 12) : null;
+        if (anchor != null) {
+            int rot = anchor.build.rotation;
+            List<Tile> line = collectBeltLine(anchor, rot);
+            Set<Item> detectedItems = detectBeltItems(line);
+            Item validAmmo = firstAaAmmo(detectedItems, ammoTypes);
+            if (!detectedItems.isEmpty() && validAmmo == null) {
                 String bad = detectedItems.iterator().next().name;
                 return base().put("mode", "belt_aa").put("belt_anchor", EnemyRoutes.xy(anchor))
                     .put("belt_rotation", rot)
                     .put("error", "belt_carries_non_aa_ammo:" + bad
                         + " (scatter needs lead, metaglass or scrap; target a lead conveyor bus)");
             }
+            var chosen = pickBeltAaSide(line, rot, count, side, reserved);
+            if (chosen.count == 0) {
+                return base().put("mode", "belt_aa").put("belt_anchor", EnemyRoutes.xy(anchor))
+                    .put("belt_rotation", rot).put("error", "no_valid_scatter_site_along_belt");
+            }
+            Jval out = finalizePreview(base().put("mode", "belt_aa")
+                .put("auto_selected_belt", false)
+                .put("belt_anchor", EnemyRoutes.xy(anchor))
+                .put("belt_rotation", rot)
+                .put("chosen_side", chosen.side)
+                .put("scatter_count", chosen.count), chosen.goals, false);
+            if (validAmmo != null) {
+                out.put("belt_item", validAmmo.name);
+            } else {
+                out.get("warnings").add("target belt has no detected lead/metaglass/scrap source yet — ensure a lead drill feeds this belt");
+            }
+            return out;
         }
-        Map<Tile, BuildPlan> reserved = Plans.reservations(player.unit());
 
+        // 未传坐标或附近 12 格无带时，自动扫描全图己方铅/玻璃/废料传送带主干。
+        return autoSelectLeadBelt(refX, refY, count, side, reserved, ammoTypes);
+    }
+
+    private record AaChoice(String side, List<BuildPlan> goals, int count) {}
+
+    private static Item firstAaAmmo(Set<Item> items, arc.struct.ObjectMap<Item, ?> ammoTypes) {
+        for (Item it : items) {
+            if (ammoTypes.containsKey(it)) return it;
+        }
+        return null;
+    }
+
+    private static AaChoice pickBeltAaSide(
+        List<Tile> line, int rot, int count, String side, Map<Tile, BuildPlan> reserved
+    ) {
         List<String> candidates = side.equals("auto") ? List.of("left", "right") : List.of(side);
         String bestSide = null;
         List<BuildPlan> bestGoals = List.of();
@@ -374,21 +452,168 @@ public final class BeltedDefense {
                 bestGoals = goals;
             }
         }
+        return new AaChoice(bestSide, bestGoals, bestCount);
+    }
 
-        if (bestCount == 0) {
-            return base().put("mode", "belt_aa").put("belt_anchor", EnemyRoutes.xy(anchor))
-                .put("belt_rotation", rot).put("error", "no_valid_scatter_site_along_belt");
+    private static Jval autoSelectLeadBelt(
+        int refX, int refY, int count, String side, Map<Tile, BuildPlan> reserved,
+        arc.struct.ObjectMap<Item, ?> ammoTypes
+    ) {
+        Set<Long> seenLines = new HashSet<>();
+        AaChoice bestChoice = null;
+        Tile bestAnchor = null;
+        int bestRot = 0, bestLen = -1;
+        double bestDist = Double.POSITIVE_INFINITY;
+        Item bestItem = null;
+
+        for (Building b : Groups.build) {
+            if (b.team != player.team() || !(b.block instanceof Conveyor) || !GameGuards.visible(b.tile)) continue;
+            int rot = b.rotation;
+            List<Tile> line = collectBeltLine(b.tile, rot);
+            if (line.isEmpty()) continue;
+            long key = (((long) line.get(0).pos()) << 3) | rot;
+            if (!seenLines.add(key)) continue;
+
+            Item ammo = firstAaAmmo(detectBeltItems(line), ammoTypes);
+            if (ammo == null) continue;
+            AaChoice choice = pickBeltAaSide(line, rot, count, side, reserved);
+            if (choice.count == 0) continue;
+
+            Tile mid = line.get(line.size() / 2);
+            double dist = Math.hypot(mid.x - refX, mid.y - refY);
+            boolean better = bestChoice == null
+                || choice.count > bestChoice.count
+                || (choice.count == bestChoice.count && line.size() > bestLen)
+                || (choice.count == bestChoice.count && line.size() == bestLen && dist < bestDist);
+            if (better) {
+                bestChoice = choice;
+                bestAnchor = mid;
+                bestRot = rot;
+                bestLen = line.size();
+                bestDist = dist;
+                bestItem = ammo;
+            }
         }
 
-        Jval out = finalizePreview(base().put("mode", "belt_aa")
-            .put("belt_anchor", EnemyRoutes.xy(anchor))
-            .put("belt_rotation", rot)
-            .put("chosen_side", bestSide)
-            .put("scatter_count", bestCount), bestGoals);
-        if (validAmmo != null) {
-            out.put("belt_item", validAmmo.name);
-        } else {
-            out.get("warnings").add("target belt has no detected lead/metaglass/scrap source yet — ensure a lead drill feeds this belt");
+        if (bestChoice == null) {
+            return base().put("mode", "belt_aa")
+                .put("error", "no_friendly_lead_belt_found (build a lead conveyor to core via plan_production(product=lead) first)");
+        }
+        return finalizePreview(base().put("mode", "belt_aa")
+            .put("auto_selected_belt", true)
+            .put("belt_anchor", EnemyRoutes.xy(bestAnchor))
+            .put("belt_rotation", bestRot)
+            .put("belt_item", bestItem.name)
+            .put("chosen_side", bestChoice.side)
+            .put("scatter_count", bestChoice.count), bestChoice.goals, false);
+    }
+
+    private static Jval sealWall(JsonValue args) {
+        JsonValue arr = args.get("segments");
+        if (arr == null || !arr.isArray() || arr.size < 1 || arr.size > 8) {
+            throw new IllegalArgumentException("segments must be an array of 1..8 {x1,y1,x2,y2} objects");
+        }
+        int wallLayers = Args.optInt(args, "wall_layers", 1, 1, 2);
+        boolean snap = Args.optBool(args, "snap_to_barrier", true);
+        String blockName = Args.optString(args, "block", "copper-wall").trim().toLowerCase(Locale.ROOT);
+        Block wallBlock = switch (blockName) {
+            case "copper-wall" -> Blocks.copperWall;
+            case "copper-wall-large" -> Blocks.copperWallLarge;
+            default -> throw new IllegalArgumentException("block must be copper-wall or copper-wall-large");
+        };
+
+        Map<Tile, BuildPlan> reserved = Plans.reservations(player.unit());
+        Set<Tile> used = new HashSet<>();
+        List<BuildPlan> goals = new ArrayList<>();
+        Jval snappedArr = newArray();
+        int skippedDrop = 0;
+
+        int w = world.width(), h = world.height();
+        for (JsonValue item : arr) {
+            Args.checkFields(item, SEAL_FIELDS);
+            int x1 = Args.reqInt(item, "x1"), y1 = Args.reqInt(item, "y1");
+            int x2 = Args.reqInt(item, "x2"), y2 = Args.reqInt(item, "y2");
+            if (world.tile(x1, y1) == null || world.tile(x2, y2) == null) {
+                throw new IllegalArgumentException("seal segment outside map");
+            }
+            if (snap) {
+                int[] s1 = hitsBarrier(x1, y1) ? new int[]{x1, y1} : snapOut(x1, y1, x1 - x2, y1 - y2, w, h);
+                int[] s2 = hitsBarrier(x2, y2) ? new int[]{x2, y2} : snapOut(x2, y2, x2 - x1, y2 - y1, w, h);
+                x1 = s1[0]; y1 = s1[1];
+                x2 = s2[0]; y2 = s2[1];
+            }
+            snappedArr.add(newObject().put("x1", x1).put("y1", y1).put("x2", x2).put("y2", y2));
+            int px = Math.abs(x2 - x1) >= Math.abs(y2 - y1) ? 0 : 1;
+            int py = 1 - px;
+            for (int layer = 0; layer < wallLayers; layer++) {
+                int ox = px * layer * wallBlock.size;
+                int oy = py * layer * wallBlock.size;
+                for (int[] pt : bresenham(x1 + ox, y1 + oy, x2 + ox, y2 + oy)) {
+                    int wx = pt[0], wy = pt[1];
+                    Tile t = world.tile(wx, wy);
+                    if (t == null || isNaturalBarrier(wx, wy)) continue;
+                    if (inDropZone(t)) {
+                        skippedDrop++;
+                        continue;
+                    }
+                    if (canPlace(wallBlock, wx, wy, used, reserved)) {
+                        goals.add(new BuildPlan(wx, wy, 0, wallBlock));
+                        claim(wallBlock, wx, wy, used);
+                    }
+                }
+            }
+        }
+
+        if (goals.isEmpty()) {
+            return base().put("mode", "seal_wall")
+                .put("wall_count", 0)
+                .put("skipped_drop_zone", skippedDrop)
+                .put("snapped_segments", snappedArr)
+                .put("error", skippedDrop > 0 ? "all_wall_sites_in_drop_zone" : "no_wall_tiles_needed");
+        }
+        return finalizePreview(base().put("mode", "seal_wall")
+            .put("block", wallBlock.name)
+            .put("wall_layers", wallLayers)
+            .put("wall_count", goals.size())
+            .put("skipped_drop_zone", skippedDrop)
+            .put("snapped_segments", snappedArr), goals, false);
+    }
+
+    private static boolean hitsBarrier(int x, int y) {
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (isNaturalBarrier(x + dx, y + dy)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static int[] snapOut(int x, int y, int dirX, int dirY, int w, int h) {
+        if (dirX == 0 && dirY == 0) return new int[]{x, y};
+        double len = Math.hypot(dirX, dirY);
+        double ux = dirX / len, uy = dirY / len;
+        int bestX = x, bestY = y;
+        for (int s = 1; s <= 8; s++) {
+            int nx = Math.max(0, Math.min(w - 1, (int) Math.round(x + ux * s)));
+            int ny = Math.max(0, Math.min(h - 1, (int) Math.round(y + uy * s)));
+            bestX = nx;
+            bestY = ny;
+            if (hitsBarrier(nx, ny) || nx == 0 || ny == 0 || nx == w - 1 || ny == h - 1) break;
+        }
+        return new int[]{bestX, bestY};
+    }
+
+    private static List<int[]> bresenham(int x0, int y0, int x1, int y1) {
+        List<int[]> out = new ArrayList<>();
+        int dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+        int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+        int err = dx - dy, x = x0, y = y0;
+        while (true) {
+            out.add(new int[]{x, y});
+            if (x == x1 && y == y1) break;
+            int e2 = 2 * err;
+            if (e2 > -dy) { err -= dy; x += sx; }
+            if (e2 < dx) { err += dx; y += sy; }
         }
         return out;
     }
@@ -509,8 +734,8 @@ public final class BeltedDefense {
         return line;
     }
 
-    private static Jval finalizePreview(Jval out, List<BuildPlan> goals) {
-        BuildTools.BatchResult preview = BuildTools.previewPlans(goals, false);
+    private static Jval finalizePreview(Jval out, List<BuildPlan> goals, boolean allowMerge) {
+        BuildTools.BatchResult preview = BuildTools.previewPlans(goals, allowMerge);
         Jval totalCost = newObject(), missingCost = newObject(), warnings = newArray(), errors = newArray();
         preview.totalCost().forEach(totalCost::put);
         preview.missingCost().forEach(missingCost::put);
@@ -519,7 +744,7 @@ public final class BeltedDefense {
         boolean batchReady = false;
         if (preview.ok()) {
             if (GameGuards.activeBuilder()) {
-                Jval check = ConstructionTask.validatePlans(goals, false);
+                Jval check = ConstructionTask.validatePlans(goals, allowMerge);
                 if (check.getBool("ok", false)) batchReady = true;
                 else errors.add(check.getString("error", "construction validation failed"));
             } else {

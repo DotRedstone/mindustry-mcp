@@ -107,10 +107,16 @@ def verify(port, token):
     s_off = call("survey_map", {})
     check(not s_off["ok"] and s_off["dry_run"] is True, s_off)
     belted = schemas["plan_belted_defense"]
-    check(set(belted["required"]) == {"mode", "x", "y"}
-          and belted["properties"]["mode"]["enum"] == ["front_line", "belt_aa"], belted)
+    check(set(belted["required"]) == {"mode"}
+          and belted["properties"]["mode"]["enum"] == ["front_line", "belt_aa", "seal_wall"]
+          and belted["properties"]["auto_supply_ammo"]["default"] is True
+          and {"segments", "snap_to_barrier", "block"} <= belted["properties"].keys(), belted)
     b_off = call("plan_belted_defense", {"mode": "front_line", "x": 10, "y": 10, "facing": 0})
     check(not b_off["ok"] and b_off["dry_run"] is True and b_off["queued"] == 0, b_off)
+    b_aa_off = call("plan_belted_defense", {"mode": "belt_aa"})
+    check(not b_aa_off["ok"] and b_aa_off["dry_run"] is True and b_aa_off["queued"] == 0, b_aa_off)
+    b_seal_off = call("plan_belted_defense", {"mode": "seal_wall", "segments": [{"x1": 1, "y1": 1, "x2": 3, "y2": 1}]})
+    check(not b_seal_off["ok"] and b_seal_off["dry_run"] is True and b_seal_off["queued"] == 0, b_seal_off)
     offline = call("plan_repairs", {"dry_run": False})
     check(not offline["ok"] and offline["dry_run"] and offline["queued"] == 0 and not offline["plans"], offline)
     check({"autonomy", "duty", "auto_retreat", "supply", "auto_mine", "auto_target", "salvage"} <= status.keys(), "modes")
@@ -158,12 +164,12 @@ def verify(port, token):
         check(not bp_off["ok"] and bp_off["dry_run"] and bp_off["queued"] == 0, bp_off)
     power = schemas["plan_power_link"]
     coords = {"from_x": 2, "from_y": 5, "x": 20, "y": 28}
-    check(set(power["required"]) == coords.keys(), power)
+    check(set(power["required"]) == {"x", "y"}, power)
     check(set(power["properties"]) == coords.keys() | {"redundant", "targets"}, power)
     check(all(power["properties"][k]["type"] == "integer" for k in coords), power)
     check(power["properties"]["redundant"]["type"] == "boolean"
           and power["properties"]["targets"]["type"] == "array", power)
-    offline = call("plan_power_link", coords)
+    offline = call("plan_power_link", {"x": 20, "y": 28})
     check(not offline["ok"] and offline["dry_run"] and not offline["batch_ready"]
           and offline["queued"] == 0 and not offline["plans"] and not offline["steps"], offline)
     conduit = schemas["route_conduit"]
@@ -245,7 +251,7 @@ def verify(port, token):
     check(not offline["ok"] and offline["dry_run"] and not offline["executable"]
           and offline["queued"] == 0 and offline["plans"] == [], offline)
     field = schemas["plan_production"]
-    check(set(field["required"]) == {"product", "x", "y"}, field)
+    check(set(field["required"]) == {"product"}, field)
     check("coal" in field["properties"]["product"]["enum"] and field["properties"]["max_drills"]["default"] == 24, field)
     packing = schemas["pack_drills"]["properties"]
     check("dry_run" in packing and packing["require_exit"]["default"] is True

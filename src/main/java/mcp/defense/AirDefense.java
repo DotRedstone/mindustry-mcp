@@ -123,7 +123,8 @@ public final class AirDefense {
             result.put("plans", newArray()).put("stations", newArray()).put("supply_items", newArray());
             throw new IllegalArgumentException("construction_validation_failed");
         }
-        result.put("ok", true).put("batch_ready", true).put("requires_ammo", true).put("after_loading", current.snapshot());
+        result.put("ok", true).put("batch_ready", true).put("requires_ammo", true).put("after_loading", current.snapshot())
+            .put("warnings", newArray().add("bare un-belted turrets require manual ammo — prefer plan_belted_defense(mode=front_line/belt_aa) for belt-fed automated defense"));
     }
 
     private static void checkSupply(CoreBuild core) {
