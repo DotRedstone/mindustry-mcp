@@ -16,6 +16,8 @@ import mindustry.gen.Building;
 import mindustry.world.Block;
 import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
 import mindustry.world.blocks.distribution.Sorter.SorterBuild;
+import mindustry.world.blocks.units.UnitFactory;
+import mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild;
 
 import java.util.*;
 
@@ -419,6 +421,52 @@ public final class RepairPlannerTest {
         check(h.getInt("starved_generator_count") == 1, h.toString());
     }
 
+    private static void factoriesAndProcessors() {
+        setup();
+        var team = player.team();
+        var factory = place(Blocks.airFactory, 12, 12, 0);
+        int flareIdx = ((UnitFactory) Blocks.airFactory).plans.indexOf(p -> p.unit == UnitTypes.flare);
+        check(flareIdx >= 0, "missing flare plan");
+        factory.configure(Integer.valueOf(flareIdx));
+        var proc = place(Blocks.microProcessor, 20, 12, 0);
+        var cfg = parse(BlockConfigTools.configure(parse(
+            "{\"action\":\"set_logic_template\",\"x\":20,\"y\":12,\"logic_template\":{\"template\":\"retreat_repair\",\"unit\":\"flare\",\"retreat_pct\":40,\"resume_pct\":90,\"flag\":22056}}")));
+        check(cfg.getBoolean("ok"), cfg.toString());
+
+        factory.kill();
+        proc.kill();
+        var r = preview("{x:16,y:12,radius:12}");
+        check(r.get("plans").size == 2 && !r.get("skip_reasons").has("invalid")
+            && r.get("logic_processors").size == 1
+            && r.get("logic_processors").get(0).getBoolean("reconfigure_required"), r.toString());
+        JsonValue factoryPlan = null;
+        for (var p : r.get("plans")) {
+            if ("air-factory".equals(p.getString("block"))) factoryPlan = p;
+        }
+        check(factoryPlan != null && "flare".equals(factoryPlan.getString("config_unit")), r.toString());
+        build(r);
+        check(world.build(12, 12) instanceof UnitFactoryBuild ufb && ufb.currentPlan == flareIdx, "factory unit lost");
+
+        // 无战损记录时，留一座完好参照物证实该历史蓝图属实，config_unit 和 config_logic 应完整保留并通过校验。
+        team.data().plans.clear();
+        world.tile(12, 12).setAir();
+        world.tile(20, 12).setAir();
+        place(Blocks.copperWall, 16, 12, 0);
+        var hist = preview("{x:16,y:12,radius:12,plans:["
+            + "{\"x\":16,\"y\":12,\"block\":\"copper-wall\"},"
+            + "{\"x\":12,\"y\":12,\"block\":\"air-factory\",\"config_unit\":\"flare\"},"
+            + "{\"x\":20,\"y\":12,\"block\":\"micro-processor\",\"config_logic\":{\"template\":\"retreat_repair\",\"unit\":\"flare\",\"retreat_pct\":40,\"resume_pct\":90,\"flag\":22056}}]}");
+        check(hist.get("plans").size == 2, hist.toString());
+        boolean sawLogic = false, sawUnit = false;
+        for (var p : hist.get("plans")) {
+            if ("air-factory".equals(p.getString("block")) && "flare".equals(p.getString("config_unit"))) sawUnit = true;
+            if ("micro-processor".equals(p.getString("block")) && p.has("config_logic")
+                && "retreat_repair".equals(p.get("config_logic").getString("template"))) sawLogic = true;
+        }
+        check(sawUnit && sawLogic, hist.toString());
+        build(hist);
+    }
+
     public static void run() {
         boolean ghostBlocks = state.rules.ghostBlocks;
         float delta = Time.delta, time = Time.time;
@@ -431,6 +479,7 @@ public final class RepairPlannerTest {
             bridges();
             power();
             beltConflicts();
+            factoriesAndProcessors();
             hazards();
             longLine();
         } finally {

@@ -174,8 +174,8 @@ public final class BuildTools {
         Map<Integer, BuildPlan> candidates = new LinkedHashMap<>();
         List<String> errors = new ArrayList<>();
         if (!dryRun && plansArr.size == 0) errors.add("expected at least one plan");
-        if (args.has("bridge_to") || args.has("config_item")) {
-            errors.add("bridge_to and config_item belong inside individual plans");
+        if (args.has("bridge_to") || args.has("config_item") || args.has("config_unit") || args.has("config_logic")) {
+            errors.add("bridge_to, config_item, config_unit and config_logic belong inside individual plans");
         }
 
         int idx = 0;

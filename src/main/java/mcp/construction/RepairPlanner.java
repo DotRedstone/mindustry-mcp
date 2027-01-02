@@ -12,6 +12,7 @@ import mindustry.game.Team;
 import mindustry.game.Teams.BlockPlan;
 import mindustry.type.Category;
 import mindustry.type.Item;
+import mindustry.type.UnitType;
 import mindustry.world.Build;
 import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
@@ -20,11 +21,13 @@ import mindustry.world.blocks.defense.turrets.LiquidTurret.LiquidTurretBuild;
 import mindustry.world.blocks.defense.turrets.Turret;
 import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
+import mindustry.world.blocks.logic.LogicBlock;
 import mindustry.world.blocks.power.PowerGenerator;
 import mindustry.world.blocks.power.PowerNode;
 import mindustry.world.blocks.power.SolarGenerator;
 import mindustry.world.blocks.sandbox.PowerSource;
 import mindustry.world.blocks.storage.CoreBlock;
+import mindustry.world.blocks.units.UnitFactory;
 
 import java.util.*;
 
@@ -33,13 +36,17 @@ import static mindustry.Vars.*;
 
 /** 主线程只读快照。原版重建记录优先，已验收的旧计划只补齐缺失坐标。 */
 public final class RepairPlanner {
-    private static final Set<String> PLAN_FIELDS = Set.of("x", "y", "rotation", "rot", "block", "bridge_to", "config_item");
+    private static final Set<String> PLAN_FIELDS = Set.of(
+        "x", "y", "rotation", "rot", "block", "bridge_to", "config_item", "config_unit", "config_logic"
+    );
     private final int x, y, radius, limit;
     private final boolean allowMerge;
     private final Set<Tile> reserved = Plans.reservations(player.unit()).keySet();
     private final Set<Tile> ghosts = new HashSet<>();
     private final Set<Tile> ghostFootprint = new HashSet<>();
     private final Map<Tile, Point2[]> powerLinks = new HashMap<>();
+    private final Map<Tile, Jval> logicConfigs = new HashMap<>();
+    private final Set<Tile> ghostLogicProcessors = new HashSet<>();
     private final Set<Tile> rotAlias = new HashSet<>();
     private final Map<Tile, ConstructionPlan> missing = new LinkedHashMap<>();
     private final Map<Tile, BuildPlan> selected = new LinkedHashMap<>();
@@ -174,6 +181,21 @@ public final class RepairPlanner {
         if (record.block instanceof PowerNode && record.config instanceof Point2[] links) {
             // 施工接口不支持重放电网配置，保留相对坐标供返回时核对。
             powerLinks.put(world.tile(record.x, record.y), links);
+        } else if (record.block instanceof UnitFactory uf) {
+            if (record.config instanceof Integer idx && idx >= 0 && idx < uf.plans.size) {
+                String err = BuildConfig.applyUnit(plan, uf.plans.get(idx).unit.name);
+                if (err != null) throw new IllegalArgumentException(err);
+            } else if (record.config instanceof UnitType ut) {
+                String err = BuildConfig.applyUnit(plan, ut.name);
+                if (err != null) throw new IllegalArgumentException(err);
+            } else if (record.config != null && !(record.config instanceof Integer idx && idx == -1)) {
+                throw new IllegalArgumentException("unsupported unit factory config for " + record.block.name);
+            }
+        } else if (record.block instanceof LogicBlock) {
+            // 原版自由 mlog 不在重建中重放，保留提醒供调用方用受控模板重配。
+            if (record.config instanceof byte[] bytes && bytes.length > 0) {
+                ghostLogicProcessors.add(world.tile(record.x, record.y));
+            }
         } else if (record.config instanceof Item item) {
             String err = BuildConfig.applyItem(plan, item);
             if (err != null) throw new IllegalArgumentException(err);
@@ -263,7 +285,12 @@ public final class RepairPlanner {
                 }
                 if (!p.has("block") || !p.get("block").isString()) throw new IllegalArgumentException("expected block");
                 if (p.has("rot") && !p.has("rotation") && t != null) rotAlias.add(t);
-                matched |= inspect(new ConstructionPlan(0, p));
+                ConstructionPlan cp = new ConstructionPlan(0, p);
+                matched |= inspect(cp);
+                if (p.has("config_logic") && t != null && missing.containsKey(t)) {
+                    logicConfigs.put(t, LogicTemplateConfig.compile(
+                        p.get("config_logic"), cp.goal.block, cp.goal.x, cp.goal.y).descriptor());
+                }
             } catch (IllegalArgumentException e) {
                 skip(tx, ty, "invalid", e.getMessage());
             }
@@ -419,7 +446,7 @@ public final class RepairPlanner {
         if (selected.isEmpty()) return result.put("error", "no_repairs");
 
         List<BuildPlan> goals = new ArrayList<>();
-        Jval planArray = newArray(), sources = newArray(), nodes = newArray();
+        Jval planArray = newArray(), sources = newArray(), nodes = newArray(), logicProcessors = newArray();
         for (Tile t : selected.keySet()) {
             BuildPlan goal = missing.get(t).goal;
             goals.add(goal);
@@ -427,6 +454,14 @@ public final class RepairPlanner {
             if (rotAlias.contains(t)) {
                 encoded.remove("rotation");
                 encoded.put("rot", goal.rotation);
+            }
+            if (logicConfigs.containsKey(t)) {
+                encoded.put("config_logic", logicConfigs.get(t));
+            } else if (ghostLogicProcessors.contains(t)) {
+                logicProcessors.add(newObject().put("x", t.x).put("y", t.y)
+                    .put("block", goal.block.name)
+                    .put("reconfigure_required", true)
+                    .put("action", "set_logic_template"));
             }
             planArray.add(encoded);
             sources.add(ghosts.contains(t) ? "team" : "plans");
@@ -436,6 +471,6 @@ public final class RepairPlanner {
         result.put("validation", validation);
         if (!validation.getBool("ok", false)) return result.put("error", "validation_failed");
         return result.put("ok", true).put("batch_ready", true).put("plans", planArray)
-            .put("plan_sources", sources).put("power_nodes", nodes);
+            .put("plan_sources", sources).put("power_nodes", nodes).put("logic_processors", logicProcessors);
     }
 }

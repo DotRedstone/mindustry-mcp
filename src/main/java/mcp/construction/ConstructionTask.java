@@ -141,7 +141,9 @@ public final class ConstructionTask {
 
     private static Jval prepare(JsonValue args, boolean preview) {
         if (args == null || !args.isObject()) return errorJval("expected arguments");
-        if (args.has("config_item") || args.has("bridge_to")) return errorJval("configuration belongs inside individual plans");
+        if (args.has("config_item") || args.has("bridge_to") || args.has("config_unit") || args.has("config_logic")) {
+            return errorJval("configuration belongs inside individual plans");
+        }
         for (String flag : List.of("dry_run", "allow_merge")) {
             if (args.has(flag) && !args.get(flag).isBoolean()) return errorJval("expected boolean " + flag);
         }
